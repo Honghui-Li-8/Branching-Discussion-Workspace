@@ -6,8 +6,9 @@ import { createContext, useContext, useEffect, type RefObject } from 'react'
  *
  * The branch request: the follow-up menu, deep inside the annotation layer,
  * reports a confirmed branch and a failed one, so the parent card is marked
- * while the branch is being created. Success needs no signal here: the new
- * child's own arrival in the tree layout clears the mark.
+ * while the branch is being created. Each confirm gets a token, so one reply's
+ * failure does not end another reply's request still in flight. Success needs
+ * no signal here: the new child's own arrival in the tree layout clears the mark.
  *
  * The panel focus request: a node change made from inside the panel ("Back to
  * parent", a created branch) remounts the panel, and the control that made it
@@ -17,10 +18,13 @@ import { createContext, useContext, useEffect, type RefObject } from 'react'
  * it, and any open of another node drops it.
  */
 export type BranchRequestSignals = {
-  /** The follow-up menu's Branch action was confirmed. */
-  branchRequestStarted: () => void
-  /** The branch request failed; the failure itself surfaces where it happened. */
-  branchRequestFailed: () => void
+  /**
+   * The follow-up menu's Branch action was confirmed. Returns the request's
+   * token (null when nothing is marked), which its failure hands back.
+   */
+  branchRequestStarted: () => number | null
+  /** That branch request failed; the failure itself surfaces where it happened. */
+  branchRequestFailed: (token: number | null) => void
   /** Ask that the panel for `nodeId` take focus when it opens. */
   requestPanelFocus: (nodeId: string) => void
   /** The node whose panel should take focus when it opens, or null. */
@@ -34,7 +38,7 @@ const noop = () => {}
 // No-ops by default, so a conversation rendered outside the tree (the e2e
 // harnesses) branches exactly as before, marks nothing and moves no focus.
 export const BranchRequestContext = createContext<BranchRequestSignals>({
-  branchRequestStarted: noop,
+  branchRequestStarted: () => null,
   branchRequestFailed: noop,
   requestPanelFocus: noop,
   panelFocusRequestNodeId: null,

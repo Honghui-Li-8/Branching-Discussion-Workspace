@@ -84,12 +84,18 @@ export const TreeNodeCard = ({
       tabIndex={tabIndex}
       className={cn(
         'absolute flex -translate-y-1/2 flex-col gap-1.5 rounded-lg bg-bg-default p-3 transition-colors',
+        // Auto-follow scrolls a card to the nearest edge; at the bottom edge this
+        // margin keeps it clear of the Recenter control (bottom-3 + an h-8 button).
+        // The canvas's 3rem end padding leaves room to scroll that far.
+        'scroll-mb-12',
         // ADR-0005's ring recipe on the focus role. The offset puts the ring outside
         // the border, so it never covers the open card's 2px accent border.
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2',
         // The 2px border replaces the 1px one; the padding gives the pixel back.
+        // Border widths stay in px at any root font size, so the padding is the
+        // rem step minus that pixel: the content box matches a closed card's.
         isConversationSelected
-          ? 'border-2 border-accent-default p-[11px]'
+          ? 'border-2 border-accent-default p-[calc(0.75rem-1px)]'
           : 'border border-border-default hover:border-border-strong',
       )}
       style={{
@@ -173,7 +179,10 @@ export const TreeNodeCard = ({
             variant="secondary"
             size="sm"
             className="min-w-8 rounded-full px-2 font-semibold text-text-muted"
-            aria-label={`${foldedCount} folded nodes`}
+            aria-label={`${foldedCount} folded ${foldedCount === 1 ? 'node' : 'nodes'}`}
+            // A disclosure button: the popup is a list of buttons, not a role="menu", so it carries
+            // aria-expanded alone. The state is the popup's, never the card's (no aria-expanded on a treeitem).
+            aria-expanded={isFoldMenuOpen}
             tabIndex={tabIndex}
             onClick={(event) => {
               event.stopPropagation()

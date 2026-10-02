@@ -69,6 +69,7 @@ jest.mock('./NodeConversationPanel', () => {
     }) => {
       mockPanelProps(props)
       const { branchRequestStarted, branchRequestFailed } = useBranchRequest()
+      const requestTokenRef = useRef<number | null>(null)
       const panelRef = useRef<HTMLElement | null>(null)
       usePanelFocusRequest(props.node.id, panelRef)
       return (
@@ -81,7 +82,12 @@ jest.mock('./NodeConversationPanel', () => {
               <BranchProvenanceBar parentId={props.parentNode.id} parentTitle={props.parentNode.title} sourceLabel={null} />
             ) : null}
             <p>Parent: {props.parentNode?.title ?? 'no parent'}</p>
-            <button type="button" onClick={branchRequestStarted}>
+            <button
+              type="button"
+              onClick={() => {
+                requestTokenRef.current = branchRequestStarted()
+              }}
+            >
               Stub: confirm branch
             </button>
             <button
@@ -98,7 +104,7 @@ jest.mock('./NodeConversationPanel', () => {
             >
               Stub: branch created
             </button>
-            <button type="button" onClick={branchRequestFailed}>
+            <button type="button" onClick={() => branchRequestFailed(requestTokenRef.current)}>
               Stub: branch failed
             </button>
           </div>
@@ -259,7 +265,7 @@ describe('discussion tree seam (A11a)', () => {
 
     expect(within(treeRegion()).getByRole('treeitem', { name: 'Merged child', description: 'Merged' })).toBeTruthy()
     expect(cards()).toHaveLength(3)
-    expect(within(root).queryByRole('button', { name: /folded nodes/ })).toBeNull()
+    expect(within(root).queryByRole('button', { name: /^\d+ folded nodes?$/ })).toBeNull()
     expect(await seriousViolations(container)).toHaveLength(0)
   })
 
@@ -359,7 +365,7 @@ describe('discussion tree seam (A11a)', () => {
     fireEvent.click(fold)
 
     await waitFor(() => expect(within(treeRegion()).queryByRole('treeitem', { name: 'Wide child 1' })).toBeNull())
-    expect(within(card('Wide root')).getByRole('button', { name: '1 folded nodes' })).toBeTruthy()
+    expect(within(card('Wide root')).getByRole('button', { name: '1 folded node' })).toBeTruthy()
     expect(cards()).toHaveLength(14)
     expect(await seriousViolations(container)).toHaveLength(0)
   })
@@ -385,14 +391,14 @@ describe('discussion tree seam (A11a)', () => {
     fireEvent.click(within(child).getByRole('menuitem', { name: 'Fold' }))
     await waitFor(() => expect(within(treeRegion()).queryByRole('treeitem', { name: 'Wide child 1' })).toBeNull())
 
-    fireEvent.click(within(card('Wide root')).getByRole('button', { name: '1 folded nodes' }))
+    fireEvent.click(within(card('Wide root')).getByRole('button', { name: '1 folded node' }))
     const listed = within(card('Wide root')).getByRole('button', { name: 'Unfold Wide child 1' })
     expect(listed.textContent).toBe('Wide child 1')
     expect(await seriousViolations(container)).toHaveLength(0)
 
     fireEvent.click(listed)
     expect(await findCard('Wide child 1')).toBeTruthy()
-    expect(within(card('Wide root')).queryByRole('button', { name: '1 folded nodes' })).toBeNull()
+    expect(within(card('Wide root')).queryByRole('button', { name: '1 folded node' })).toBeNull()
     expect(cards()).toHaveLength(15)
   })
 
@@ -439,6 +445,84 @@ describe('discussion tree seam (A11a)', () => {
 
     expect(within(root).queryByRole('button', { name: 'Unfold Closed child' })).toBeNull()
     expect(document.activeElement).toBe(chip)
+  })
+
+  it('the folded count is a disclosure button, named in the singular for one folded node', async () => {
+    const { container } = renderTree(FOLDED)
+    const root = await findCard('Folded root')
+    const chip = within(root).getByRole('button', { name: '2 folded nodes' })
+    // Its popup is a list of buttons, not a role="menu": expanded state only, no haspopup claim.
+    expect(chip.hasAttribute('aria-haspopup')).toBe(false)
+    expect(chip.getAttribute('aria-expanded')).toBe('false')
+
+    fireEvent.click(chip)
+    expect(chip.getAttribute('aria-expanded')).toBe('true')
+    expect(await seriousViolations(container)).toHaveLength(0)
+
+    fireEvent.keyDown(document.activeElement as Element, { key: 'Escape' })
+    expect(chip.getAttribute('aria-expanded')).toBe('false')
+
+    // Unfold one of the two: the count reads in the singular.
+    fireEvent.click(chip)
+    fireEvent.click(within(root).getByRole('button', { name: 'Unfold Closed child' }))
+    expect(within(card('Folded root')).getByRole('button', { name: '1 folded node' })).toBeTruthy()
+    expect(within(treeRegion()).queryByRole('button', { name: /^1 folded nodes$/ })).toBeNull()
+  })
+
+  it('focus out: Tab away from the Options menu closes it', async () => {
+    const { container } = renderTree(WIDE)
+    const child = await findCard('Wide child 2')
+    const trigger = within(child).getByRole('button', { name: 'Options for Wide child 2' })
+    fireEvent.click(trigger)
+    const fold = within(child).getByRole('menuitem', { name: 'Fold' })
+    expect(document.activeElement).toBe(fold)
+
+    // Where Tab goes next: a control outside the menu (the next card's Open).
+    const outside = within(card('Wide child 3')).getByRole('button', { name: 'Open Wide child 3' })
+    act(() => outside.focus())
+
+    expect(within(child).queryByRole('menu')).toBeNull()
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(outside)
+    expect(await seriousViolations(container)).toHaveLength(0)
+  })
+
+  it('focus out: moving inside the Options menu, or Escape back to its trigger, keeps the expected state', async () => {
+    renderTree(WIDE)
+    const child = await findCard('Wide child 2')
+    const trigger = within(child).getByRole('button', { name: 'Options for Wide child 2' })
+    fireEvent.click(trigger)
+    const fold = within(child).getByRole('menuitem', { name: 'Fold' })
+
+    // Focus between the trigger and its item stays inside the menu: it stays open.
+    act(() => trigger.focus())
+    expect(within(child).getByRole('menu')).toBeTruthy()
+    act(() => fold.focus())
+    expect(within(child).getByRole('menu')).toBeTruthy()
+
+    fireEvent.keyDown(fold, { key: 'Escape' })
+    expect(within(child).queryByRole('menu')).toBeNull()
+    expect(document.activeElement).toBe(trigger)
+  })
+
+  it('focus out: Tab away from the folded-children menu closes it, without moving focus back', async () => {
+    renderTree(FOLDED)
+    const root = await findCard('Folded root')
+    const chip = within(root).getByRole('button', { name: '2 folded nodes' })
+    fireEvent.click(chip)
+    const first = within(root).getByRole('button', { name: 'Unfold Closed child' })
+    expect(document.activeElement).toBe(first)
+
+    // Between the menu's own controls it stays open.
+    act(() => within(root).getByRole('button', { name: 'Unfold Deferred child' }).focus())
+    expect(within(root).getByRole('button', { name: 'Close folded nodes menu' })).toBeTruthy()
+
+    const outside = within(card('Live child')).getByRole('button', { name: 'Open Live child' })
+    act(() => outside.focus())
+
+    expect(within(root).queryByRole('button', { name: 'Unfold Closed child' })).toBeNull()
+    expect(chip.getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(outside)
   })
 
   it('deep: a chain of eight renders every card', async () => {
@@ -766,7 +850,7 @@ describe('discussion tree seam (A11a)', () => {
         root,
         within(root).getByRole('button', { name: 'Open Intro root' }),
         within(root).getByRole('button', { name: 'Options for Intro root' }),
-        within(root).getByRole('button', { name: '1 folded nodes' }),
+        within(root).getByRole('button', { name: '1 folded node' }),
       ])
       // No other card's controls are in the tab order.
       for (const item of cards().filter((other) => other !== root)) {
@@ -833,7 +917,7 @@ describe('discussion tree seam (A11a)', () => {
         focused,
         within(focused).getByRole('button', { name: 'Open Intro node 1' }),
         within(focused).getByRole('button', { name: 'Options for Intro node 1' }),
-        within(focused).getByRole('button', { name: '1 folded nodes' }),
+        within(focused).getByRole('button', { name: '1 folded node' }),
       ])
       // Nothing after the card's last control is in the tree, so the next Tab leaves it;
       // nothing before the card is either, so Shift+Tab from the card leaves it too.
@@ -873,10 +957,10 @@ describe('discussion tree seam (A11a)', () => {
 
       expect(cards().every((item) => !item.hasAttribute('aria-expanded'))).toBe(true)
       expect(cards().every((item) => item.hasAttribute('aria-level') && item.hasAttribute('aria-selected'))).toBe(true)
-      // The only aria-expanded in the tree is the Options menu buttons' own state.
+      // The only aria-expanded in the tree is a button's own popup state: Options and the folded count.
       const expandable = Array.from(tree().querySelectorAll('[aria-expanded]'))
       expect(expandable.length).toBeGreaterThan(0)
-      expect(expandable.every((element) => element.getAttribute('aria-haspopup') === 'menu')).toBe(true)
+      expect(expandable.every((element) => element.tagName === 'BUTTON')).toBe(true)
       expect(await seriousViolations(container)).toHaveLength(0)
     })
 
@@ -932,7 +1016,7 @@ describe('discussion tree seam (A11a)', () => {
       expect(tabStopItems()).toEqual([card('Wide root')])
       expect(await seriousViolations(container)).toHaveLength(0)
 
-      fireEvent.click(within(card('Wide root')).getByRole('button', { name: '1 folded nodes' }))
+      fireEvent.click(within(card('Wide root')).getByRole('button', { name: '1 folded node' }))
       fireEvent.click(within(card('Wide root')).getByRole('button', { name: 'Unfold Wide child 1' }))
 
       expect(document.activeElement).toBe(card('Wide child 1'))
@@ -1130,7 +1214,7 @@ describe('discussion tree seam (A11a)', () => {
       fireEvent.click(await outlineRow('Wide child 12'))
 
       expect(await findCard('Wide child 12')).toBeTruthy()
-      expect(within(card('Wide root')).queryByRole('button', { name: /folded nodes/ })).toBeNull()
+      expect(within(card('Wide root')).queryByRole('button', { name: /^\d+ folded nodes?$/ })).toBeNull()
       await waitFor(() => expect(scrollRequests()).toEqual([{ title: 'Wide child 12', options: SMOOTH }]))
       expect(await seriousViolations(container)).toHaveLength(0)
 
@@ -1170,7 +1254,7 @@ describe('discussion tree seam (A11a)', () => {
       })
 
       expect(await findCard('Closed child')).toBeTruthy()
-      expect(within(root).getByRole('button', { name: '1 folded nodes' })).toBeTruthy()
+      expect(within(root).getByRole('button', { name: '1 folded node' })).toBeTruthy()
       await waitFor(() => expect(scrollRequests()).toEqual([{ title: 'Closed child', options: SMOOTH }]))
       expect(await seriousViolations(container)).toHaveLength(0)
     })

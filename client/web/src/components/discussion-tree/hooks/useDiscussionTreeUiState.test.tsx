@@ -11,7 +11,7 @@ import { Provider } from 'react-redux'
 
 import { createAppStore } from '../../../store'
 import { setOpenNodeId } from '../../../store/slices/appShellSlice'
-import { BRANCH_PENDING_TIMEOUT_MS, useDiscussionTreeUiState } from './useDiscussionTreeUiState'
+import { BRANCH_PENDING_TIMEOUT_MS, branchPendingParentId, useDiscussionTreeUiState } from './useDiscussionTreeUiState'
 
 const renderUiState = (containerWidth = 1000) => {
   const store = createAppStore()
@@ -161,37 +161,107 @@ describe('branch being created (A11a)', () => {
     jest.useRealTimers()
   })
 
+  /** The parent card the view marks, with nothing yet in the layout or with `inLayout`. */
+  const markedParent = (pending: ReturnType<typeof renderUiState>['result']['current']['branchPending'], inLayout: string[] = []) =>
+    branchPendingParentId(pending, (nodeId) => inLayout.includes(nodeId))
+
   it('a start marks the open node as the parent; a failure clears it', () => {
     const { result } = renderUiState()
     act(() => result.current.openConversation('parent'))
     expect(result.current.branchPending).toBeNull()
 
-    act(() => result.current.startBranchPending())
-    expect(result.current.branchPending).toEqual({ parentNodeId: 'parent', childNodeId: null })
+    let token: number | null = null
+    act(() => {
+      token = result.current.startBranchPending()
+    })
+    expect(result.current.branchPending).toEqual({ parentNodeId: 'parent', requestTokens: [token], childNodeIds: [] })
+    expect(markedParent(result.current.branchPending)).toBe('parent')
 
-    act(() => result.current.failBranchPending())
+    act(() => result.current.failBranchPending(token))
     expect(result.current.branchPending).toBeNull()
+    expect(markedParent(result.current.branchPending)).toBeNull()
   })
 
   it('with no node open, a start marks nothing', () => {
     const { result } = renderUiState()
 
-    act(() => result.current.startBranchPending())
+    let token: number | null = 0
+    act(() => {
+      token = result.current.startBranchPending()
+    })
 
+    expect(token).toBeNull()
     expect(result.current.branchPending).toBeNull()
   })
 
   it('opening the created child records it on the pending entry, once', () => {
     const { result } = renderUiState()
     act(() => result.current.openConversation('parent'))
-    act(() => result.current.startBranchPending())
+    act(() => {
+      result.current.startBranchPending()
+    })
 
     act(() => result.current.openConversationWithBranchFollowup('child', bootstrap))
-    expect(result.current.branchPending).toEqual({ parentNodeId: 'parent', childNodeId: 'child' })
+    expect(result.current.branchPending).toEqual({ parentNodeId: 'parent', requestTokens: [], childNodeIds: ['child'] })
+    // The mark holds until the child is in the layout.
+    expect(markedParent(result.current.branchPending)).toBe('parent')
+    expect(markedParent(result.current.branchPending, ['child'])).toBeNull()
 
     // A later branch open without a new start does not rewrite the resolved entry.
     act(() => result.current.openConversationWithBranchFollowup('other', bootstrap))
-    expect(result.current.branchPending).toEqual({ parentNodeId: 'parent', childNodeId: 'child' })
+    expect(result.current.branchPending).toEqual({ parentNodeId: 'parent', requestTokens: [], childNodeIds: ['child'] })
+  })
+
+  it('overlapping requests: one failing keeps the mark while the other is still in flight', () => {
+    const { result } = renderUiState()
+    act(() => result.current.openConversation('parent'))
+    let fromReplyA: number | null = null
+    let fromReplyB: number | null = null
+    act(() => {
+      fromReplyA = result.current.startBranchPending()
+    })
+    act(() => {
+      fromReplyB = result.current.startBranchPending()
+    })
+    expect(fromReplyA).not.toBe(fromReplyB)
+
+    act(() => result.current.failBranchPending(fromReplyA))
+    expect(markedParent(result.current.branchPending)).toBe('parent')
+
+    act(() => result.current.failBranchPending(fromReplyB))
+    expect(result.current.branchPending).toBeNull()
+    expect(markedParent(result.current.branchPending)).toBeNull()
+  })
+
+  it('overlapping requests: a success and a failure in either order leave only the new child to wait for', () => {
+    for (const failingFirst of [true, false]) {
+      const { result, unmount } = renderUiState()
+      act(() => result.current.openConversation('parent'))
+      let fromReplyA: number | null = null
+      act(() => {
+        fromReplyA = result.current.startBranchPending()
+      })
+      act(() => {
+        result.current.startBranchPending()
+      })
+
+      // Reply A's request fails; reply B's creates "child-b". A success does not know which
+      // request it ended, so the order of the two must not matter.
+      if (failingFirst) {
+        act(() => result.current.failBranchPending(fromReplyA))
+        expect(markedParent(result.current.branchPending)).toBe('parent')
+        act(() => result.current.openConversationWithBranchFollowup('child-b', bootstrap))
+      } else {
+        act(() => result.current.openConversationWithBranchFollowup('child-b', bootstrap))
+        expect(markedParent(result.current.branchPending)).toBe('parent')
+        act(() => result.current.failBranchPending(fromReplyA))
+      }
+
+      expect(result.current.branchPending).toEqual({ parentNodeId: 'parent', requestTokens: [], childNodeIds: ['child-b'] })
+      expect(markedParent(result.current.branchPending)).toBe('parent')
+      expect(markedParent(result.current.branchPending, ['child-b'])).toBeNull()
+      unmount()
+    }
   })
 
   it('a branch open with nothing pending marks nothing', () => {
@@ -206,17 +276,21 @@ describe('branch being created (A11a)', () => {
     jest.useFakeTimers()
     const { result } = renderUiState()
     act(() => result.current.openConversation('parent'))
-    act(() => result.current.startBranchPending())
+    act(() => {
+      result.current.startBranchPending()
+    })
 
     act(() => {
       jest.advanceTimersByTime(BRANCH_PENDING_TIMEOUT_MS - 5_000)
     })
-    act(() => result.current.startBranchPending())
+    act(() => {
+      result.current.startBranchPending()
+    })
     act(() => {
       jest.advanceTimersByTime(BRANCH_PENDING_TIMEOUT_MS - 1)
     })
     // Past the first start's deadline, inside the restart's.
-    expect(result.current.branchPending).toEqual({ parentNodeId: 'parent', childNodeId: null })
+    expect(markedParent(result.current.branchPending)).toBe('parent')
 
     act(() => {
       jest.advanceTimersByTime(1)
@@ -228,7 +302,9 @@ describe('branch being created (A11a)', () => {
     jest.useFakeTimers()
     const { result, unmount } = renderUiState()
     act(() => result.current.openConversation('parent'))
-    act(() => result.current.startBranchPending())
+    act(() => {
+      result.current.startBranchPending()
+    })
     expect(jest.getTimerCount()).toBe(1)
 
     unmount()

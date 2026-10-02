@@ -215,7 +215,7 @@ describe('branch provenance bar', () => {
     const { store } = renderWithProviders(
       <BranchRequestContext.Provider
         value={{
-          branchRequestStarted: () => {},
+          branchRequestStarted: () => null,
           branchRequestFailed: () => {},
           requestPanelFocus,
           panelFocusRequestNodeId: null,

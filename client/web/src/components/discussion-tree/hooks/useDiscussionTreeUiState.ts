@@ -12,13 +12,24 @@ const MIN_PANEL_WIDTH = 300
 export const BRANCH_PENDING_TIMEOUT_MS = 20_000
 
 /**
- * A branch request in flight from the open node. `childNodeId` is recorded when
- * the request succeeds; the mark clears once that id is in the tree layout.
+ * Branch requests from one parent: those still in flight, by token, and the
+ * children the successful ones created. The parent stays marked while any
+ * request is in flight or any created child has yet to reach the tree layout.
  */
 export type BranchPending = {
   parentNodeId: string
-  childNodeId: string | null
+  requestTokens: number[]
+  childNodeIds: string[]
 }
+
+/** The parent card to mark, if any: `isInLayout` says whether a node has reached the tree layout. */
+export const branchPendingParentId = (
+  pending: BranchPending | null,
+  isInLayout: (nodeId: string) => boolean,
+): string | null =>
+  pending && (pending.requestTokens.length > 0 || pending.childNodeIds.some((nodeId) => !isInLayout(nodeId)))
+    ? pending.parentNodeId
+    : null
 
 export type BranchFollowupBootstrap = {
   turnId: string
@@ -100,9 +111,12 @@ export const useDiscussionTreeUiState = ({
   // A11a: the parent card's branch-being-created mark. Set on confirm, ended by
   // the child reaching the layout (derived by the view), a failure, or the
   // timeout — never by the mutation settling, because a success opens the
-  // child and unmounts the panel the mutation lives in.
+  // child and unmounts the panel the mutation lives in. Each reply's follow-up
+  // menu has its own mutation, so requests can overlap: each start gets a token
+  // and a failure ends only its own request.
   const [branchPending, setBranchPending] = useState<BranchPending | null>(null)
   const branchPendingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const branchRequestTokenRef = useRef(0)
 
   const clearBranchPendingTimer = useCallback(() => {
     if (branchPendingTimerRef.current !== null) {
@@ -112,24 +126,56 @@ export const useDiscussionTreeUiState = ({
   }, [])
 
   // Branching happens from one of the open node's own replies, so the open
-  // node is the parent.
-  const startBranchPending = useCallback(() => {
+  // node is the parent. A start from another parent replaces the entry. The
+  // timeout is one fallback for the whole mark, restarted by every start.
+  const startBranchPending = useCallback((): number | null => {
     if (openNodeId === null) {
-      return
+      return null
     }
 
-    setBranchPending({ parentNodeId: openNodeId, childNodeId: null })
+    branchRequestTokenRef.current += 1
+    const token = branchRequestTokenRef.current
+    setBranchPending((current) =>
+      current && current.parentNodeId === openNodeId
+        ? { ...current, requestTokens: [...current.requestTokens, token] }
+        : { parentNodeId: openNodeId, requestTokens: [token], childNodeIds: [] },
+    )
     clearBranchPendingTimer()
     branchPendingTimerRef.current = setTimeout(() => {
       branchPendingTimerRef.current = null
       setBranchPending(null)
     }, BRANCH_PENDING_TIMEOUT_MS)
+    return token
   }, [openNodeId, clearBranchPendingTimer])
 
-  const failBranchPending = useCallback(() => {
-    clearBranchPendingTimer()
-    setBranchPending(null)
-  }, [clearBranchPendingTimer])
+  // A success reports only the child it created, so it ends the oldest request
+  // in flight (see openConversationWithBranchFollowup). Requests from one parent
+  // are interchangeable for the mark, so a failure whose own token a success
+  // already took ends the oldest one left instead.
+  const failBranchPending = useCallback((token: number | null) => {
+    if (token === null) {
+      return
+    }
+
+    setBranchPending((current) => {
+      if (!current || current.requestTokens.length === 0) {
+        return current
+      }
+
+      const ended = current.requestTokens.includes(token) ? token : current.requestTokens[0]
+      const requestTokens = current.requestTokens.filter((candidate) => candidate !== ended)
+      return requestTokens.length === 0 && current.childNodeIds.length === 0
+        ? null
+        : { ...current, requestTokens }
+    })
+  }, [])
+
+  // The fallback has nothing left to end once every request has.
+  useEffect(() => {
+    if (branchPending === null) {
+      clearBranchPendingTimer()
+    }
+  }, [branchPending, clearBranchPendingTimer])
 
   useEffect(() => clearBranchPendingTimer, [clearBranchPendingTimer])
 
@@ -205,7 +251,13 @@ export const useDiscussionTreeUiState = ({
     // parent's panel: focus goes to the child's panel when it opens.
     setPanelFocusRequestNodeId(nodeId)
     setBranchPending((current) =>
-      current && current.childNodeId === null ? { ...current, childNodeId: nodeId } : current,
+      current && current.requestTokens.length > 0
+        ? {
+            ...current,
+            requestTokens: current.requestTokens.slice(1),
+            childNodeIds: [...current.childNodeIds, nodeId],
+          }
+        : current,
     )
     clearMenus()
     setConversationPanelFullscreen(false)

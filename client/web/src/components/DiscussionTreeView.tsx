@@ -8,7 +8,7 @@ import { findNodeById, findParentNode } from './tree/treeUtils'
 import { rovingTabStopId } from './tree/treeNavigation'
 import { useWorkspaceTreeData } from './discussion-tree/hooks/useWorkspaceTreeData'
 import { useTreeCanvasWidth } from './discussion-tree/hooks/useTreeCanvasWidth'
-import { useDiscussionTreeUiState } from './discussion-tree/hooks/useDiscussionTreeUiState'
+import { branchPendingParentId, useDiscussionTreeUiState } from './discussion-tree/hooks/useDiscussionTreeUiState'
 import { useTreeFollow } from './discussion-tree/hooks/useTreeFollow'
 import { TreeCanvasContent } from './discussion-tree/components/TreeCanvasContent'
 import { DiscussionTreeShell } from './discussion-tree/components/DiscussionTreeShell'
@@ -57,10 +57,7 @@ const WorkspaceTreeCanvas = ({ activeWorkspace }: WorkspaceTreeCanvasProps) => {
     requestPanelFocus,
     consumePanelFocusRequest,
   } = ui
-  const branchPendingParentId =
-    branchPending && !(branchPending.childNodeId && layout?.nodeById.has(branchPending.childNodeId))
-      ? branchPending.parentNodeId
-      : null
+  const branchPendingParent = branchPendingParentId(branchPending, (nodeId) => Boolean(layout?.nodeById.has(nodeId)))
   // The tree's one tab stop: the focused card, falling back when it has gone.
   const tabStopNodeId = rovingTabStopId(layout, tree, ui.focusedNodeId, ui.conversationNodeId)
   const branchRequestSignals = useMemo<BranchRequestSignals>(
@@ -104,7 +101,7 @@ const WorkspaceTreeCanvas = ({ activeWorkspace }: WorkspaceTreeCanvasProps) => {
             isLoading={isTreeLoading}
             error={treeError}
             conversationNodeId={ui.conversationNodeId}
-            branchPendingParentId={branchPendingParentId}
+            branchPendingParentId={branchPendingParent}
             tabStopNodeId={tabStopNodeId}
             expandedFoldMenuNodeId={ui.expandedFoldMenuNodeId}
             expandedCardOptionsNodeId={ui.expandedCardOptionsNodeId}

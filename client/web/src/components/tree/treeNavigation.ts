@@ -75,7 +75,7 @@ export const nextFocusId = (layout: TreeLayout, currentId: string, key: TreeNavK
 }
 
 /** Ids from the root down to `targetId`, inclusive; empty when it is not in the tree. */
-export const pathTo =(node: TreeNode, targetId: string): string[] => {
+export const pathTo = (node: TreeNode, targetId: string): string[] => {
   if (node.id === targetId) {
     return [node.id]
   }

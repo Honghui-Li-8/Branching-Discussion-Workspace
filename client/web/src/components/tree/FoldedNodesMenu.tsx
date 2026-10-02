@@ -1,4 +1,4 @@
-import { useEffect, useRef, type KeyboardEvent, type RefObject } from 'react'
+import { useEffect, useRef, type FocusEvent, type KeyboardEvent, type RefObject } from 'react'
 import { Button } from '../ui/button'
 import { ICONS } from '../../lib/icons'
 import { zIndex } from '../../theme/zIndex'
@@ -17,7 +17,7 @@ type FoldedNodesMenuProps = {
  * The parent's "N+" menu: the folded children, each one an Unfold action. It
  * keeps its own focus handling: opening moves focus to the first item, Escape
  * or the close button closes and returns focus to the chip, and a press
- * outside closes it without moving focus.
+ * outside — or focus moving outside, as Tab does — closes it without moving focus.
  */
 export const FoldedNodesMenu = ({
   isOpen,
@@ -63,6 +63,18 @@ export const FoldedNodesMenu = ({
     triggerRef.current?.focus()
   }
 
+  // Focus moving between the menu's own controls stays inside; focus moving
+  // anywhere else closes it. A blur to nothing (the window losing focus) has
+  // no related target and leaves it open.
+  const handleBlur = (event: FocusEvent<HTMLDivElement>) => {
+    const next = event.relatedTarget
+    if (!(next instanceof Node) || menuRef.current?.contains(next)) {
+      return
+    }
+
+    onClose()
+  }
+
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'Escape') {
       return
@@ -80,6 +92,7 @@ export const FoldedNodesMenu = ({
       style={{ zIndex: zIndex.popoverMenu }}
       onMouseDown={(event) => event.stopPropagation()}
       onKeyDown={handleKeyDown}
+      onBlur={handleBlur}
     >
       <div className="mb-1 flex items-center justify-between gap-2">
         <p className="m-0 ps-2 text-caption font-medium uppercase tracking-wide text-text-muted">Folded nodes</p>

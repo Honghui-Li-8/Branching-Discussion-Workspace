@@ -587,7 +587,7 @@ test.describe('reflow contract (ADR-0004) — signed-in workspace shell', () => 
     await page.keyboard.press('Tab')
     await expect(branch.getByRole('button', { name: 'Options for Pricing branch' })).toBeFocused()
     await page.keyboard.press('Tab')
-    await expect(branch.getByRole('button', { name: '1 folded nodes' })).toBeFocused()
+    await expect(branch.getByRole('button', { name: '1 folded node' })).toBeFocused()
   })
 })
 

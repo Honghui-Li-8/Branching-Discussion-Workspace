@@ -631,7 +631,7 @@ const AssistantAnnotationPopup = ({
           markAnnotationPersisted(annotation.id)
           clearPendingDismissState()
           onBranchPendingStateChange(true)
-          branchRequestStarted()
+          const branchRequestToken = branchRequestStarted()
           console.log('[assistant-selection] selected text', {
             messageId,
             kind: branchActionKind,
@@ -656,7 +656,7 @@ const AssistantAnnotationPopup = ({
               ])
             },
             onError: (error) => {
-              branchRequestFailed()
+              branchRequestFailed(branchRequestToken)
               console.error('[assistant-selection] failed to branch and send follow-up', {
                 messageId,
                 annotationId: annotation.id,

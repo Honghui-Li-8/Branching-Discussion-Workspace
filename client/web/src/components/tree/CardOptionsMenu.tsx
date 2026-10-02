@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type KeyboardEvent } from 'react'
+import { useEffect, useId, useRef, type FocusEvent, type KeyboardEvent } from 'react'
 import { Button } from '../ui/button'
 import { OVERFLOW_ICONS } from '../../lib/icons'
 import { zIndex } from '../../theme/zIndex'
@@ -19,7 +19,8 @@ type CardOptionsMenuProps = {
  * item is Fold, which hides the card into its parent's "N+" menu; the root
  * cannot fold, so there it is disabled. The menu keeps its own focus handling
  * rather than the Radix dropdown: opening moves focus to the item, Escape
- * closes and returns focus to the trigger, and a press outside closes it.
+ * closes and returns focus to the trigger, and a press outside — or focus
+ * moving outside, as Tab does — closes it.
  */
 export const CardOptionsMenu = ({
   title,
@@ -61,6 +62,18 @@ export const CardOptionsMenu = ({
     }
   }, [isOpen, canFold])
 
+  // Focus moving between the trigger and the item stays inside; focus moving
+  // anywhere else closes the menu. A blur to nothing (the window losing focus)
+  // has no related target and leaves it open.
+  const handleBlur = (event: FocusEvent<HTMLDivElement>) => {
+    const next = event.relatedTarget
+    if (!isOpen || !(next instanceof Node) || rootRef.current?.contains(next)) {
+      return
+    }
+
+    onOpenChange(false)
+  }
+
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'Escape' || !isOpen) {
       return
@@ -78,6 +91,7 @@ export const CardOptionsMenu = ({
       className="absolute right-1 top-1"
       style={{ zIndex: zIndex.inlineControls }}
       onKeyDown={handleKeyDown}
+      onBlur={handleBlur}
     >
       <Button
         ref={triggerRef}
