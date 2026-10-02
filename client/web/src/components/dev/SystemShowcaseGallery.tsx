@@ -820,10 +820,6 @@ export function SystemShowcaseGallery() {
                     specimen names its glyph buttons itself with `aria-label`. A named pair belongs
                     in the component (A13).
                   </li>
-                  <li>
-                    A11a still carries three pinned component widths from the sizing audit; they are not on this
-                    page because the components that own them are the tree canvas, not the ui/ set.
-                  </li>
                 </ul>
               </Section>
             </Stack>

@@ -1,6 +1,8 @@
 import { expect, test, type Page, type Route } from '@playwright/test'
 
 const ANNOTATION_FIXTURE_MESSAGE_ID = 'a1b2c3d4-e5f6-4890-abcd-ef1234567890'
+// The fixture's whole-reply section renders a full AssistantConversationMessage with this id.
+const WHOLE_REPLY_MESSAGE_ID = 'b2c3d4e5-f6a7-4890-abcd-ef1234567891'
 const QUOTE = 'Second ordered item for offset testing'
 
 type PersistedAnnotation = {
@@ -41,6 +43,8 @@ type MockBackendState = {
   nextBranchNodeNumber: number
   listRequests: number
   branchRequests: number
+  // While set, every branchAndSendFollowup response waits on it: the in-flight window.
+  branchGate: Promise<void> | null
   // Any procedure the UI calls that this mock does not model. Asserted empty by every
   // test so a client-side procedure rename cannot silently rot the mock again.
   unhandledProcedures: string[]
@@ -53,6 +57,7 @@ const createMockBackendState = (): MockBackendState => ({
   nextBranchNodeNumber: 1,
   listRequests: 0,
   branchRequests: 0,
+  branchGate: null,
   unhandledProcedures: [],
 })
 
@@ -178,6 +183,10 @@ const installMockTrpcBackend = async (page: Page, state: MockBackendState) => {
       }
     })
 
+    if (state.branchGate && procedureNames.includes('branchAndSendFollowup')) {
+      await state.branchGate
+    }
+
     await route.fulfill({
       status: 200,
       headers: { 'content-type': 'application/json' },
@@ -274,12 +283,16 @@ const selectMarkdownTextAndWaitForMenu = async (page: Page, targetText: string) 
   throw new Error('Selection menu did not open after selecting markdown annotation text.')
 }
 
+// The menu's confirm button. `exact` keeps it apart from "Branch from this reply".
+const getMenuBranchButton = (page: Page) =>
+  page.getByRole('button', { name: 'Branch', exact: true })
+
 // Branch now sends a follow-up question with the branch request: branchAndSendFollowup
 // requires a non-empty `text`, and handleConfirmSelection returns early on empty input.
 // The follow-up must therefore be typed before Branch does anything at all.
 const branchWithFollowup = async (page: Page, followupText: string) => {
   await page.getByRole('textbox').fill(followupText)
-  await page.getByRole('button', { name: 'Branch' }).click()
+  await getMenuBranchButton(page).click()
 }
 
 test.describe('assistant markdown annotation offset and rehydration', () => {
@@ -330,5 +343,108 @@ test.describe('assistant markdown annotation offset and rehydration', () => {
 
     expect(backendState.unhandledProcedures).toEqual([])
     expect(pageErrors).toHaveLength(0)
+  })
+})
+
+test.describe('whole-reply branch action', () => {
+  let backendState: MockBackendState
+  let pageErrors: Error[]
+
+  const wholeReplySection = (page: Page) => page.getByTestId('whole-reply-section')
+  const branchFromReplyButton = (page: Page) =>
+    wholeReplySection(page).getByRole('button', { name: 'Branch from this reply' })
+  const persistedWholeReplyAnnotations = () =>
+    backendState.annotationsByMessageId.get(WHOLE_REPLY_MESSAGE_ID) ?? []
+
+  test.beforeEach(async ({ page }) => {
+    pageErrors = []
+    page.on('pageerror', (err) => pageErrors.push(err))
+    backendState = createMockBackendState()
+    await installMockTrpcBackend(page, backendState)
+    await page.goto('/e2e.html?fixture=markdown')
+    await expect(page.getByTestId('e2e-page-title')).toBeVisible()
+    await wholeReplySection(page).scrollIntoViewIfNeeded()
+  })
+
+  test.afterEach(() => {
+    expect(backendState.unhandledProcedures).toEqual([])
+    expect(pageErrors).toHaveLength(0)
+  })
+
+  test('clicking it opens the follow-up menu over the whole reply, with no drag', async ({
+    page,
+  }) => {
+    await expect(getSelectionMenu(page)).toHaveCount(0)
+
+    await branchFromReplyButton(page).click()
+
+    await expect(getSelectionMenu(page)).toBeVisible()
+    // The menu's container: the close button's parent, which also holds the quoted selection.
+    const menu = getSelectionMenu(page).locator('xpath=..')
+    await expect(menu).toContainText('Bold lead. Two items:')
+    await expect(menu).toContainText('Second item')
+    await expect(menu).not.toContainText('**')
+    expect(backendState.branchRequests).toBe(0)
+  })
+
+  test('confirming sends one branchAndSendFollowup over the rendered reply text', async ({
+    page,
+  }) => {
+    await branchFromReplyButton(page).click()
+    await expect(getSelectionMenu(page)).toBeVisible()
+    await branchWithFollowup(page, 'What follows from this?')
+
+    await expect.poll(() => backendState.branchRequests).toBe(1)
+
+    const annotations = persistedWholeReplyAnnotations()
+    expect(annotations).toHaveLength(1)
+    const { quote, startOffset, endOffset } = annotations[0]!
+    expect(quote.startsWith('Bold lead.')).toBe(true)
+    expect(quote.endsWith('Second item')).toBe(true)
+    expect(quote).not.toContain('**')
+    expect((endOffset ?? 0) - (startOffset ?? 0)).toBe(quote.length)
+
+    await expect(
+      wholeReplySection(page).locator('.r6o-span-highlight-layer .r6o-annotation').first(),
+    ).toBeVisible()
+    expect(backendState.branchRequests).toBe(1)
+  })
+
+  test('a second activation while the branch is in flight makes no second call', async ({
+    page,
+  }) => {
+    let openGate = () => {}
+    backendState.branchGate = new Promise<void>((resolve) => {
+      openGate = resolve
+    })
+
+    await branchFromReplyButton(page).click()
+    await expect(getSelectionMenu(page)).toBeVisible()
+    await branchWithFollowup(page, 'First follow-up')
+    await expect.poll(() => backendState.branchRequests).toBe(1)
+
+    await branchFromReplyButton(page).click()
+    await expect(getSelectionMenu(page)).toBeVisible()
+    await page.getByRole('textbox').fill('Second follow-up')
+    const pendingBranchButton = page.getByRole('button', { name: /^Branch(ing…)?$/ })
+    await expect(pendingBranchButton).toBeDisabled()
+
+    openGate()
+    await expect.poll(() => persistedWholeReplyAnnotations().length).toBe(1)
+    await expect(
+      wholeReplySection(page).locator('.r6o-span-highlight-layer .r6o-annotation').first(),
+    ).toBeVisible()
+    expect(backendState.branchRequests).toBe(1)
+  })
+
+  test('is keyboard-operable: Enter on the focused button opens the menu', async ({ page }) => {
+    const button = branchFromReplyButton(page)
+    await button.focus()
+    await expect(button).toBeFocused()
+
+    await page.keyboard.press('Enter')
+
+    await expect(getSelectionMenu(page)).toBeVisible()
+    expect(backendState.branchRequests).toBe(0)
   })
 })

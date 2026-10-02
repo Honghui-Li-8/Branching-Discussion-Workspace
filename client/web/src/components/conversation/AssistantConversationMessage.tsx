@@ -1,13 +1,19 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import type { TreeMessage } from '../../types/tree'
 import type { BranchFollowupBootstrap } from '../discussion-tree/hooks/useDiscussionTreeUiState'
 import {
   formatCitationLabel,
   getRenderableCitations,
 } from './citationMetadata'
-import { AssistantMessageAnnotationWrapper } from './AssistantMessageAnnotations'
+import {
+  AssistantMessageAnnotationWrapper,
+  type WholeReplySelectionHandle,
+} from './AssistantMessageAnnotations'
+import { isPersistedMessageId } from './assistantAnnotationLogic'
 import { ModelMarkdown } from './ModelMarkdown'
 import { DEBUG_RAW_MARKDOWN } from '../../devFlags'
+import { Button } from '../ui/button'
+import { ICONS } from '../../lib/icons'
 
 type AssistantConversationMessageProps = {
   message: TreeMessage
@@ -26,6 +32,11 @@ export const AssistantConversationMessage = ({
   onBranchFollowupCreated,
 }: AssistantConversationMessageProps) => {
   const citations = getRenderableCitations(message)
+  const wholeReplyRef = useRef<WholeReplySelectionHandle>(null)
+  // Same gate as the annotation layer: inherited replies are read-only, and streaming or
+  // optimistic replies have no persisted id to branch from.
+  const canBranchFromReply =
+    !readOnly && isPersistedMessageId(message.id) && !DEBUG_RAW_MARKDOWN
 
   useEffect(() => {
     if (!DEBUG_RAW_MARKDOWN) {
@@ -59,12 +70,27 @@ export const AssistantConversationMessage = ({
               messageId={message.id}
               conversationModel={conversationModel}
               readOnly={readOnly}
+              wholeReplyRef={wholeReplyRef}
               onBranchFollowupCreated={onBranchFollowupCreated}
             >
               <ModelMarkdown content={message.content} />
             </AssistantMessageAnnotationWrapper>
           )}
         </div>
+
+        {canBranchFromReply ? (
+          <div className="mt-1 flex justify-start">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => wholeReplyRef.current?.selectWholeReply()}
+            >
+              <ICONS.branch className="h-4 w-4" aria-hidden="true" />
+              Branch from this reply
+            </Button>
+          </div>
+        ) : null}
 
         {citations.length > 0 ? (
           <div className="mt-2 mr-4 flex flex-col gap-1">

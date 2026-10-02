@@ -1,10 +1,10 @@
-import { useRef } from 'react'
+import { useMemo, useRef } from 'react'
 import { NodeConversationPanel } from './NodeConversationPanel'
 import { IntroScreen } from './IntroScreen'
 import { WorkspacesLoadError } from './WorkspacesLoadError'
 import { useAppSelector } from '../store/hooks'
 import { selectActiveWorkspace, selectWorkspacesLoadFailed } from '../store/slices/appShellSlice'
-import { findNodeById } from './tree/treeUtils'
+import { findNodeById, findParentNode } from './tree/treeUtils'
 import { useWorkspaceTreeData } from './discussion-tree/hooks/useWorkspaceTreeData'
 import { useTreeCanvasWidth } from './discussion-tree/hooks/useTreeCanvasWidth'
 import { useDiscussionTreeUiState } from './discussion-tree/hooks/useDiscussionTreeUiState'
@@ -12,6 +12,7 @@ import { TreeCanvasContent } from './discussion-tree/components/TreeCanvasConten
 import { DiscussionTreeShell } from './discussion-tree/components/DiscussionTreeShell'
 import { TreeCanvasFrame } from './discussion-tree/components/TreeCanvasFrame'
 import { TreeCanvasScrollArea } from './discussion-tree/components/TreeCanvasScrollArea'
+import { BranchRequestContext, type BranchRequestSignals } from './discussion-tree/branchRequestContext'
 
 type WorkspaceTreeCanvasProps = {
   activeWorkspace: {
@@ -32,6 +33,18 @@ const WorkspaceTreeCanvas = ({ activeWorkspace }: WorkspaceTreeCanvasProps) => {
     tree && ui.conversationTarget?.nodeId
       ? findNodeById(tree, ui.conversationTarget.nodeId)
       : null
+  const parentNode = tree && conversationNode ? findParentNode(tree, conversationNode.id) : null
+  // The parent's branch-being-created mark ends once the child is in the
+  // layout; deriving it here means no effect has to watch the refetch.
+  const { branchPending, startBranchPending, failBranchPending } = ui
+  const branchPendingParentId =
+    branchPending && !(branchPending.childNodeId && layout?.nodeById.has(branchPending.childNodeId))
+      ? branchPending.parentNodeId
+      : null
+  const branchRequestSignals = useMemo<BranchRequestSignals>(
+    () => ({ branchRequestStarted: startBranchPending, branchRequestFailed: failBranchPending }),
+    [startBranchPending, failBranchPending],
+  )
 
   return (
     <DiscussionTreeShell workspaceTitle={activeWorkspace.title}>
@@ -42,6 +55,7 @@ const WorkspaceTreeCanvas = ({ activeWorkspace }: WorkspaceTreeCanvasProps) => {
             isLoading={isTreeLoading}
             error={treeError}
             conversationNodeId={ui.conversationNodeId}
+            branchPendingParentId={branchPendingParentId}
             expandedFoldMenuNodeId={ui.expandedFoldMenuNodeId}
             expandedCardOptionsNodeId={ui.expandedCardOptionsNodeId}
             onOpenConversation={ui.openConversation}
@@ -56,19 +70,23 @@ const WorkspaceTreeCanvas = ({ activeWorkspace }: WorkspaceTreeCanvasProps) => {
         </TreeCanvasScrollArea>
 
         {conversationNode ? (
-          <NodeConversationPanel
-            key={`${conversationNode.id}:${ui.conversationTarget?.branchFollowupBootstrap?.turnId ?? 'base'}`}
-            node={conversationNode}
-            branchFollowupBootstrap={ui.conversationTarget?.branchFollowupBootstrap ?? null}
-            onOpenBranchConversation={ui.openConversationWithBranchFollowup}
-            width={ui.panelWidth}
-            minWidth={ui.panelWidthMin}
-            maxWidth={ui.panelWidthMax}
-            isFullscreen={ui.isPanelFullscreenLike}
-            onClose={ui.closeConversation}
-            onWidthChange={ui.handlePanelResize}
-            onToggleFullScreen={ui.togglePanelFullScreen}
-          />
+          // The panel is the only consumer: its follow-up menu starts and fails branch requests.
+          <BranchRequestContext.Provider value={branchRequestSignals}>
+            <NodeConversationPanel
+              key={`${conversationNode.id}:${ui.conversationTarget?.branchFollowupBootstrap?.turnId ?? 'base'}`}
+              node={conversationNode}
+              branchFollowupBootstrap={ui.conversationTarget?.branchFollowupBootstrap ?? null}
+              onOpenBranchConversation={ui.openConversationWithBranchFollowup}
+              width={ui.panelWidth}
+              minWidth={ui.panelWidthMin}
+              maxWidth={ui.panelWidthMax}
+              isFullscreen={ui.isPanelFullscreenLike}
+              onClose={ui.closeConversation}
+              onWidthChange={ui.handlePanelResize}
+              onToggleFullScreen={ui.togglePanelFullScreen}
+              parentNode={parentNode ? { id: parentNode.id, title: parentNode.title } : null}
+            />
+          </BranchRequestContext.Provider>
         ) : null}
       </TreeCanvasFrame>
     </DiscussionTreeShell>

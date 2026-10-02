@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { AssistantConversationMessage } from '../components/conversation/AssistantConversationMessage'
 import { AssistantMessageAnnotationWrapper } from '../components/conversation/AssistantMessageAnnotations'
 import { ModelMarkdown } from '../components/conversation/ModelMarkdown'
 import {
@@ -30,6 +31,12 @@ import {
 // Non-UUID ids disable annotation queries; this value must remain stable across runs
 // so Commit 5 Playwright mocks can key off the same id.
 const ANNOTATION_FIXTURE_MESSAGE_ID = 'a1b2c3d4-e5f6-4890-abcd-ef1234567890'
+
+// A11a "Branch from this reply": a whole production assistant message, so the button, the
+// annotation layer and the Markdown renderer are composed exactly as the conversation panel
+// composes them. Kept in sync with WHOLE_REPLY_MESSAGE_ID in assistant-markdown-annotation.e2e.ts.
+const WHOLE_REPLY_MESSAGE_ID = 'b2c3d4e5-f6a7-4890-abcd-ef1234567891'
+const WHOLE_REPLY_CONTENT = '**Bold lead.** Two items:\n\n1. First item\n2. Second item'
 
 const Section = ({
   testId,
@@ -156,6 +163,16 @@ export const MarkdownE2EHarness = () => {
               <ModelMarkdown content={MD_ANNOTATION_TARGET} />
             </AssistantMessageAnnotationWrapper>
           </div>
+        </div>
+
+        <div data-testid="whole-reply-section" className="mb-6">
+          <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-[#6a8fa8]">
+            Whole-reply branch target (UUID message id: {WHOLE_REPLY_MESSAGE_ID})
+          </p>
+          <AssistantConversationMessage
+            message={{ id: WHOLE_REPLY_MESSAGE_ID, role: 'assistant', content: WHOLE_REPLY_CONTENT }}
+            conversationModel="gpt-5"
+          />
         </div>
       </div>
     </div>

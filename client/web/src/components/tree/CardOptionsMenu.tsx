@@ -1,20 +1,36 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useId, useRef, type KeyboardEvent } from 'react'
+import { Button } from '../ui/button'
+import { OVERFLOW_ICONS } from '../../lib/icons'
 import { zIndex } from '../../theme/zIndex'
 
 type CardOptionsMenuProps = {
-  canCollapse: boolean
+  /** The card's title, so each card's trigger has its own name. */
+  title: string
+  canFold: boolean
   isOpen: boolean
   onOpenChange: (nextOpen: boolean) => void
-  onCollapse: () => void
+  onFold: () => void
 }
 
+/**
+ * The card's Options menu: the card-level home for its actions. Today its one
+ * item is Fold, which hides the card into its parent's "N+" menu; the root
+ * cannot fold, so there it is disabled. The menu keeps its own focus handling
+ * rather than the Radix dropdown: opening moves focus to the item, Escape
+ * closes and returns focus to the trigger, and a press outside closes it.
+ */
 export const CardOptionsMenu = ({
-  canCollapse,
+  title,
+  canFold,
   isOpen,
   onOpenChange,
-  onCollapse,
+  onFold,
 }: CardOptionsMenuProps) => {
   const rootRef = useRef<HTMLDivElement | null>(null)
+  const triggerRef = useRef<HTMLButtonElement | null>(null)
+  const foldRef = useRef<HTMLButtonElement | null>(null)
+  const triggerId = useId()
+  const OverflowIcon = OVERFLOW_ICONS.horizontal
 
   useEffect(() => {
     if (!isOpen) {
@@ -35,41 +51,72 @@ export const CardOptionsMenu = ({
     }
   }, [isOpen, onOpenChange])
 
+  // A disabled item cannot take focus, so on the root focus stays on the trigger.
+  useEffect(() => {
+    if (isOpen && canFold) {
+      foldRef.current?.focus()
+    }
+  }, [isOpen, canFold])
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'Escape' || !isOpen) {
+      return
+    }
+
+    event.preventDefault()
+    event.stopPropagation()
+    onOpenChange(false)
+    triggerRef.current?.focus()
+  }
+
   return (
     <div
       ref={rootRef}
-      className="absolute right-2 top-0"
+      className="absolute right-1 top-1"
       style={{ zIndex: zIndex.inlineControls }}
+      onKeyDown={handleKeyDown}
     >
-      <button
+      <Button
+        ref={triggerRef}
+        id={triggerId}
         type="button"
-        className="inline-flex h-6 w-7 items-center justify-center rounded-md text-sm font-semibold tracking-wide text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-        aria-label="Card options"
+        variant="ghost"
+        size="sm"
+        className="w-8 px-0 text-text-muted hover:text-text-default"
+        aria-label={`Options for ${title}`}
+        aria-haspopup="menu"
+        aria-expanded={isOpen}
         onClick={() => onOpenChange(!isOpen)}
       >
-        ...
-      </button>
+        <OverflowIcon className="h-4 w-4" aria-hidden="true" />
+      </Button>
 
       {isOpen ? (
         <div
-          className="absolute bottom-0 left-full h-12 w-32 overflow-hidden rounded-lg border border-slate-200 bg-white shadow-[0_14px_30px_rgba(15,23,42,0.16)]"
+          role="menu"
+          aria-labelledby={triggerId}
+          className="absolute left-full top-0 ml-1 min-w-32 rounded-md border border-border-default bg-bg-default p-1 shadow-sm"
           style={{ zIndex: zIndex.popoverMenu }}
         >
-          <button
+          <Button
+            ref={foldRef}
             type="button"
-            className="flex h-full w-full items-center px-3 text-left text-xs text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:text-slate-400"
+            role="menuitem"
+            variant="ghost"
+            size="sm"
+            className="w-full justify-start"
+            disabled={!canFold}
             onClick={() => {
-              if (!canCollapse) {
+              if (!canFold) {
                 return
               }
 
-              onCollapse()
+              onFold()
               onOpenChange(false)
             }}
-            disabled={!canCollapse}
           >
-            Collapse
-          </button>
+            Fold
+          </Button>
         </div>
       ) : null}
     </div>

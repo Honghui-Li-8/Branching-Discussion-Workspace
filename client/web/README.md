@@ -52,8 +52,7 @@ step (`w-64`), a relative unit (`w-full`, `min-w-0`), or a semantic max-width in
 `min-*` and `max-*` are constraints rather than pins and are allowed. px stays correct inside
 shadows, blurs, and hairline borders.
 
-ESLint enforces this at `warn` — a ratchet on new code, not a gate, since the existing
-violations are tracked against their own tickets.
+ESLint enforces this at `error`.
 
 ### Landing visual
 

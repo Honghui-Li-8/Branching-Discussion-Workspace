@@ -8,6 +8,8 @@ type TreeCanvasContentProps = {
   isLoading: boolean
   error: TRPCClientErrorLike<AppRouter> | null
   conversationNodeId: string | null
+  /** The card marked "Creating branch…", if a branch is being created from it. */
+  branchPendingParentId: string | null
   expandedFoldMenuNodeId: string | null
   expandedCardOptionsNodeId: string | null
   onOpenConversation: (nodeId: string) => void
@@ -26,6 +28,7 @@ export const TreeCanvasContent = ({
   isLoading,
   error,
   conversationNodeId,
+  branchPendingParentId,
   expandedFoldMenuNodeId,
   expandedCardOptionsNodeId,
   onOpenConversation,
@@ -49,6 +52,7 @@ export const TreeCanvasContent = ({
         <TreeCanvasScene
           layout={layout}
           conversationNodeId={conversationNodeId}
+          branchPendingParentId={branchPendingParentId}
           expandedFoldMenuNodeId={expandedFoldMenuNodeId}
           expandedCardOptionsNodeId={expandedCardOptionsNodeId}
           onOpenConversation={onOpenConversation}

@@ -1,8 +1,24 @@
-import { useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAppDispatch, useAppSelector } from '../../../store/hooks'
 import { selectOpenNodeId, setOpenNodeId } from '../../../store/slices/appShellSlice'
 const DEFAULT_PANEL_WIDTH = 560
 const MIN_PANEL_WIDTH = 300
+
+/**
+ * The fallback that clears a branch-being-created mark nothing else cleared.
+ * `branchAndSendFollowup` returns before the turn completes, so with a healthy
+ * API the tree refetch carrying the child lands within a few seconds.
+ */
+export const BRANCH_PENDING_TIMEOUT_MS = 20_000
+
+/**
+ * A branch request in flight from the open node. `childNodeId` is recorded when
+ * the request succeeds; the mark clears once that id is in the tree layout.
+ */
+export type BranchPending = {
+  parentNodeId: string
+  childNodeId: string | null
+}
 
 export type BranchFollowupBootstrap = {
   turnId: string
@@ -67,6 +83,42 @@ export const useDiscussionTreeUiState = ({
   }
   const [foldedNodeIds, setFoldedNodeIds] = useState<Record<string, boolean>>({})
 
+  // A11a: the parent card's branch-being-created mark. Set on confirm, ended by
+  // the child reaching the layout (derived by the view), a failure, or the
+  // timeout — never by the mutation settling, because a success opens the
+  // child and unmounts the panel the mutation lives in.
+  const [branchPending, setBranchPending] = useState<BranchPending | null>(null)
+  const branchPendingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const clearBranchPendingTimer = useCallback(() => {
+    if (branchPendingTimerRef.current !== null) {
+      clearTimeout(branchPendingTimerRef.current)
+      branchPendingTimerRef.current = null
+    }
+  }, [])
+
+  // Branching happens from one of the open node's own replies, so the open
+  // node is the parent.
+  const startBranchPending = useCallback(() => {
+    if (openNodeId === null) {
+      return
+    }
+
+    setBranchPending({ parentNodeId: openNodeId, childNodeId: null })
+    clearBranchPendingTimer()
+    branchPendingTimerRef.current = setTimeout(() => {
+      branchPendingTimerRef.current = null
+      setBranchPending(null)
+    }, BRANCH_PENDING_TIMEOUT_MS)
+  }, [openNodeId, clearBranchPendingTimer])
+
+  const failBranchPending = useCallback(() => {
+    clearBranchPendingTimer()
+    setBranchPending(null)
+  }, [clearBranchPendingTimer])
+
+  useEffect(() => clearBranchPendingTimer, [clearBranchPendingTimer])
+
   const clampPanelWidth = (candidate: number) => {
     if (!containerWidth) {
       return candidate
@@ -116,6 +168,9 @@ export const useDiscussionTreeUiState = ({
   ) => {
     dispatch(setOpenNodeId(nodeId))
     setPendingBootstrap({ nodeId, bootstrap: branchFollowupBootstrap })
+    setBranchPending((current) =>
+      current && current.childNodeId === null ? { ...current, childNodeId: nodeId } : current,
+    )
     clearMenus()
     setConversationPanelFullscreen(false)
     setConversationPanelWidth((current) => clampPanelWidth(current))
@@ -211,5 +266,8 @@ export const useDiscussionTreeUiState = ({
     onCardOptionsOpenChange,
     onFoldedMenuOpenChange,
     clearMenus,
+    branchPending,
+    startBranchPending,
+    failBranchPending,
   }
 }

@@ -11,7 +11,7 @@ import { Provider } from 'react-redux'
 
 import { createAppStore } from '../../../store'
 import { setOpenNodeId } from '../../../store/slices/appShellSlice'
-import { useDiscussionTreeUiState } from './useDiscussionTreeUiState'
+import { BRANCH_PENDING_TIMEOUT_MS, useDiscussionTreeUiState } from './useDiscussionTreeUiState'
 
 const renderUiState = (containerWidth = 1000) => {
   const store = createAppStore()
@@ -104,5 +104,93 @@ describe('conversation panel state (A10)', () => {
       nodeId: 'child',
       branchFollowupBootstrap: null,
     })
+  })
+})
+
+describe('branch being created (A11a)', () => {
+  const bootstrap = {
+    turnId: 't1',
+    userFollowupMessageId: null,
+    text: 'Why?',
+    status: 'pending' as const,
+  }
+
+  afterEach(() => {
+    jest.useRealTimers()
+  })
+
+  it('a start marks the open node as the parent; a failure clears it', () => {
+    const { result } = renderUiState()
+    act(() => result.current.openConversation('parent'))
+    expect(result.current.branchPending).toBeNull()
+
+    act(() => result.current.startBranchPending())
+    expect(result.current.branchPending).toEqual({ parentNodeId: 'parent', childNodeId: null })
+
+    act(() => result.current.failBranchPending())
+    expect(result.current.branchPending).toBeNull()
+  })
+
+  it('with no node open, a start marks nothing', () => {
+    const { result } = renderUiState()
+
+    act(() => result.current.startBranchPending())
+
+    expect(result.current.branchPending).toBeNull()
+  })
+
+  it('opening the created child records it on the pending entry, once', () => {
+    const { result } = renderUiState()
+    act(() => result.current.openConversation('parent'))
+    act(() => result.current.startBranchPending())
+
+    act(() => result.current.openConversationWithBranchFollowup('child', bootstrap))
+    expect(result.current.branchPending).toEqual({ parentNodeId: 'parent', childNodeId: 'child' })
+
+    // A later branch open without a new start does not rewrite the resolved entry.
+    act(() => result.current.openConversationWithBranchFollowup('other', bootstrap))
+    expect(result.current.branchPending).toEqual({ parentNodeId: 'parent', childNodeId: 'child' })
+  })
+
+  it('a branch open with nothing pending marks nothing', () => {
+    const { result } = renderUiState()
+
+    act(() => result.current.openConversationWithBranchFollowup('child', bootstrap))
+
+    expect(result.current.branchPending).toBeNull()
+  })
+
+  it('the timeout clears it, and a restart resets the timer', () => {
+    jest.useFakeTimers()
+    const { result } = renderUiState()
+    act(() => result.current.openConversation('parent'))
+    act(() => result.current.startBranchPending())
+
+    act(() => {
+      jest.advanceTimersByTime(BRANCH_PENDING_TIMEOUT_MS - 5_000)
+    })
+    act(() => result.current.startBranchPending())
+    act(() => {
+      jest.advanceTimersByTime(BRANCH_PENDING_TIMEOUT_MS - 1)
+    })
+    // Past the first start's deadline, inside the restart's.
+    expect(result.current.branchPending).toEqual({ parentNodeId: 'parent', childNodeId: null })
+
+    act(() => {
+      jest.advanceTimersByTime(1)
+    })
+    expect(result.current.branchPending).toBeNull()
+  })
+
+  it('unmounting clears the timer', () => {
+    jest.useFakeTimers()
+    const { result, unmount } = renderUiState()
+    act(() => result.current.openConversation('parent'))
+    act(() => result.current.startBranchPending())
+    expect(jest.getTimerCount()).toBe(1)
+
+    unmount()
+
+    expect(jest.getTimerCount()).toBe(0)
   })
 })
