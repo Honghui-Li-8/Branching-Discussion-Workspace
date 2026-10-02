@@ -13,6 +13,31 @@ export type BranchSelectionPayload = {
   endOffset: number
 }
 
+const WORD_CHARACTER = /[\p{L}\p{N}_]/u
+
+/**
+ * Whole-reply selection: from the first to the last word character of the rendered text, the
+ * same trimming the drag path's whole-word snap applies at its ends. Null when there is no word.
+ */
+export const buildWholeReplyRange = (renderedText: string): BranchSelectionRange | null => {
+  let start = 0
+  let end = renderedText.length
+
+  while (start < end && !WORD_CHARACTER.test(renderedText[start]!)) {
+    start += 1
+  }
+
+  while (end > start && !WORD_CHARACTER.test(renderedText[end - 1]!)) {
+    end -= 1
+  }
+
+  if (start >= end) {
+    return null
+  }
+
+  return { quote: renderedText.slice(start, end), start, end }
+}
+
 export const canSubmitBranchRequest = ({
   hasPendingBranchRequest,
   isBranchMutationPending,

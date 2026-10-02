@@ -17,8 +17,12 @@ cheap additive change rather than a removal pass. Decided 2026-08-19.
 - An ESLint `no-restricted-syntax` rule flags `w-[…px]` / `h-[…px]` in class strings.
   `min-*` and `max-*` are constraints, not pins, and are not matched; hairlines under 10px
   are excluded, as px is the correct unit there.
-- The rule ships at **`warn`**: a ratchet on new code, not a gate, because three genuine
-  pins remain and are owned by ticket A11a. It graduates to `error` when those clear.
+- The rule shipped at **`warn`**: a ratchet on new code, not a gate, because four genuine
+  pins remained, owned by ticket A11a (the 2026-09 audit counted three and missed the
+  folded-nodes menu's fixed height). It graduated to **`error`** when A11a cleared them.
+- An inline `rem` width derived from a layout constant is the sanctioned form for an
+  absolutely positioned canvas item: the tree card's CSS width and the layout that places
+  it read the same `CARD_WIDTH_REM`, so the two cannot drift apart at any root font size.
 - Narrowing the rule dropped its coverage of `min-*` overflow; that risk is caught by the
   reflow harness instead (ADR-0004).
 - `check:sizing-rule` lints a fixture with one pin and one fluid width and fails unless

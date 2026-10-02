@@ -27,4 +27,8 @@ above is unchanged — and at the 720 zoom equivalent. Contrast and target size 
 - The reflow harness originally navigated only the unauthenticated route, so the signed-in
   workspace shell was measured at zero widths. A06 retargeted it (a route table shared with the
   router, authentication by request interception); A10 added the populated signed-in state and
-  the 390 verification width, so both shell states are measured at seven widths.
+  the 390 verification width, so both shell states are measured at seven widths. A11a gave the
+  populated state a per-procedure fixture map and a branch node open, so the tree and
+  conversation chrome are measured at every width — in the shell's own scrolling and labelled
+  regions as well as the document, because the signed-in shell clips at the viewport and the
+  document alone can never widen there.

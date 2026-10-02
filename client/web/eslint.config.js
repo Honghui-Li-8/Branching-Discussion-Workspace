@@ -38,13 +38,13 @@ export default defineConfig([
     //
     // 23 pre-existing violations were audited and deliberately left in place
     // rather than bulk-fixed — they belong to the surfaces that own them
-    // (the surface rebuilds; the three that remain belong to A11a). So this is a ratchet on new code:
-    // set to 'warn' so it does not fail a build that already carries the
-    // debt, to be raised to 'error' once A11a clears its three pins.
+    // (the surface rebuilds). The rule shipped at 'warn' as a ratchet on new
+    // code while that debt cleared. Raised to error by A11a once its four tree
+    // pins cleared (a fourth, `h-[170px]`, was missed by the 2026-09 audit).
     files: ['**/*.{ts,tsx}'],
     rules: {
       'no-restricted-syntax': [
-        'warn',
+        'error',
         {
           selector:
             'Literal[value=/(^|\\s)([a-z0-9-]+:)*!?(w|h)-\\[[0-9.]{2,}px\\]/]',

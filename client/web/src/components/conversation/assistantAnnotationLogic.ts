@@ -3,6 +3,14 @@ export type AnnotationInteractionMode = 'edit' | 'select' | 'none'
 
 export const ASSISTANT_ANNOTATION_KIND_PREFIX = 'assistant-kind:'
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+
+/**
+ * Persisted messages carry server UUIDs; streaming and optimistic ones do not.
+ * Annotations, and so branching from a reply, exist only on persisted messages.
+ */
+export const isPersistedMessageId = (id: string): boolean => UUID_REGEX.test(id)
+
 export const isAnnotationKind = (kind: string): kind is AssistantAnnotationKind =>
   kind === 'suggestion' || kind === 'branch' || kind === 'suggestion-branch' || kind === 'branch-origin'
 

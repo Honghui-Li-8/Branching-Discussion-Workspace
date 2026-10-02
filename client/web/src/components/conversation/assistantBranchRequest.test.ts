@@ -1,6 +1,7 @@
 import { describe, expect, test } from '@jest/globals'
 import {
   buildBranchSelectionPayload,
+  buildWholeReplyRange,
   canSubmitBranchRequest,
 } from './assistantBranchRequest'
 
@@ -90,6 +91,36 @@ describe('assistantBranchRequest', () => {
       },
       startOffset: 1,
       endOffset: 2,
+    })
+  })
+
+  describe('buildWholeReplyRange', () => {
+    test('trims leading and trailing punctuation and whitespace to the first and last word', () => {
+      const text = '\n  "Bold lead. Two items:\nFirst item\nSecond item."  \n'
+      const range = buildWholeReplyRange(text)
+
+      expect(range).not.toBeNull()
+      expect(range?.quote).toBe('Bold lead. Two items:\nFirst item\nSecond item')
+      expect(range?.quote).toBe(text.slice(range!.start, range!.end))
+    })
+
+    test('keeps inner newlines and punctuation', () => {
+      const text = 'One.\n\nTwo — three!\nFour'
+      expect(buildWholeReplyRange(text)).toEqual({ quote: text, start: 0, end: text.length })
+    })
+
+    test('counts letters and digits in any script as words', () => {
+      const text = '« 42 éclairs »'
+      const range = buildWholeReplyRange(text)
+
+      expect(range?.quote).toBe('42 éclairs')
+      expect(range?.quote).toBe(text.slice(range!.start, range!.end))
+    })
+
+    test('returns null when there is no word character', () => {
+      expect(buildWholeReplyRange('')).toBeNull()
+      expect(buildWholeReplyRange('  \n ')).toBeNull()
+      expect(buildWholeReplyRange('— … !? **')).toBeNull()
     })
   })
 })
