@@ -11,7 +11,7 @@ import { Provider } from 'react-redux'
 
 import { createAppStore } from '../../../store'
 import { setOpenNodeId } from '../../../store/slices/appShellSlice'
-import { useDiscussionTreeUiState } from './useDiscussionTreeUiState'
+import { BRANCH_PENDING_TIMEOUT_MS, branchPendingParentId, useDiscussionTreeUiState } from './useDiscussionTreeUiState'
 
 const renderUiState = (containerWidth = 1000) => {
   const store = createAppStore()
@@ -104,5 +104,278 @@ describe('conversation panel state (A10)', () => {
       nodeId: 'child',
       branchFollowupBootstrap: null,
     })
+  })
+})
+
+describe('tree focus (A11a)', () => {
+  it('starts on the node already open', () => {
+    const store = createAppStore()
+    store.dispatch(setOpenNodeId('n1'))
+    const wrapper = ({ children }: { children: ReactNode }) => <Provider store={store}>{children}</Provider>
+    const { result } = renderHook(() => useDiscussionTreeUiState({ containerWidth: 1000 }), { wrapper })
+
+    expect(result.current.focusedNodeId).toBe('n1')
+  })
+
+  it('an open from outside the tree (the outline) moves the focused node to it', () => {
+    const { result, store } = renderUiState()
+    act(() => result.current.focusNode('n1'))
+
+    act(() => {
+      store.dispatch(setOpenNodeId('n2'))
+    })
+
+    expect(result.current.focusedNodeId).toBe('n2')
+  })
+
+  it('focusing a node never opens it', () => {
+    const { result, store } = renderUiState()
+    act(() => result.current.openConversation('n1'))
+
+    act(() => result.current.focusNode('n2'))
+
+    expect(result.current.focusedNodeId).toBe('n2')
+    expect(store.getState().appShell.openNodeId).toBe('n1')
+    expect(result.current.conversationNodeId).toBe('n1')
+  })
+
+  it('closing the conversation leaves focus where it was', () => {
+    const { result } = renderUiState()
+    act(() => result.current.openConversation('n1'))
+
+    act(() => result.current.closeConversation())
+
+    expect(result.current.focusedNodeId).toBe('n1')
+  })
+})
+
+describe('branch being created (A11a)', () => {
+  const bootstrap = {
+    turnId: 't1',
+    userFollowupMessageId: null,
+    text: 'Why?',
+    status: 'pending' as const,
+  }
+
+  afterEach(() => {
+    jest.useRealTimers()
+  })
+
+  /** The parent card the view marks, with nothing yet in the layout or with `inLayout`. */
+  const markedParent = (pending: ReturnType<typeof renderUiState>['result']['current']['branchPending'], inLayout: string[] = []) =>
+    branchPendingParentId(pending, (nodeId) => inLayout.includes(nodeId))
+
+  it('a start marks the open node as the parent; a failure clears it', () => {
+    const { result } = renderUiState()
+    act(() => result.current.openConversation('parent'))
+    expect(result.current.branchPending).toBeNull()
+
+    let token: number | null = null
+    act(() => {
+      token = result.current.startBranchPending()
+    })
+    expect(result.current.branchPending).toEqual({ parentNodeId: 'parent', requestTokens: [token], childNodeIds: [] })
+    expect(markedParent(result.current.branchPending)).toBe('parent')
+
+    act(() => result.current.failBranchPending(token))
+    expect(result.current.branchPending).toBeNull()
+    expect(markedParent(result.current.branchPending)).toBeNull()
+  })
+
+  it('with no node open, a start marks nothing', () => {
+    const { result } = renderUiState()
+
+    let token: number | null = 0
+    act(() => {
+      token = result.current.startBranchPending()
+    })
+
+    expect(token).toBeNull()
+    expect(result.current.branchPending).toBeNull()
+  })
+
+  it('opening the created child records it on the pending entry, once', () => {
+    const { result } = renderUiState()
+    act(() => result.current.openConversation('parent'))
+    act(() => {
+      result.current.startBranchPending()
+    })
+
+    act(() => result.current.openConversationWithBranchFollowup('child', bootstrap))
+    expect(result.current.branchPending).toEqual({ parentNodeId: 'parent', requestTokens: [], childNodeIds: ['child'] })
+    // The mark holds until the child is in the layout.
+    expect(markedParent(result.current.branchPending)).toBe('parent')
+    expect(markedParent(result.current.branchPending, ['child'])).toBeNull()
+
+    // A later branch open without a new start does not rewrite the resolved entry.
+    act(() => result.current.openConversationWithBranchFollowup('other', bootstrap))
+    expect(result.current.branchPending).toEqual({ parentNodeId: 'parent', requestTokens: [], childNodeIds: ['child'] })
+  })
+
+  it('overlapping requests: one failing keeps the mark while the other is still in flight', () => {
+    const { result } = renderUiState()
+    act(() => result.current.openConversation('parent'))
+    let fromReplyA: number | null = null
+    let fromReplyB: number | null = null
+    act(() => {
+      fromReplyA = result.current.startBranchPending()
+    })
+    act(() => {
+      fromReplyB = result.current.startBranchPending()
+    })
+    expect(fromReplyA).not.toBe(fromReplyB)
+
+    act(() => result.current.failBranchPending(fromReplyA))
+    expect(markedParent(result.current.branchPending)).toBe('parent')
+
+    act(() => result.current.failBranchPending(fromReplyB))
+    expect(result.current.branchPending).toBeNull()
+    expect(markedParent(result.current.branchPending)).toBeNull()
+  })
+
+  it('overlapping requests: a success and a failure in either order leave only the new child to wait for', () => {
+    for (const failingFirst of [true, false]) {
+      const { result, unmount } = renderUiState()
+      act(() => result.current.openConversation('parent'))
+      let fromReplyA: number | null = null
+      act(() => {
+        fromReplyA = result.current.startBranchPending()
+      })
+      act(() => {
+        result.current.startBranchPending()
+      })
+
+      // Reply A's request fails; reply B's creates "child-b". A success does not know which
+      // request it ended, so the order of the two must not matter.
+      if (failingFirst) {
+        act(() => result.current.failBranchPending(fromReplyA))
+        expect(markedParent(result.current.branchPending)).toBe('parent')
+        act(() => result.current.openConversationWithBranchFollowup('child-b', bootstrap))
+      } else {
+        act(() => result.current.openConversationWithBranchFollowup('child-b', bootstrap))
+        expect(markedParent(result.current.branchPending)).toBe('parent')
+        act(() => result.current.failBranchPending(fromReplyA))
+      }
+
+      expect(result.current.branchPending).toEqual({ parentNodeId: 'parent', requestTokens: [], childNodeIds: ['child-b'] })
+      expect(markedParent(result.current.branchPending)).toBe('parent')
+      expect(markedParent(result.current.branchPending, ['child-b'])).toBeNull()
+      unmount()
+    }
+  })
+
+  it('a branch open with nothing pending marks nothing', () => {
+    const { result } = renderUiState()
+
+    act(() => result.current.openConversationWithBranchFollowup('child', bootstrap))
+
+    expect(result.current.branchPending).toBeNull()
+  })
+
+  it('the timeout clears it, and a restart resets the timer', () => {
+    jest.useFakeTimers()
+    const { result } = renderUiState()
+    act(() => result.current.openConversation('parent'))
+    act(() => {
+      result.current.startBranchPending()
+    })
+
+    act(() => {
+      jest.advanceTimersByTime(BRANCH_PENDING_TIMEOUT_MS - 5_000)
+    })
+    act(() => {
+      result.current.startBranchPending()
+    })
+    act(() => {
+      jest.advanceTimersByTime(BRANCH_PENDING_TIMEOUT_MS - 1)
+    })
+    // Past the first start's deadline, inside the restart's.
+    expect(markedParent(result.current.branchPending)).toBe('parent')
+
+    act(() => {
+      jest.advanceTimersByTime(1)
+    })
+    expect(result.current.branchPending).toBeNull()
+  })
+
+  it('unmounting clears the timer', () => {
+    jest.useFakeTimers()
+    const { result, unmount } = renderUiState()
+    act(() => result.current.openConversation('parent'))
+    act(() => {
+      result.current.startBranchPending()
+    })
+    expect(jest.getTimerCount()).toBe(1)
+
+    unmount()
+
+    expect(jest.getTimerCount()).toBe(0)
+  })
+})
+
+describe('panel focus request (A11a review)', () => {
+  const bootstrap = {
+    turnId: 't1',
+    userFollowupMessageId: null,
+    text: 'Why?',
+    status: 'pending' as const,
+  }
+
+  it('a branch open asks that the child’s panel take focus; consuming spends it', () => {
+    const { result } = renderUiState()
+    act(() => result.current.openConversation('parent'))
+
+    act(() => result.current.openConversationWithBranchFollowup('child', bootstrap))
+    expect(result.current.panelFocusRequestNodeId).toBe('child')
+
+    act(() => result.current.consumePanelFocusRequest())
+    expect(result.current.panelFocusRequestNodeId).toBeNull()
+  })
+
+  it('a request for the node about to open survives that open (Back to parent)', () => {
+    const { result, store } = renderUiState()
+    act(() => result.current.openConversation('child'))
+
+    act(() => {
+      result.current.requestPanelFocus('parent')
+      store.dispatch(setOpenNodeId('parent'))
+    })
+
+    expect(result.current.conversationNodeId).toBe('parent')
+    expect(result.current.panelFocusRequestNodeId).toBe('parent')
+  })
+
+  it('opens from the tree and from the Outline ask for nothing', () => {
+    const { result, store } = renderUiState()
+
+    act(() => result.current.openConversation('n1'))
+    expect(result.current.panelFocusRequestNodeId).toBeNull()
+
+    act(() => {
+      store.dispatch(setOpenNodeId('n2'))
+    })
+    expect(result.current.panelFocusRequestNodeId).toBeNull()
+  })
+
+  it('an open of another node drops a pending request, from the tree or the Outline', () => {
+    const { result, store } = renderUiState()
+    act(() => result.current.openConversationWithBranchFollowup('child', bootstrap))
+    act(() => result.current.openConversation('other'))
+    expect(result.current.panelFocusRequestNodeId).toBeNull()
+
+    act(() => result.current.openConversationWithBranchFollowup('child', bootstrap))
+    act(() => {
+      store.dispatch(setOpenNodeId('elsewhere'))
+    })
+    expect(result.current.panelFocusRequestNodeId).toBeNull()
+  })
+
+  it('closing the conversation drops a pending request', () => {
+    const { result } = renderUiState()
+    act(() => result.current.openConversationWithBranchFollowup('child', bootstrap))
+
+    act(() => result.current.closeConversation())
+
+    expect(result.current.panelFocusRequestNodeId).toBeNull()
   })
 })

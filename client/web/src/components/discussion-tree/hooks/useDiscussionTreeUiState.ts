@@ -1,8 +1,35 @@
-import { useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAppDispatch, useAppSelector } from '../../../store/hooks'
 import { selectOpenNodeId, setOpenNodeId } from '../../../store/slices/appShellSlice'
 const DEFAULT_PANEL_WIDTH = 560
 const MIN_PANEL_WIDTH = 300
+
+/**
+ * The fallback that clears a branch-being-created mark nothing else cleared.
+ * `branchAndSendFollowup` returns before the turn completes, so with a healthy
+ * API the tree refetch carrying the child lands within a few seconds.
+ */
+export const BRANCH_PENDING_TIMEOUT_MS = 20_000
+
+/**
+ * Branch requests from one parent: those still in flight, by token, and the
+ * children the successful ones created. The parent stays marked while any
+ * request is in flight or any created child has yet to reach the tree layout.
+ */
+export type BranchPending = {
+  parentNodeId: string
+  requestTokens: number[]
+  childNodeIds: string[]
+}
+
+/** The parent card to mark, if any: `isInLayout` says whether a node has reached the tree layout. */
+export const branchPendingParentId = (
+  pending: BranchPending | null,
+  isInLayout: (nodeId: string) => boolean,
+): string | null =>
+  pending && (pending.requestTokens.length > 0 || pending.childNodeIds.some((nodeId) => !isInLayout(nodeId)))
+    ? pending.parentNodeId
+    : null
 
 export type BranchFollowupBootstrap = {
   turnId: string
@@ -59,13 +86,106 @@ export const useDiscussionTreeUiState = ({
   // node it was made for, it is dropped, so coming back opens the persisted
   // conversation instead of replaying the turn overlay. The updater reads the
   // latest queued bootstrap, so a branch open's own bootstrap always survives.
+  // A11a: the tree's keyboard focus — which card holds the tree's one tab stop.
+  // Separate from the open node: focusing never opens. It follows any open,
+  // the Outline's included, but only as state; DOM focus stays where the user is.
+  const [focusedNodeId, setFocusedNodeId] = useState<string | null>(openNodeId)
+  // A11a review: a one-shot request that the panel of the node about to open
+  // take DOM focus — set only by node changes made from inside the panel ("Back
+  // to parent", a created branch), whose control unmounts with the old panel.
+  // Any open of another node, or a close, drops it, so a later open from the
+  // tree or the Outline never moves focus.
+  const [panelFocusRequestNodeId, setPanelFocusRequestNodeId] = useState<string | null>(null)
   const [lastOpenNodeId, setLastOpenNodeId] = useState(openNodeId)
   if (openNodeId !== lastOpenNodeId) {
     setLastOpenNodeId(openNodeId)
-    if (openNodeId !== null) setConversationPanelFullscreen(false)
+    if (openNodeId !== null) {
+      setConversationPanelFullscreen(false)
+      setFocusedNodeId(openNodeId)
+    }
     setPendingBootstrap((current) => (current && current.nodeId !== openNodeId ? null : current))
+    setPanelFocusRequestNodeId((current) => (current === openNodeId ? current : null))
   }
   const [foldedNodeIds, setFoldedNodeIds] = useState<Record<string, boolean>>({})
+
+  // A11a: the parent card's branch-being-created mark. Set on confirm, ended by
+  // the child reaching the layout (derived by the view), a failure, or the
+  // timeout — never by the mutation settling, because a success opens the
+  // child and unmounts the panel the mutation lives in. Each reply's follow-up
+  // menu has its own mutation, so requests can overlap: each start gets a token
+  // and a failure ends only its own request.
+  const [branchPending, setBranchPending] = useState<BranchPending | null>(null)
+  const branchPendingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const branchRequestTokenRef = useRef(0)
+
+  const clearBranchPendingTimer = useCallback(() => {
+    if (branchPendingTimerRef.current !== null) {
+      clearTimeout(branchPendingTimerRef.current)
+      branchPendingTimerRef.current = null
+    }
+  }, [])
+
+  // Branching happens from one of the open node's own replies, so the open
+  // node is the parent. A start from another parent replaces the entry. The
+  // timeout is one fallback for the whole mark, restarted by every start.
+  const startBranchPending = useCallback((): number | null => {
+    if (openNodeId === null) {
+      return null
+    }
+
+    branchRequestTokenRef.current += 1
+    const token = branchRequestTokenRef.current
+    setBranchPending((current) =>
+      current && current.parentNodeId === openNodeId
+        ? { ...current, requestTokens: [...current.requestTokens, token] }
+        : { parentNodeId: openNodeId, requestTokens: [token], childNodeIds: [] },
+    )
+    clearBranchPendingTimer()
+    branchPendingTimerRef.current = setTimeout(() => {
+      branchPendingTimerRef.current = null
+      setBranchPending(null)
+    }, BRANCH_PENDING_TIMEOUT_MS)
+    return token
+  }, [openNodeId, clearBranchPendingTimer])
+
+  // A success reports only the child it created, so it ends the oldest request
+  // in flight (see openConversationWithBranchFollowup). Requests from one parent
+  // are interchangeable for the mark, so a failure whose own token a success
+  // already took ends the oldest one left instead.
+  const failBranchPending = useCallback((token: number | null) => {
+    if (token === null) {
+      return
+    }
+
+    setBranchPending((current) => {
+      if (!current || current.requestTokens.length === 0) {
+        return current
+      }
+
+      const ended = current.requestTokens.includes(token) ? token : current.requestTokens[0]
+      const requestTokens = current.requestTokens.filter((candidate) => candidate !== ended)
+      return requestTokens.length === 0 && current.childNodeIds.length === 0
+        ? null
+        : { ...current, requestTokens }
+    })
+  }, [])
+
+  // The fallback has nothing left to end once every request has.
+  useEffect(() => {
+    if (branchPending === null) {
+      clearBranchPendingTimer()
+    }
+  }, [branchPending, clearBranchPendingTimer])
+
+  useEffect(() => clearBranchPendingTimer, [clearBranchPendingTimer])
+
+  const requestPanelFocus = useCallback((nodeId: string) => {
+    setPanelFocusRequestNodeId(nodeId)
+  }, [])
+
+  const consumePanelFocusRequest = useCallback(() => {
+    setPanelFocusRequestNodeId(null)
+  }, [])
 
   const clampPanelWidth = (candidate: number) => {
     if (!containerWidth) {
@@ -102,6 +222,17 @@ export const useDiscussionTreeUiState = ({
     })
   }
 
+  // A11a: auto-follow reveals a hidden target by unfolding it and its folded
+  // ancestors in one write. Each is an explicit unfold, the same as choosing it
+  // from the "N+" menu, so it stays unfolded until the user folds it again.
+  const unfoldNodes = (nodeIds: string[]) => {
+    setFoldedNodeIds((current) =>
+      nodeIds.every((nodeId) => current[nodeId] === false)
+        ? current
+        : { ...current, ...Object.fromEntries(nodeIds.map((nodeId) => [nodeId, false])) },
+    )
+  }
+
   const openConversation = (nodeId: string) => {
     dispatch(setOpenNodeId(nodeId))
     setPendingBootstrap(null)
@@ -116,6 +247,18 @@ export const useDiscussionTreeUiState = ({
   ) => {
     dispatch(setOpenNodeId(nodeId))
     setPendingBootstrap({ nodeId, bootstrap: branchFollowupBootstrap })
+    // The branch was confirmed in the follow-up menu, which unmounts with the
+    // parent's panel: focus goes to the child's panel when it opens.
+    setPanelFocusRequestNodeId(nodeId)
+    setBranchPending((current) =>
+      current && current.requestTokens.length > 0
+        ? {
+            ...current,
+            requestTokens: current.requestTokens.slice(1),
+            childNodeIds: [...current.childNodeIds, nodeId],
+          }
+        : current,
+    )
     clearMenus()
     setConversationPanelFullscreen(false)
     setConversationPanelWidth((current) => clampPanelWidth(current))
@@ -189,6 +332,10 @@ export const useDiscussionTreeUiState = ({
     setExpandedFoldMenuNodeId(nextOpen ? nodeId : null)
   }
 
+  const focusNode = useCallback((nodeId: string) => {
+    setFocusedNodeId(nodeId)
+  }, [])
+
   return {
     foldedNodeIds,
     expandedFoldMenuNodeId,
@@ -203,6 +350,7 @@ export const useDiscussionTreeUiState = ({
     panelWidthMax,
     foldNode,
     unfoldNode,
+    unfoldNodes,
     openConversation,
     openConversationWithBranchFollowup,
     closeConversation,
@@ -211,5 +359,13 @@ export const useDiscussionTreeUiState = ({
     onCardOptionsOpenChange,
     onFoldedMenuOpenChange,
     clearMenus,
+    focusedNodeId,
+    focusNode,
+    branchPending,
+    startBranchPending,
+    failBranchPending,
+    panelFocusRequestNodeId,
+    requestPanelFocus,
+    consumePanelFocusRequest,
   }
 }

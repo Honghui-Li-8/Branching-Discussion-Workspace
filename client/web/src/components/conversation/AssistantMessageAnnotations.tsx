@@ -13,14 +13,16 @@ import {
   type TextAnnotation,
   type W3CTextAnnotation,
 } from '@recogito/react-text-annotator'
+import { NOT_ANNOTATABLE_SELECTOR } from '@recogito/text-annotator'
 import type { inferRouterInputs, inferRouterOutputs } from '@trpc/server'
 import type { AppRouter } from '@branching/shared'
-import type { ReactNode } from 'react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import type { ReactNode, Ref } from 'react'
+import { useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import { trpc } from '../../trpc'
 import { AssistantSelectionMenu } from './AssistantSelectionMenu'
 import {
   buildBranchSelectionPayload,
+  buildWholeReplyRange,
   canSubmitBranchRequest,
 } from './assistantBranchRequest'
 import {
@@ -28,17 +30,34 @@ import {
   getAnnotationInteractionMode,
   getBranchActionKind,
   isDisplayOnlyAnnotationKind,
+  isPersistedMessageId,
   parseAnnotationKindTag,
   resolveAnnotationKind,
   type AssistantAnnotationKind,
 } from './assistantAnnotationLogic'
 import { useAssistantAnnotationSession } from './assistantAnnotationSession'
 import { findAnnotationIdFromClick } from './assistantAnnotationHitTest'
+import { useBranchRequest } from '../discussion-tree/branchRequestContext'
+
+/** Lets a control outside the annotation layer select the whole reply. */
+export type WholeReplySelectionHandle = {
+  /** `opener` is the control that asked; focus returns to it when the menu is dismissed. */
+  selectWholeReply: (opener?: HTMLElement) => void
+}
+
+// Which open menu came from "Branch from this reply", so only that path moves focus (A11a).
+// A drag selection must not: moving focus collapses the document selection, and Recogito's
+// selectionchange handler then deletes the just-dragged annotation and closes the menu.
+type WholeReplyOpen = {
+  annotationId: string
+  opener: HTMLElement | null
+}
 
 type AssistantMessageAnnotationWrapperProps = {
   messageId: string
   conversationModel?: string
   readOnly?: boolean
+  wholeReplyRef?: Ref<WholeReplySelectionHandle>
   onBranchFollowupCreated?: (
     nodeId: string,
     branchFollowupBootstrap: {
@@ -57,8 +76,6 @@ const LOCAL_ANNOTATION_USER = {
 }
 
 const buildAnnotationSource = (messageId: string) => `assistant-message:${messageId}`
-const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
-const isUuid = (value: string): boolean => UUID_REGEX.test(value)
 
 type RouterOutputs = inferRouterOutputs<AppRouter>
 type RouterInputs = inferRouterInputs<AppRouter>
@@ -287,6 +304,103 @@ const getWholeWordTarget = (
   }
 }
 
+/**
+ * The whole reply as one selector. Offsets count only annotatable text, as Recogito's own do:
+ * the selection popup renders inside the annotator element (`asPortal={false}`) and is marked
+ * not-annotatable, so its text is skipped whether or not it is still mounted.
+ */
+const buildWholeReplySelector = (
+  annotatorElement: HTMLElement,
+): TextAnnotation['target']['selector'][number] | null => {
+  const doc = annotatorElement.ownerDocument
+  const walker = doc.createTreeWalker(annotatorElement, NodeFilter.SHOW_TEXT, {
+    acceptNode: (node) =>
+      node.parentElement?.closest(NOT_ANNOTATABLE_SELECTOR)
+        ? NodeFilter.FILTER_REJECT
+        : NodeFilter.FILTER_ACCEPT,
+  })
+
+  const textNodes: Text[] = []
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    textNodes.push(node as Text)
+  }
+
+  const wholeReply = buildWholeReplyRange(textNodes.map((node) => node.data).join(''))
+  if (!wholeReply) {
+    return null
+  }
+
+  const range = doc.createRange()
+  let nodeStart = 0
+  let hasStart = false
+  for (const node of textNodes) {
+    const nodeEnd = nodeStart + node.data.length
+    if (!hasStart && wholeReply.start < nodeEnd) {
+      range.setStart(node, wholeReply.start - nodeStart)
+      hasStart = true
+    }
+    if (hasStart && wholeReply.end <= nodeEnd) {
+      range.setEnd(node, wholeReply.end - nodeStart)
+      return { ...wholeReply, range }
+    }
+    nodeStart = nodeEnd
+  }
+
+  return null
+}
+
+type AssistantWholeReplySelectorProps = {
+  handleRef: Ref<WholeReplySelectionHandle>
+  onWholeReplyOpen: (open: WholeReplyOpen) => void
+}
+
+// Rendered outside <TextAnnotator> so it adds nothing to the annotated text. It opens the same
+// popup a drag selection opens, by adding and selecting a transient annotation of the same shape.
+const AssistantWholeReplySelector = ({
+  handleRef,
+  onWholeReplyOpen,
+}: AssistantWholeReplySelectorProps) => {
+  const annotator = useAnnotator<
+    RecogitoTextAnnotator<TextAnnotation, W3CTextAnnotation> | undefined
+  >()
+
+  useImperativeHandle(
+    handleRef,
+    () => ({
+      selectWholeReply: (opener) => {
+        if (!annotator) {
+          return
+        }
+
+        annotator.cancelSelected()
+
+        const selector = buildWholeReplySelector(annotator.element)
+        if (!selector) {
+          return
+        }
+
+        // Any unique client id; the drag path's ids are client-made too.
+        const id = createIdempotencyKey()
+        const annotation: TextAnnotation = {
+          id,
+          bodies: [],
+          target: {
+            annotation: id,
+            selector: [{ id: `${id}-selector`, ...selector }],
+          },
+        }
+
+        onWholeReplyOpen({ annotationId: id, opener: opener ?? null })
+        annotator.state.store.addAnnotation(annotation)
+        annotator.setSelected(id, true)
+      },
+    }),
+    [annotator, onWholeReplyOpen],
+  )
+
+  return null
+}
+
 type AssistantAnnotationHydrationProps = {
   initialAnnotations: W3CTextAnnotation[]
   suspendHydration: boolean
@@ -319,6 +433,7 @@ type AssistantAnnotationPopupProps = {
   onBranchPendingStateChange: (pending: boolean) => void
   onBranchFollowupCreated?: AssistantMessageAnnotationWrapperProps['onBranchFollowupCreated']
   isBranchPending: boolean
+  wholeReplyOpen: WholeReplyOpen | null
 }
 
 const AssistantAnnotationPopup = ({
@@ -329,11 +444,14 @@ const AssistantAnnotationPopup = ({
   onBranchPendingStateChange,
   onBranchFollowupCreated,
   isBranchPending,
+  wholeReplyOpen,
 }: AssistantAnnotationPopupProps) => {
   const annotator = useAnnotator<
     RecogitoTextAnnotator<TextAnnotation, W3CTextAnnotation> | undefined
   >()
   const utils = trpc.useUtils()
+  // Marks the parent tree card while the branch is created (A11a); no-ops outside the tree.
+  const { branchRequestStarted, branchRequestFailed } = useBranchRequest()
   const branchAndSendFollowupMutation = trpc.branchAndSendFollowup.useMutation()
   const suggestMutation = trpc.messageSuggestFromSelection.useMutation()
   const deleteAnnotationMutation = trpc.messageAnnotationDelete.useMutation()
@@ -513,6 +631,7 @@ const AssistantAnnotationPopup = ({
           markAnnotationPersisted(annotation.id)
           clearPendingDismissState()
           onBranchPendingStateChange(true)
+          const branchRequestToken = branchRequestStarted()
           console.log('[assistant-selection] selected text', {
             messageId,
             kind: branchActionKind,
@@ -537,6 +656,7 @@ const AssistantAnnotationPopup = ({
               ])
             },
             onError: (error) => {
+              branchRequestFailed(branchRequestToken)
               console.error('[assistant-selection] failed to branch and send follow-up', {
                 messageId,
                 annotationId: annotation.id,
@@ -616,6 +736,8 @@ const AssistantAnnotationPopup = ({
           )
         }
 
+        const isWholeReplyMenu = wholeReplyOpen?.annotationId === annotation.id
+
         return (
           <AssistantSelectionMenu
             selectedText={selectedText}
@@ -624,6 +746,8 @@ const AssistantAnnotationPopup = ({
             onDelete={handleDeleteAnnotation}
             onDismiss={handleDismiss}
             isBranchActionPending={isBranchActionPending}
+            focusInputOnOpen={isWholeReplyMenu}
+            returnFocusTo={isWholeReplyMenu ? wholeReplyOpen.opener : null}
           />
         )
       }}
@@ -820,12 +944,13 @@ export const AssistantMessageAnnotationWrapper = ({
   messageId,
   conversationModel = 'gpt-5',
   readOnly = false,
+  wholeReplyRef,
   onBranchFollowupCreated,
   children,
 }: AssistantMessageAnnotationWrapperProps) => {
   const [isBranchPending, setIsBranchPending] = useState(false)
-  const isPersistedMessageId = useMemo(() => isUuid(messageId), [messageId])
-  const shouldEnableAnnotations = isPersistedMessageId
+  const [wholeReplyOpen, setWholeReplyOpen] = useState<WholeReplyOpen | null>(null)
+  const shouldEnableAnnotations = useMemo(() => isPersistedMessageId(messageId), [messageId])
 
   const annotationSource = useMemo(() => buildAnnotationSource(messageId), [messageId])
   const messageAnnotationsQuery = trpc.messageAnnotationsByMessage.useQuery(
@@ -916,12 +1041,19 @@ export const AssistantMessageAnnotationWrapper = ({
           onBranchPendingStateChange={setIsBranchPending}
           onBranchFollowupCreated={onBranchFollowupCreated}
           isBranchPending={isBranchPending}
+          wholeReplyOpen={wholeReplyOpen}
         />
       </TextAnnotator>
       <AssistantAnnotationHydration
         initialAnnotations={initialAnnotations}
         suspendHydration={isBranchPending}
       />
+      {!readOnly && wholeReplyRef ? (
+        <AssistantWholeReplySelector
+          handleRef={wholeReplyRef}
+          onWholeReplyOpen={setWholeReplyOpen}
+        />
+      ) : null}
     </Annotorious>
   )
 }

@@ -9,6 +9,9 @@
  * known pin and one known fluid width, and fails unless the rule fires on
  * exactly the pin. Mirrors check-deprecations.mjs: a required task in
  * scripts/test-all.sh, so CI enforces it even though `yarn lint` is not there.
+ *
+ * The rule is at `error` (A11a cleared the last pins), so eslint exits 1 on the
+ * fixture's pin; the catch below reads the JSON report from that non-zero exit.
  */
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
