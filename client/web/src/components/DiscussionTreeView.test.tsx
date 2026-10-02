@@ -16,7 +16,10 @@ import { DiscussionTreeView } from './DiscussionTreeView'
 import { renderWithProviders } from '../testing/renderWithProviders'
 import { trpcFetch } from '../testing/trpcFetch'
 import { seriousViolations } from '../testing/axe'
+import { tabStops } from '../testing/tabStops'
+import { WorkspaceOutline } from './WorkspaceOutline'
 import { BRANCH_PENDING_TIMEOUT_MS } from './discussion-tree/hooks/useDiscussionTreeUiState'
+import { setOpenNodeId } from '../store/slices/appShellSlice'
 import {
   DEEP,
   EMPTY,
@@ -45,24 +48,38 @@ afterEach(() => {
 // controls stand in for the follow-up menu's branch request (A11a/7): confirm
 // signals the start through the real context, created opens the new child the
 // way a successful request does, and failed signals the error path. It also
-// prints the parent the view hands the panel for its provenance bar (A11a/8).
+// prints the parent the view hands the panel for its provenance bar (A11a/8),
+// and renders the real provenance bar. Its root takes focus the way the real
+// panel's does — the same hook, the same programmatic focus target — so the
+// focus request is tested end to end here (A11a review, finding 1).
 const mockPanelProps = jest.fn()
 jest.mock('./NodeConversationPanel', () => {
-  const { useBranchRequest } = jest.requireActual<typeof import('./discussion-tree/branchRequestContext')>(
-    './discussion-tree/branchRequestContext',
+  const { useRef } = jest.requireActual<typeof import('react')>('react')
+  const { useBranchRequest, usePanelFocusRequest } = jest.requireActual<
+    typeof import('./discussion-tree/branchRequestContext')
+  >('./discussion-tree/branchRequestContext')
+  const { BranchProvenanceBar } = jest.requireActual<typeof import('./conversation/BranchProvenanceBar')>(
+    './conversation/BranchProvenanceBar',
   )
   return {
     NodeConversationPanel: (props: {
-      node: { title: string }
+      node: { id: string; title: string }
       onOpenBranchConversation: (nodeId: string, bootstrap: unknown) => void
       parentNode?: { id: string; title: string } | null
     }) => {
       mockPanelProps(props)
       const { branchRequestStarted, branchRequestFailed } = useBranchRequest()
+      const panelRef = useRef<HTMLElement | null>(null)
+      usePanelFocusRequest(props.node.id, panelRef)
       return (
         <>
-          <aside aria-label="Conversation (stub)">{props.node.title}</aside>
+          <aside ref={panelRef} tabIndex={-1} aria-label="Conversation (stub)">
+            {props.node.title}
+          </aside>
           <div role="group" aria-label="Conversation stub controls">
+            {props.parentNode ? (
+              <BranchProvenanceBar parentId={props.parentNode.id} parentTitle={props.parentNode.title} sourceLabel={null} />
+            ) : null}
             <p>Parent: {props.parentNode?.title ?? 'no parent'}</p>
             <button type="button" onClick={branchRequestStarted}>
               Stub: confirm branch
@@ -116,6 +133,8 @@ const cards = () => within(treeRegion()).queryAllByRole('treeitem')
 const card = (title: string) => within(treeRegion()).getByRole('treeitem', { name: title })
 const findCard = async (title: string) =>
   within(await screen.findByRole('region', { name: 'Discussion tree view' })).findByRole('treeitem', { name: title })
+/** A card's accessible name: the title it is labelled by. */
+const titleOf = (item: Element) => document.getElementById(item.getAttribute('aria-labelledby') ?? '')?.textContent
 
 /**
  * The nodes a fresh render shows: the root, and every node with no Closed or
@@ -156,6 +175,7 @@ describe('discussion tree seam (A11a)', () => {
 
   beforeEach(() => {
     mockPanelProps.mockClear()
+    ;(Element.prototype.scrollIntoView as jest.Mock).mockClear()
   })
 
   it('empty: a workspace with no nodes says so', async () => {
@@ -643,6 +663,604 @@ describe('discussion tree seam (A11a)', () => {
         jest.advanceTimersByTime(1)
       })
       expect(marks()).toHaveLength(0)
+    })
+  })
+
+  describe('focus after a node change from inside the panel (A11a review)', () => {
+    const panel = () => screen.getByRole('complementary', { name: 'Conversation (stub)' })
+    const openFromTree = (title: string) =>
+      fireEvent.click(within(card(title)).getByRole('button', { name: `Open ${title}` }))
+
+    it('"Back to parent" moves focus into the parent’s conversation as it opens', async () => {
+      const { container, store } = renderTree(DEEP)
+      await findCard('Deep level 2')
+      openFromTree('Deep level 2')
+      const back = await screen.findByRole('button', { name: 'Back to parent' })
+      act(() => back.focus())
+
+      fireEvent.click(back)
+
+      expect(store.getState().appShell.openNodeId).toBe('d1')
+      await waitFor(() => expect(panel().textContent).toBe('Deep level 1'))
+      expect(document.activeElement).toBe(panel())
+      expect(await seriousViolations(container)).toHaveLength(0)
+    })
+
+    it('a created branch moves focus into the child’s conversation once the child is in the tree', async () => {
+      let rows = WIDE
+      const { queryClient } = renderTree(
+        WIDE,
+        trpcFetch({ workspacesList: () => [WORKSPACE], nodesByWorkspace: () => rows }),
+      )
+      await findCard('Wide child 3')
+      openFromTree('Wide child 3')
+      const created = await screen.findByRole('button', { name: 'Stub: branch created' })
+      act(() => created.focus())
+
+      fireEvent.click(created)
+      rows = [...WIDE, nodeRow({ id: NEW_CHILD_ID, parent: 'w3', depth: 2, title: 'New branch', at: 99 })]
+      await act(() => queryClient.invalidateQueries({ queryKey: [['nodesByWorkspace']] }))
+
+      await waitFor(() => expect(panel().textContent).toBe('New branch'))
+      expect(document.activeElement).toBe(panel())
+    })
+
+    it('the request is one-shot: later opens from the tree leave focus where it is', async () => {
+      renderTree(DEEP)
+      await findCard('Deep level 2')
+      openFromTree('Deep level 2')
+      fireEvent.click(await screen.findByRole('button', { name: 'Back to parent' }))
+      await waitFor(() => expect(document.activeElement).toBe(panel()))
+
+      const target = card('Deep level 3')
+      act(() => target.focus())
+      fireEvent.keyDown(target, { key: 'Enter' })
+
+      await waitFor(() => expect(panel().textContent).toBe('Deep level 3'))
+      expect(document.activeElement).toBe(target)
+    })
+
+    it('an open of another node drops a pending request', async () => {
+      let rows = WIDE
+      const { queryClient, store } = renderTree(
+        WIDE,
+        trpcFetch({ workspacesList: () => [WORKSPACE], nodesByWorkspace: () => rows }),
+      )
+      await findCard('Wide child 3')
+      openFromTree('Wide child 3')
+      fireEvent.click(await screen.findByRole('button', { name: 'Stub: branch created' }))
+
+      // Before the child arrives, the Outline opens another node.
+      act(() => {
+        store.dispatch(setOpenNodeId('w5'))
+      })
+      rows = [...WIDE, nodeRow({ id: NEW_CHILD_ID, parent: 'w3', depth: 2, title: 'New branch', at: 99 })]
+      await act(() => queryClient.invalidateQueries({ queryKey: [['nodesByWorkspace']] }))
+      const child = await findCard('New branch')
+      act(() => child.focus())
+      fireEvent.keyDown(child, { key: 'Enter' })
+
+      await waitFor(() => expect(panel().textContent).toBe('New branch'))
+      expect(document.activeElement).toBe(child)
+    })
+  })
+
+  describe('keyboard (A11a/5)', () => {
+    const tree = () => within(treeRegion()).getByRole('tree', { name: 'Discussion tree' })
+    /** The treeitems that sit in the tab sequence; roving focus keeps it to one. */
+    const tabStopItems = () => cards().filter((item) => item.tabIndex === 0)
+    const press = (key: string) => fireEvent.keyDown(document.activeElement as Element, { key })
+    /** The title of the focused element, which must be a card. */
+    const focusedTitle = () => {
+      const active = document.activeElement as HTMLElement
+      expect(cards()).toContain(active)
+      return titleOf(active)
+    }
+
+    it('the tree is one tab stop: the root card, then its own Open, Options and folded count', async () => {
+      const { container } = renderTree(POPULATED)
+      const root = await findCard('Intro root')
+
+      expect(tabStopItems()).toEqual([root])
+      expect(tabStops(tree())).toEqual([
+        root,
+        within(root).getByRole('button', { name: 'Open Intro root' }),
+        within(root).getByRole('button', { name: 'Options for Intro root' }),
+        within(root).getByRole('button', { name: '1 folded nodes' }),
+      ])
+      // No other card's controls are in the tab order.
+      for (const item of cards().filter((other) => other !== root)) {
+        expect(item.tabIndex).toBe(-1)
+        expect(within(item).getAllByRole('button').every((button) => button.tabIndex === -1)).toBe(true)
+      }
+      expect(await seriousViolations(container)).toHaveLength(0)
+    })
+
+    it('arrows, Home and End move focus across the visible cards in reading order', async () => {
+      const { container, store } = renderTree(POPULATED)
+      const start = await findCard('Intro root')
+      act(() => start.focus())
+      expect(focusedTitle()).toBe('Intro root')
+
+      // Reading order is the Outline's pre-order, and the cards sit in it in the DOM,
+      // so each item's level nests under the item before it.
+      const order = [0, 1, 6, 19, 20, 7, 21, 2, 8, 24, 9, 25, 3, 12, 13, 29]
+      expect(cards().map(titleOf)).toEqual(order.map((n) => (n === 0 ? 'Intro root' : `Intro node ${n}`)))
+
+      press('ArrowDown')
+      expect(focusedTitle()).toBe('Intro node 1')
+      // → skips the folded Intro node 5 to the first visible child.
+      press('ArrowRight')
+      expect(focusedTitle()).toBe('Intro node 6')
+      press('ArrowDown')
+      expect(focusedTitle()).toBe('Intro node 19')
+      press('ArrowRight')
+      expect(focusedTitle()).toBe('Intro node 19')
+      press('ArrowLeft')
+      expect(focusedTitle()).toBe('Intro node 6')
+      press('ArrowUp')
+      expect(focusedTitle()).toBe('Intro node 1')
+      press('End')
+      expect(focusedTitle()).toBe('Intro node 29')
+      press('ArrowDown')
+      expect(focusedTitle()).toBe('Intro node 29')
+      press('ArrowUp')
+      expect(focusedTitle()).toBe('Intro node 13')
+      press('Home')
+      expect(focusedTitle()).toBe('Intro root')
+      press('ArrowLeft')
+      press('ArrowUp')
+      expect(focusedTitle()).toBe('Intro root')
+
+      // The tab stop moves with focus; focusing never opens.
+      press('ArrowDown')
+      expect(tabStopItems()).toEqual([card('Intro node 1')])
+      expect(store.getState().appShell.openNodeId).toBeNull()
+      expect(cards().every((item) => item.getAttribute('aria-selected') === 'false')).toBe(true)
+      expect(await seriousViolations(container)).toHaveLength(0)
+    })
+
+    it('Tab from the focused card reaches its own controls and then leaves the tree', async () => {
+      const { container } = renderTree(POPULATED)
+      const start = await findCard('Intro root')
+      act(() => start.focus())
+      press('ArrowDown')
+      const focused = card('Intro node 1')
+
+      const stops = tabStops(document.body)
+      const at = stops.indexOf(focused)
+      expect(stops.slice(at, at + 4)).toEqual([
+        focused,
+        within(focused).getByRole('button', { name: 'Open Intro node 1' }),
+        within(focused).getByRole('button', { name: 'Options for Intro node 1' }),
+        within(focused).getByRole('button', { name: '1 folded nodes' }),
+      ])
+      // Nothing after the card's last control is in the tree, so the next Tab leaves it;
+      // nothing before the card is either, so Shift+Tab from the card leaves it too.
+      expect(stops.slice(at + 4).some((stop) => tree().contains(stop))).toBe(false)
+      expect(stops.slice(0, at).some((stop) => tree().contains(stop))).toBe(false)
+      expect(await seriousViolations(container)).toHaveLength(0)
+    })
+
+    it('Enter opens the focused card; arrows on a card’s own buttons do not move between cards', async () => {
+      const { container, store } = renderTree(POPULATED)
+      const start = await findCard('Intro root')
+      act(() => start.focus())
+      press('ArrowDown')
+      press('ArrowDown')
+      expect(focusedTitle()).toBe('Intro node 6')
+      expect(store.getState().appShell.openNodeId).toBeNull()
+
+      press('Enter')
+
+      expect(store.getState().appShell.openNodeId).toBe('p6')
+      expect((await screen.findByRole('complementary', { name: 'Conversation (stub)' })).textContent).toBe('Intro node 6')
+      expect(document.activeElement).toBe(card('Intro node 6'))
+      expect(cards().filter((item) => item.getAttribute('aria-selected') === 'true')).toEqual([card('Intro node 6')])
+
+      const options = within(card('Intro node 6')).getByRole('button', { name: 'Options for Intro node 6' })
+      act(() => options.focus())
+      press('ArrowDown')
+      press('Enter')
+      expect(document.activeElement).toBe(options)
+      expect(store.getState().appShell.openNodeId).toBe('p6')
+      expect(await seriousViolations(container)).toHaveLength(0)
+    })
+
+    it('treeitems carry level and selection but never aria-expanded: fold is not collapse', async () => {
+      const { container } = renderTree(POPULATED)
+      await findCard('Intro root')
+
+      expect(cards().every((item) => !item.hasAttribute('aria-expanded'))).toBe(true)
+      expect(cards().every((item) => item.hasAttribute('aria-level') && item.hasAttribute('aria-selected'))).toBe(true)
+      // The only aria-expanded in the tree is the Options menu buttons' own state.
+      const expandable = Array.from(tree().querySelectorAll('[aria-expanded]'))
+      expect(expandable.length).toBeGreaterThan(0)
+      expect(expandable.every((element) => element.getAttribute('aria-haspopup') === 'menu')).toBe(true)
+      expect(await seriousViolations(container)).toHaveLength(0)
+    })
+
+    it('an open from the Outline moves the tab stop without taking focus; a canvas open marks the Outline row', async () => {
+      const { container, store } = renderWithProviders(
+        <>
+          <nav aria-label="Outline">
+            <WorkspaceOutline />
+          </nav>
+          <DiscussionTreeView />
+        </>,
+        {
+          authStatus: 'authenticated',
+          fetchImpl: trpcFetch({ workspacesList: () => [WORKSPACE], nodesByWorkspace: () => POPULATED }),
+        },
+      )
+      await findCard('Intro root')
+      const outline = screen.getByRole('navigation', { name: 'Outline' })
+      const row = await within(outline).findByRole('button', { name: /^Intro node 6\b/ })
+
+      // Focus a card first, so the tab stop has somewhere else to move from.
+      act(() => card('Intro node 1').focus())
+      expect(tabStopItems()).toEqual([card('Intro node 1')])
+      act(() => row.focus())
+      fireEvent.click(row)
+
+      expect(store.getState().appShell.openNodeId).toBe('p6')
+      expect(card('Intro node 6').getAttribute('aria-selected')).toBe('true')
+      expect(tabStopItems()).toEqual([card('Intro node 6')])
+      expect(document.activeElement).toBe(row)
+      expect(await seriousViolations(container)).toHaveLength(0)
+
+      fireEvent.click(within(card('Intro node 2')).getByRole('button', { name: 'Open Intro node 2' }))
+
+      expect(within(outline).getByRole('button', { name: /^Intro node 2\b/ }).getAttribute('aria-current')).toBe('true')
+      expect(row.hasAttribute('aria-current')).toBe(false)
+      expect(tabStopItems()).toEqual([card('Intro node 2')])
+      expect(await seriousViolations(container)).toHaveLength(0)
+    })
+
+    it('Fold sends focus to the parent card; Unfold sends it to the restored card', async () => {
+      const { container } = renderTree(WIDE)
+      const start = await findCard('Wide root')
+      act(() => start.focus())
+      press('ArrowDown')
+      expect(focusedTitle()).toBe('Wide child 1')
+
+      fireEvent.click(within(card('Wide child 1')).getByRole('button', { name: 'Options for Wide child 1' }))
+      fireEvent.click(within(card('Wide child 1')).getByRole('menuitem', { name: 'Fold' }))
+
+      await waitFor(() => expect(within(treeRegion()).queryByRole('treeitem', { name: 'Wide child 1' })).toBeNull())
+      expect(document.activeElement).toBe(card('Wide root'))
+      expect(tabStopItems()).toEqual([card('Wide root')])
+      expect(await seriousViolations(container)).toHaveLength(0)
+
+      fireEvent.click(within(card('Wide root')).getByRole('button', { name: '1 folded nodes' }))
+      fireEvent.click(within(card('Wide root')).getByRole('button', { name: 'Unfold Wide child 1' }))
+
+      expect(document.activeElement).toBe(card('Wide child 1'))
+      expect(tabStopItems()).toEqual([card('Wide child 1')])
+      expect(await seriousViolations(container)).toHaveLength(0)
+    })
+
+    it('when the focused card leaves the tree on a refetch, the tab stop falls back to the root', async () => {
+      let rows = WIDE
+      const { container, queryClient } = renderTree(
+        WIDE,
+        trpcFetch({ workspacesList: () => [WORKSPACE], nodesByWorkspace: () => rows }),
+      )
+      const start = await findCard('Wide root')
+      act(() => start.focus())
+      press('End')
+      expect(focusedTitle()).toBe('Wide child 14')
+
+      rows = WIDE.filter((row) => row.id !== 'w14')
+      await act(() => queryClient.invalidateQueries({ queryKey: [['nodesByWorkspace']] }))
+
+      await waitFor(() => expect(within(treeRegion()).queryByRole('treeitem', { name: 'Wide child 14' })).toBeNull())
+      expect(tabStopItems()).toEqual([card('Wide root')])
+      expect(await seriousViolations(container)).toHaveLength(0)
+    })
+  })
+
+  describe('auto-follow and recenter (A11a/6)', () => {
+    const SMOOTH = { block: 'nearest', inline: 'nearest', behavior: 'smooth' }
+    const INSTANT = { block: 'nearest', inline: 'nearest', behavior: 'auto' }
+    const scrollIntoView = () => Element.prototype.scrollIntoView as jest.Mock
+    /** Every scroll request so far: the card it was made on, by title, and its options. */
+    const scrollRequests = () =>
+      scrollIntoView().mock.contexts.map((element, index) => ({
+        title: titleOf(element as Element),
+        options: scrollIntoView().mock.calls[index][0] as unknown,
+      }))
+    const tree = () => within(treeRegion()).getByRole('tree', { name: 'Discussion tree' })
+    const recenter = () => within(treeRegion()).queryByRole('button', { name: 'Recenter on open node' })
+    const press = (key: string) => fireEvent.keyDown(document.activeElement as Element, { key })
+    const openFromCanvas = (title: string) =>
+      fireEvent.click(within(card(title)).getByRole('button', { name: `Open ${title}` }))
+    const foldFromCanvas = (title: string) => {
+      fireEvent.click(within(card(title)).getByRole('button', { name: `Options for ${title}` }))
+      fireEvent.click(within(card(title)).getByRole('menuitem', { name: 'Fold' }))
+    }
+
+    /** jsdom has no matchMedia; each case says which motion preference the user has. */
+    const prefersReducedMotion = (reduce: boolean) => {
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        writable: true,
+        value: (query: string) => ({
+          matches: reduce && query === '(prefers-reduced-motion: reduce)',
+          media: query,
+          onchange: null,
+          addListener() {},
+          removeListener() {},
+          addEventListener() {},
+          removeEventListener() {},
+          dispatchEvent: () => false,
+        }),
+      })
+    }
+
+    beforeEach(() => {
+      prefersReducedMotion(false)
+    })
+
+    afterEach(() => {
+      Reflect.deleteProperty(window, 'matchMedia')
+      jest.restoreAllMocks()
+    })
+
+    const renderWithOutline = (rows: NodeRow[]) =>
+      renderWithProviders(
+        <>
+          <nav aria-label="Outline">
+            <WorkspaceOutline />
+          </nav>
+          <DiscussionTreeView />
+        </>,
+        {
+          authStatus: 'authenticated',
+          fetchImpl: trpcFetch({ workspacesList: () => [WORKSPACE], nodesByWorkspace: () => rows }),
+        },
+      )
+    const outlineRow = (title: string) =>
+      within(screen.getByRole('navigation', { name: 'Outline' })).findByRole('button', {
+        name: new RegExp(`^${title}\\b`),
+      })
+
+    it('opening from the canvas scrolls the opened card into view at its nearest edge, smoothly', async () => {
+      const { container } = renderTree(WIDE)
+      await findCard('Wide child 14')
+      expect(scrollRequests()).toEqual([])
+
+      openFromCanvas('Wide child 12')
+
+      await waitFor(() => expect(scrollRequests()).toEqual([{ title: 'Wide child 12', options: SMOOTH }]))
+      expect(await seriousViolations(container)).toHaveLength(0)
+    })
+
+    it('with reduced motion preferred the scroll is instant', async () => {
+      prefersReducedMotion(true)
+      const { container } = renderTree(WIDE)
+      await findCard('Wide child 14')
+
+      openFromCanvas('Wide child 12')
+
+      await waitFor(() => expect(scrollRequests()).toEqual([{ title: 'Wide child 12', options: INSTANT }]))
+      expect(await seriousViolations(container)).toHaveLength(0)
+    })
+
+    it('opening from the Outline scrolls the card into view', async () => {
+      const { container, store } = renderWithOutline(POPULATED)
+      await findCard('Intro root')
+
+      fireEvent.click(await outlineRow('Intro node 19'))
+
+      expect(store.getState().appShell.openNodeId).toBe('p19')
+      await waitFor(() => expect(scrollRequests()).toEqual([{ title: 'Intro node 19', options: SMOOTH }]))
+      expect(await seriousViolations(container)).toHaveLength(0)
+    })
+
+    it('arrow keys scroll each newly focused card into view, and focus itself does not scroll', async () => {
+      const { container } = renderTree(POPULATED)
+      const start = await findCard('Intro root')
+      act(() => start.focus())
+      const focus = jest.spyOn(HTMLElement.prototype, 'focus')
+
+      press('ArrowDown')
+      press('End')
+
+      expect(scrollRequests()).toEqual([
+        { title: 'Intro node 1', options: SMOOTH },
+        { title: 'Intro node 29', options: SMOOTH },
+      ])
+      // The scroll owns the movement, so moving focus asks the browser not to jump first.
+      expect(focus).toHaveBeenLastCalledWith({ preventScroll: true })
+      expect(document.activeElement).toBe(card('Intro node 29'))
+      expect(await seriousViolations(container)).toHaveLength(0)
+    })
+
+    it('Enter on the focused card opens it and scrolls it into view', async () => {
+      const { container, store } = renderTree(POPULATED)
+      const start = await findCard('Intro root')
+      act(() => start.focus())
+      press('ArrowDown')
+      scrollIntoView().mockClear()
+
+      press('Enter')
+
+      expect(store.getState().appShell.openNodeId).toBe('p1')
+      await waitFor(() => expect(scrollRequests()).toEqual([{ title: 'Intro node 1', options: SMOOTH }]))
+      expect(await seriousViolations(container)).toHaveLength(0)
+    })
+
+    it('nothing new to follow makes no scroll request: refetches, a menu, the same open again', async () => {
+      let rows = WIDE
+      const { container, queryClient } = renderTree(
+        WIDE,
+        trpcFetch({ workspacesList: () => [WORKSPACE], nodesByWorkspace: () => rows }),
+      )
+      await findCard('Wide child 3')
+      openFromCanvas('Wide child 3')
+      await waitFor(() => expect(scrollRequests()).toHaveLength(1))
+
+      await act(() => queryClient.invalidateQueries({ queryKey: [['nodesByWorkspace']] }))
+      // Even a card that leaves and comes back is not followed twice for one open.
+      rows = WIDE.filter((row) => row.id !== 'w3')
+      await act(() => queryClient.invalidateQueries({ queryKey: [['nodesByWorkspace']] }))
+      await waitFor(() => expect(within(treeRegion()).queryByRole('treeitem', { name: 'Wide child 3' })).toBeNull())
+      rows = WIDE
+      await act(() => queryClient.invalidateQueries({ queryKey: [['nodesByWorkspace']] }))
+      await findCard('Wide child 3')
+      fireEvent.click(within(card('Wide child 5')).getByRole('button', { name: 'Options for Wide child 5' }))
+      fireEvent.keyDown(document.activeElement as Element, { key: 'Escape' })
+      openFromCanvas('Wide child 3')
+
+      expect(scrollRequests()).toHaveLength(1)
+      expect(await seriousViolations(container)).toHaveLength(0)
+    })
+
+    // The Outline lists only live nodes and ignores the canvas's folds, so what it
+    // opens can be hidden only by the user's own fold; other sources (Back to
+    // parent, a new branch) can also open a node that is folded by default.
+    it('an Outline open of a node the user folded unfolds it, then scrolls to it; the unfold stays', async () => {
+      const { container } = renderWithOutline(WIDE)
+      await findCard('Wide child 12')
+      foldFromCanvas('Wide child 12')
+      await waitFor(() => expect(within(treeRegion()).queryByRole('treeitem', { name: 'Wide child 12' })).toBeNull())
+      scrollIntoView().mockClear()
+
+      fireEvent.click(await outlineRow('Wide child 12'))
+
+      expect(await findCard('Wide child 12')).toBeTruthy()
+      expect(within(card('Wide root')).queryByRole('button', { name: /folded nodes/ })).toBeNull()
+      await waitFor(() => expect(scrollRequests()).toEqual([{ title: 'Wide child 12', options: SMOOTH }]))
+      expect(await seriousViolations(container)).toHaveLength(0)
+
+      // The unfold is an explicit one, as if chosen from the folded menu: it outlives the open.
+      fireEvent.click(await outlineRow('Wide child 2'))
+      await waitFor(() => expect(scrollRequests()).toHaveLength(2))
+      expect(card('Wide child 12')).toBeTruthy()
+    })
+
+    it('an Outline open of a node under a folded ancestor unfolds only that ancestor, then scrolls', async () => {
+      const { container } = renderWithOutline(POPULATED)
+      await findCard('Intro node 19')
+      foldFromCanvas('Intro node 1')
+      await waitFor(() => expect(within(treeRegion()).queryByRole('treeitem', { name: 'Intro node 19' })).toBeNull())
+      scrollIntoView().mockClear()
+
+      // Intro node 19 sits under node 6, under the folded node 1.
+      fireEvent.click(await outlineRow('Intro node 19'))
+
+      expect(await findCard('Intro node 19')).toBeTruthy()
+      expect(card('Intro node 1')).toBeTruthy()
+      expect(card('Intro node 6')).toBeTruthy()
+      // Only the path opens: node 1's Deferred child keeps its default fold.
+      expect(within(treeRegion()).queryByRole('treeitem', { name: 'Intro node 5' })).toBeNull()
+      await waitFor(() => expect(scrollRequests()).toEqual([{ title: 'Intro node 19', options: SMOOTH }]))
+      expect(await seriousViolations(container)).toHaveLength(0)
+    })
+
+    it('an open of a node folded by default — Closed — unfolds it, then scrolls to it', async () => {
+      const { container, store } = renderTree(FOLDED)
+      const root = await findCard('Folded root')
+      expect(within(treeRegion()).queryByRole('treeitem', { name: 'Closed child' })).toBeNull()
+
+      // Any source writes the open node to the store; this one stands for them all.
+      act(() => {
+        store.dispatch(setOpenNodeId('f2'))
+      })
+
+      expect(await findCard('Closed child')).toBeTruthy()
+      expect(within(root).getByRole('button', { name: '1 folded nodes' })).toBeTruthy()
+      await waitFor(() => expect(scrollRequests()).toEqual([{ title: 'Closed child', options: SMOOTH }]))
+      expect(await seriousViolations(container)).toHaveLength(0)
+    })
+
+    it('a new branch the tree does not hold yet scrolls only once a refetch delivers it', async () => {
+      let rows = WIDE
+      const { container, queryClient } = renderTree(
+        WIDE,
+        trpcFetch({ workspacesList: () => [WORKSPACE], nodesByWorkspace: () => rows }),
+      )
+      await findCard('Wide child 3')
+      openFromCanvas('Wide child 3')
+      fireEvent.click(await screen.findByRole('button', { name: 'Stub: branch created' }))
+      await waitFor(() => expect(scrollRequests()).toEqual([{ title: 'Wide child 3', options: SMOOTH }]))
+
+      // Opened, but not in the tree: nothing to scroll to, and nowhere else is scrolled.
+      await act(() => queryClient.invalidateQueries({ queryKey: [['nodesByWorkspace']] }))
+      expect(scrollRequests()).toHaveLength(1)
+
+      rows = [...WIDE, nodeRow({ id: NEW_CHILD_ID, parent: 'w3', depth: 2, title: 'New branch', at: 99 })]
+      await act(() => queryClient.invalidateQueries({ queryKey: [['nodesByWorkspace']] }))
+
+      await findCard('New branch')
+      await waitFor(() => expect(scrollRequests()).toHaveLength(2))
+      expect(scrollRequests()[1]).toEqual({ title: 'New branch', options: SMOOTH })
+      expect(await seriousViolations(container)).toHaveLength(0)
+    })
+
+    it('a new branch that arrives folded is unfolded when it arrives, then scrolled to', async () => {
+      let rows = WIDE
+      const { queryClient } = renderTree(
+        WIDE,
+        trpcFetch({ workspacesList: () => [WORKSPACE], nodesByWorkspace: () => rows }),
+      )
+      await findCard('Wide child 3')
+      openFromCanvas('Wide child 3')
+      fireEvent.click(await screen.findByRole('button', { name: 'Stub: branch created' }))
+
+      rows = [
+        ...WIDE,
+        nodeRow({ id: NEW_CHILD_ID, parent: 'w3', depth: 2, title: 'Closed branch', status: 'closed', at: 99 }),
+      ]
+      await act(() => queryClient.invalidateQueries({ queryKey: [['nodesByWorkspace']] }))
+
+      expect(await findCard('Closed branch')).toBeTruthy()
+      await waitFor(() => expect(scrollRequests().slice(-1)).toEqual([{ title: 'Closed branch', options: SMOOTH }]))
+    })
+
+    it('Recenter: absent with nothing open; a named control outside the tree that scrolls to the open card', async () => {
+      const { container, store } = renderTree(WIDE)
+      await findCard('Wide child 14')
+      expect(recenter()).toBeNull()
+
+      openFromCanvas('Wide child 12')
+      await waitFor(() => expect(scrollRequests()).toHaveLength(1))
+
+      const button = recenter() as HTMLButtonElement
+      expect(button).toBeTruthy()
+      expect(button.textContent).toBe('Recenter')
+      expect(button.disabled).toBe(false)
+      // In the tree region, but its own tab stop: not one of the tree's children.
+      expect(tree().contains(button)).toBe(false)
+      expect(tabStops(document.body)).toContain(button)
+      expect(await seriousViolations(container)).toHaveLength(0)
+
+      fireEvent.click(button)
+
+      await waitFor(() => expect(scrollRequests()).toHaveLength(2))
+      expect(scrollRequests()[1]).toEqual({ title: 'Wide child 12', options: SMOOTH })
+
+      act(() => {
+        store.dispatch(setOpenNodeId(null))
+      })
+      expect(recenter()).toBeNull()
+    })
+
+    it('Recenter brings back an open card the user has since folded away', async () => {
+      prefersReducedMotion(true)
+      const { container } = renderTree(WIDE)
+      await findCard('Wide child 12')
+      openFromCanvas('Wide child 12')
+      foldFromCanvas('Wide child 12')
+      await waitFor(() => expect(within(treeRegion()).queryByRole('treeitem', { name: 'Wide child 12' })).toBeNull())
+      scrollIntoView().mockClear()
+
+      fireEvent.click(recenter() as HTMLButtonElement)
+
+      expect(await findCard('Wide child 12')).toBeTruthy()
+      await waitFor(() => expect(scrollRequests()).toEqual([{ title: 'Wide child 12', options: INSTANT }]))
+      expect(await seriousViolations(container)).toHaveLength(0)
     })
   })
 

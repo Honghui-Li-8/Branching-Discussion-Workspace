@@ -25,6 +25,7 @@ import { CHAT_INPUT_MAX_HEIGHT, CHAT_INPUT_MIN_HEIGHT, CHAT_MODELS } from './con
 import { ConversationMessageList } from './conversation/ConversationMessageList'
 import { ConversationPanelHeader } from './conversation/ConversationPanelHeader'
 import { BranchProvenanceBar } from './conversation/BranchProvenanceBar'
+import { usePanelFocusRequest } from './discussion-tree/branchRequestContext'
 
 const RESIZE_KEY_STEP = 24
 
@@ -216,6 +217,10 @@ export const NodeConversationPanel = ({
 
   const startXRef = useRef(0)
   const startWidthRef = useRef(0)
+  // A11a review: the panel's root is the focus target when it opens from a
+  // node change made inside the previous panel (Back to parent, a new branch).
+  const panelRef = useRef<HTMLElement | null>(null)
+  usePanelFocusRequest(node.id, panelRef)
   const conversationScrollRef = useRef<HTMLDivElement | null>(null)
   const conversationBottomAnchorRef = useRef<HTMLDivElement | null>(null)
   const conversationInputRef = useRef<HTMLTextAreaElement | null>(null)
@@ -610,8 +615,10 @@ export const NodeConversationPanel = ({
 
   return (
     <aside
+      ref={panelRef}
+      tabIndex={-1}
       aria-label="Conversation"
-      className="relative flex h-full min-h-0 shrink-0 flex-col overflow-hidden border-l border-border-default bg-bg-default"
+      className="relative flex h-full min-h-0 shrink-0 flex-col overflow-hidden border-l border-border-default bg-bg-default focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
       style={{ width: `${width}px` }}
     >
       <div

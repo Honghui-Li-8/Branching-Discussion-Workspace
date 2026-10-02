@@ -84,7 +84,7 @@ export const AssistantConversationMessage = ({
               type="button"
               variant="ghost"
               size="sm"
-              onClick={() => wholeReplyRef.current?.selectWholeReply()}
+              onClick={(event) => wholeReplyRef.current?.selectWholeReply(event.currentTarget)}
             >
               <ICONS.branch className="h-4 w-4" aria-hidden="true" />
               Branch from this reply

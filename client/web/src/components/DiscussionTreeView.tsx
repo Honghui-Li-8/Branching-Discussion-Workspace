@@ -5,14 +5,19 @@ import { WorkspacesLoadError } from './WorkspacesLoadError'
 import { useAppSelector } from '../store/hooks'
 import { selectActiveWorkspace, selectWorkspacesLoadFailed } from '../store/slices/appShellSlice'
 import { findNodeById, findParentNode } from './tree/treeUtils'
+import { rovingTabStopId } from './tree/treeNavigation'
 import { useWorkspaceTreeData } from './discussion-tree/hooks/useWorkspaceTreeData'
 import { useTreeCanvasWidth } from './discussion-tree/hooks/useTreeCanvasWidth'
 import { useDiscussionTreeUiState } from './discussion-tree/hooks/useDiscussionTreeUiState'
+import { useTreeFollow } from './discussion-tree/hooks/useTreeFollow'
 import { TreeCanvasContent } from './discussion-tree/components/TreeCanvasContent'
 import { DiscussionTreeShell } from './discussion-tree/components/DiscussionTreeShell'
 import { TreeCanvasFrame } from './discussion-tree/components/TreeCanvasFrame'
 import { TreeCanvasScrollArea } from './discussion-tree/components/TreeCanvasScrollArea'
 import { BranchRequestContext, type BranchRequestSignals } from './discussion-tree/branchRequestContext'
+import { Button } from './ui/button'
+import { ICONS } from '../lib/icons'
+import { zIndex } from '../theme/zIndex'
 
 type WorkspaceTreeCanvasProps = {
   activeWorkspace: {
@@ -23,11 +28,19 @@ type WorkspaceTreeCanvasProps = {
 
 const WorkspaceTreeCanvas = ({ activeWorkspace }: WorkspaceTreeCanvasProps) => {
   const canvasRef = useRef<HTMLDivElement | null>(null)
+  const scrollAreaRef = useRef<HTMLDivElement | null>(null)
   const containerWidth = useTreeCanvasWidth(canvasRef)
   const ui = useDiscussionTreeUiState({ containerWidth })
   const { tree, layout, isLoading: isTreeLoading, error: treeError } = useWorkspaceTreeData({
     workspaceId: activeWorkspace.id,
     foldedNodeIds: ui.foldedNodeIds,
+  })
+  const follow = useTreeFollow({
+    tree,
+    layout,
+    openNodeId: ui.conversationNodeId,
+    unfoldNodes: ui.unfoldNodes,
+    scrollAreaRef,
   })
   const conversationNode =
     tree && ui.conversationTarget?.nodeId
@@ -36,29 +49,68 @@ const WorkspaceTreeCanvas = ({ activeWorkspace }: WorkspaceTreeCanvasProps) => {
   const parentNode = tree && conversationNode ? findParentNode(tree, conversationNode.id) : null
   // The parent's branch-being-created mark ends once the child is in the
   // layout; deriving it here means no effect has to watch the refetch.
-  const { branchPending, startBranchPending, failBranchPending } = ui
+  const {
+    branchPending,
+    startBranchPending,
+    failBranchPending,
+    panelFocusRequestNodeId,
+    requestPanelFocus,
+    consumePanelFocusRequest,
+  } = ui
   const branchPendingParentId =
     branchPending && !(branchPending.childNodeId && layout?.nodeById.has(branchPending.childNodeId))
       ? branchPending.parentNodeId
       : null
+  // The tree's one tab stop: the focused card, falling back when it has gone.
+  const tabStopNodeId = rovingTabStopId(layout, tree, ui.focusedNodeId, ui.conversationNodeId)
   const branchRequestSignals = useMemo<BranchRequestSignals>(
-    () => ({ branchRequestStarted: startBranchPending, branchRequestFailed: failBranchPending }),
-    [startBranchPending, failBranchPending],
+    () => ({
+      branchRequestStarted: startBranchPending,
+      branchRequestFailed: failBranchPending,
+      requestPanelFocus,
+      panelFocusRequestNodeId,
+      panelFocusRequestConsumed: consumePanelFocusRequest,
+    }),
+    [startBranchPending, failBranchPending, requestPanelFocus, panelFocusRequestNodeId, consumePanelFocusRequest],
   )
 
   return (
     <DiscussionTreeShell workspaceTitle={activeWorkspace.title}>
       <TreeCanvasFrame canvasRef={canvasRef}>
-        <TreeCanvasScrollArea>
+        <TreeCanvasScrollArea
+          scrollAreaRef={scrollAreaRef}
+          overlay={
+            // Recenter (A11a): in the tree region but outside the tree, so it is its own tab
+            // stop after the tree's. Absent, not disabled, while nothing is open: there is no
+            // card for it to return to, and a control that can never act is only noise.
+            ui.conversationNodeId ? (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                className="absolute bottom-3 right-3"
+                style={{ zIndex: zIndex.inlineControls }}
+                aria-label="Recenter on open node"
+                onClick={follow.recenter}
+              >
+                <ICONS.navigate className="h-4 w-4 shrink-0" aria-hidden="true" />
+                Recenter
+              </Button>
+            ) : null
+          }
+        >
           <TreeCanvasContent
             layout={layout}
             isLoading={isTreeLoading}
             error={treeError}
             conversationNodeId={ui.conversationNodeId}
             branchPendingParentId={branchPendingParentId}
+            tabStopNodeId={tabStopNodeId}
             expandedFoldMenuNodeId={ui.expandedFoldMenuNodeId}
             expandedCardOptionsNodeId={ui.expandedCardOptionsNodeId}
             onOpenConversation={ui.openConversation}
+            onFocusNode={ui.focusNode}
+            onRequestScroll={follow.requestScroll}
             onCardOptionsOpenChange={ui.onCardOptionsOpenChange}
             onFoldedMenuOpenChange={ui.onFoldedMenuOpenChange}
             onFoldNode={ui.foldNode}
@@ -70,7 +122,8 @@ const WorkspaceTreeCanvas = ({ activeWorkspace }: WorkspaceTreeCanvasProps) => {
         </TreeCanvasScrollArea>
 
         {conversationNode ? (
-          // The panel is the only consumer: its follow-up menu starts and fails branch requests.
+          // The panel is the only consumer: its follow-up menu starts and fails branch requests,
+          // and a node change made inside it asks that the next panel take focus.
           <BranchRequestContext.Provider value={branchRequestSignals}>
             <NodeConversationPanel
               key={`${conversationNode.id}:${ui.conversationTarget?.branchFollowupBootstrap?.turnId ?? 'base'}`}

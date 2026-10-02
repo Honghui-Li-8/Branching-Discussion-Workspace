@@ -1,25 +1,61 @@
-import { createContext, useContext } from 'react'
+import { createContext, useContext, useEffect, type RefObject } from 'react'
 
 /**
- * A11a — carries the start and failure of a branch request from the follow-up
- * menu, deep inside the annotation layer, up to the tree's UI-state hook, which
- * marks the parent card while the branch is being created. Success needs no
- * signal here: the new child's own arrival in the tree layout clears the mark.
+ * A11a — signals between the open conversation panel and the tree's UI-state
+ * hook, which owns the open node and the parent card's marks.
+ *
+ * The branch request: the follow-up menu, deep inside the annotation layer,
+ * reports a confirmed branch and a failed one, so the parent card is marked
+ * while the branch is being created. Success needs no signal here: the new
+ * child's own arrival in the tree layout clears the mark.
+ *
+ * The panel focus request: a node change made from inside the panel ("Back to
+ * parent", a created branch) remounts the panel, and the control that made it
+ * goes with it. The request asks that the next panel to open take DOM focus,
+ * so a keyboard user lands in the new conversation instead of on `<body>`. It
+ * is one-shot and names its node: opens from the tree or the Outline never set
+ * it, and any open of another node drops it.
  */
 export type BranchRequestSignals = {
   /** The follow-up menu's Branch action was confirmed. */
   branchRequestStarted: () => void
   /** The branch request failed; the failure itself surfaces where it happened. */
   branchRequestFailed: () => void
+  /** Ask that the panel for `nodeId` take focus when it opens. */
+  requestPanelFocus: (nodeId: string) => void
+  /** The node whose panel should take focus when it opens, or null. */
+  panelFocusRequestNodeId: string | null
+  /** The panel took focus: the request is spent. */
+  panelFocusRequestConsumed: () => void
 }
 
 const noop = () => {}
 
 // No-ops by default, so a conversation rendered outside the tree (the e2e
-// harnesses) branches exactly as before and marks nothing.
+// harnesses) branches exactly as before, marks nothing and moves no focus.
 export const BranchRequestContext = createContext<BranchRequestSignals>({
   branchRequestStarted: noop,
   branchRequestFailed: noop,
+  requestPanelFocus: noop,
+  panelFocusRequestNodeId: null,
+  panelFocusRequestConsumed: noop,
 })
 
 export const useBranchRequest = (): BranchRequestSignals => useContext(BranchRequestContext)
+
+/**
+ * The panel's side of the focus request: when a request names this panel's
+ * node, focus the panel's root without scrolling, then spend the request.
+ */
+export const usePanelFocusRequest = (nodeId: string, panelRef: RefObject<HTMLElement | null>) => {
+  const { panelFocusRequestNodeId, panelFocusRequestConsumed } = useBranchRequest()
+
+  useEffect(() => {
+    if (panelFocusRequestNodeId !== nodeId) {
+      return
+    }
+
+    panelRef.current?.focus({ preventScroll: true })
+    panelFocusRequestConsumed()
+  }, [nodeId, panelFocusRequestNodeId, panelFocusRequestConsumed, panelRef])
+}

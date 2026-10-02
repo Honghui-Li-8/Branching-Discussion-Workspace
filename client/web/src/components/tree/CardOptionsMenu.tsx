@@ -8,6 +8,8 @@ type CardOptionsMenuProps = {
   title: string
   canFold: boolean
   isOpen: boolean
+  /** The trigger's place in the tab order: -1 off the tree's tab-stop card. */
+  tabIndex: number
   onOpenChange: (nextOpen: boolean) => void
   onFold: () => void
 }
@@ -23,6 +25,7 @@ export const CardOptionsMenu = ({
   title,
   canFold,
   isOpen,
+  tabIndex,
   onOpenChange,
   onFold,
 }: CardOptionsMenuProps) => {
@@ -86,6 +89,7 @@ export const CardOptionsMenu = ({
         aria-label={`Options for ${title}`}
         aria-haspopup="menu"
         aria-expanded={isOpen}
+        tabIndex={tabIndex}
         onClick={() => onOpenChange(!isOpen)}
       >
         <OverflowIcon className="h-4 w-4" aria-hidden="true" />

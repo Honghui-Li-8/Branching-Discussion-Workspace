@@ -2,6 +2,7 @@ import { useAppDispatch } from '../../store/hooks'
 import { setOpenNodeId } from '../../store/slices/appShellSlice'
 import { ICONS } from '../../lib/icons'
 import { Button } from '../ui/button'
+import { useBranchRequest } from '../discussion-tree/branchRequestContext'
 
 type BranchProvenanceBarProps = {
   parentId: string
@@ -14,10 +15,13 @@ type BranchProvenanceBarProps = {
  * A11a — where a branch came from, and the way back. Mounted between the panel
  * header and the message list, outside the list's scroll container, so it stays
  * in view while the conversation scrolls. "Back to parent" writes the open-node
- * id in the store, the same open path the sidebar Outline uses.
+ * id in the store, the same open path the sidebar Outline uses — and, because
+ * the button unmounts with this panel, first asks that the parent's panel take
+ * focus as it opens.
  */
 export const BranchProvenanceBar = ({ parentId, parentTitle, sourceLabel }: BranchProvenanceBarProps) => {
   const dispatch = useAppDispatch()
+  const { requestPanelFocus } = useBranchRequest()
 
   return (
     <div
@@ -38,6 +42,7 @@ export const BranchProvenanceBar = ({ parentId, parentTitle, sourceLabel }: Bran
         size="sm"
         className="shrink-0"
         onClick={() => {
+          requestPanelFocus(parentId)
           dispatch(setOpenNodeId(parentId))
         }}
       >

@@ -13,10 +13,18 @@ type TreeNodeCardProps = {
   isConversationSelected: boolean
   /** A branch is being created from this card's conversation. */
   isBranchPending: boolean
+  /**
+   * This card holds the tree's one tab stop (roving tabindex): it and its own
+   * controls are in the tab order; every other card's are reachable by arrow
+   * key and pointer only.
+   */
+  isTabStop: boolean
   isFoldMenuOpen: boolean
   isCardOptionsOpen: boolean
   foldedCount: number
   onOpenConversation: () => void
+  /** Focus landed on the card or one of its controls: it becomes the tab stop. Never opens. */
+  onFocus: () => void
   onCardOptionsOpenChange: (nextOpen: boolean) => void
   onFoldedMenuOpenChange: (nextOpen: boolean) => void
   onFoldNode: () => void
@@ -37,16 +45,20 @@ type TreeNodeCardProps = {
  * Its controls are all visible: Open on the meta line (double-click stays a
  * shortcut), Options top-right (Fold, below the root), and the "N+" chip on the
  * right edge when children are folded. They sit in that DOM order — Open,
- * Options, "N+" — because DOM order is the card's Tab order.
+ * Options, "N+" — because DOM order is the card's Tab order. Only the tab-stop
+ * card puts itself and those controls in the tab order; an open menu's own
+ * items are always reachable, since focus moves into the menu.
  */
 export const TreeNodeCard = ({
   node,
   isConversationSelected,
   isBranchPending,
+  isTabStop,
   isFoldMenuOpen,
   isCardOptionsOpen,
   foldedCount,
   onOpenConversation,
+  onFocus,
   onCardOptionsOpenChange,
   onFoldedMenuOpenChange,
   onFoldNode,
@@ -59,6 +71,7 @@ export const TreeNodeCard = ({
   const pill = STATUS_PILL[node.status]
   const branchCount = branchCountLabel(node.childCount)
   const foldedChipRef = useRef<HTMLButtonElement | null>(null)
+  const tabIndex = isTabStop ? 0 : -1
 
   return (
     <div
@@ -68,8 +81,12 @@ export const TreeNodeCard = ({
       aria-labelledby={titleId}
       aria-describedby={isBranchPending ? `${statusId} ${branchPendingId}` : statusId}
       data-node-id={node.id}
+      tabIndex={tabIndex}
       className={cn(
         'absolute flex -translate-y-1/2 flex-col gap-1.5 rounded-lg bg-bg-default p-3 transition-colors',
+        // ADR-0005's ring recipe on the focus role. The offset puts the ring outside
+        // the border, so it never covers the open card's 2px accent border.
+        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2',
         // The 2px border replaces the 1px one; the padding gives the pixel back.
         isConversationSelected
           ? 'border-2 border-accent-default p-[11px]'
@@ -83,6 +100,7 @@ export const TreeNodeCard = ({
         zIndex: style.zIndex,
       }}
       onDoubleClick={onOpenConversation}
+      onFocus={onFocus}
     >
       {pill ? (
         <Badge status={pill.tone} className="self-start uppercase tracking-wide">
@@ -125,6 +143,7 @@ export const TreeNodeCard = ({
           // Tucked into the card padding so the 32px target adds little height.
           className="-my-1 -me-2 shrink-0"
           aria-label={`Open ${node.title}`}
+          tabIndex={tabIndex}
           onClick={onOpenConversation}
         >
           Open
@@ -135,6 +154,7 @@ export const TreeNodeCard = ({
         title={node.title}
         canFold={node.canFold}
         isOpen={isCardOptionsOpen}
+        tabIndex={tabIndex}
         onOpenChange={onCardOptionsOpenChange}
         onFold={() => {
           onFoldNode()
@@ -154,6 +174,7 @@ export const TreeNodeCard = ({
             size="sm"
             className="min-w-8 rounded-full px-2 font-semibold text-text-muted"
             aria-label={`${foldedCount} folded nodes`}
+            tabIndex={tabIndex}
             onClick={(event) => {
               event.stopPropagation()
               onFoldedMenuOpenChange(foldedCount > 0 ? !isFoldMenuOpen : false)

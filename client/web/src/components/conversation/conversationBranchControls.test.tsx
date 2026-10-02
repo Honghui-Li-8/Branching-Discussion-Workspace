@@ -17,6 +17,7 @@ import { cleanup, fireEvent, screen, within } from '@testing-library/react'
 
 import { ConversationMessageList } from './ConversationMessageList'
 import { BranchProvenanceBar } from './BranchProvenanceBar'
+import { BranchRequestContext } from '../discussion-tree/branchRequestContext'
 import { renderWithProviders } from '../../testing/renderWithProviders'
 import { seriousViolations } from '../../testing/axe'
 import type { TreeMessage } from '../../types/tree'
@@ -206,6 +207,29 @@ describe('branch provenance bar', () => {
 
     fireEvent.click(back)
 
+    expect(store.getState().appShell.openNodeId).toBe(PARENT_ID)
+  })
+
+  test('"Back to parent" asks that the parent’s panel take focus as it opens it', () => {
+    const requestPanelFocus = jest.fn()
+    const { store } = renderWithProviders(
+      <BranchRequestContext.Provider
+        value={{
+          branchRequestStarted: () => {},
+          branchRequestFailed: () => {},
+          requestPanelFocus,
+          panelFocusRequestNodeId: null,
+          panelFocusRequestConsumed: () => {},
+        }}
+      >
+        <BranchProvenanceBar parentId={PARENT_ID} parentTitle={PARENT_TITLE} sourceLabel={SOURCE_LABEL} />
+      </BranchRequestContext.Provider>,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back to parent' }))
+
+    expect(requestPanelFocus).toHaveBeenCalledTimes(1)
+    expect(requestPanelFocus).toHaveBeenCalledWith(PARENT_ID)
     expect(store.getState().appShell.openNodeId).toBe(PARENT_ID)
   })
 

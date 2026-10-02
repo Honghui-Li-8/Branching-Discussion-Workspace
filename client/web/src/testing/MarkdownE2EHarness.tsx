@@ -38,6 +38,15 @@ const ANNOTATION_FIXTURE_MESSAGE_ID = 'a1b2c3d4-e5f6-4890-abcd-ef1234567890'
 const WHOLE_REPLY_MESSAGE_ID = 'b2c3d4e5-f6a7-4890-abcd-ef1234567891'
 const WHOLE_REPLY_CONTENT = '**Bold lead.** Two items:\n\n1. First item\n2. Second item'
 
+// A11a review: a whole reply far taller than the viewport, for where the follow-up menu
+// opens and takes focus (assistant-markdown-annotation.e2e.ts, tall-reply cases).
+const TALL_REPLY_MESSAGE_ID = 'c3d4e5f6-a7b8-4890-abcd-ef1234567892'
+const TALL_REPLY_CONTENT = Array.from(
+  { length: 80 },
+  (_, index) =>
+    `Paragraph ${index + 1} of a long reply. It runs on so that the whole reply is several screens tall.`,
+).join('\n\n')
+
 const Section = ({
   testId,
   label,
@@ -171,6 +180,16 @@ export const MarkdownE2EHarness = () => {
           </p>
           <AssistantConversationMessage
             message={{ id: WHOLE_REPLY_MESSAGE_ID, role: 'assistant', content: WHOLE_REPLY_CONTENT }}
+            conversationModel="gpt-5"
+          />
+        </div>
+
+        <div data-testid="tall-reply-section" className="mb-6">
+          <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-[#6a8fa8]">
+            Tall whole-reply branch target (UUID message id: {TALL_REPLY_MESSAGE_ID})
+          </p>
+          <AssistantConversationMessage
+            message={{ id: TALL_REPLY_MESSAGE_ID, role: 'assistant', content: TALL_REPLY_CONTENT }}
             conversationModel="gpt-5"
           />
         </div>

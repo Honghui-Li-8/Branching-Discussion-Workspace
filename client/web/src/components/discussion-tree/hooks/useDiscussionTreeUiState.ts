@@ -75,11 +75,25 @@ export const useDiscussionTreeUiState = ({
   // node it was made for, it is dropped, so coming back opens the persisted
   // conversation instead of replaying the turn overlay. The updater reads the
   // latest queued bootstrap, so a branch open's own bootstrap always survives.
+  // A11a: the tree's keyboard focus — which card holds the tree's one tab stop.
+  // Separate from the open node: focusing never opens. It follows any open,
+  // the Outline's included, but only as state; DOM focus stays where the user is.
+  const [focusedNodeId, setFocusedNodeId] = useState<string | null>(openNodeId)
+  // A11a review: a one-shot request that the panel of the node about to open
+  // take DOM focus — set only by node changes made from inside the panel ("Back
+  // to parent", a created branch), whose control unmounts with the old panel.
+  // Any open of another node, or a close, drops it, so a later open from the
+  // tree or the Outline never moves focus.
+  const [panelFocusRequestNodeId, setPanelFocusRequestNodeId] = useState<string | null>(null)
   const [lastOpenNodeId, setLastOpenNodeId] = useState(openNodeId)
   if (openNodeId !== lastOpenNodeId) {
     setLastOpenNodeId(openNodeId)
-    if (openNodeId !== null) setConversationPanelFullscreen(false)
+    if (openNodeId !== null) {
+      setConversationPanelFullscreen(false)
+      setFocusedNodeId(openNodeId)
+    }
     setPendingBootstrap((current) => (current && current.nodeId !== openNodeId ? null : current))
+    setPanelFocusRequestNodeId((current) => (current === openNodeId ? current : null))
   }
   const [foldedNodeIds, setFoldedNodeIds] = useState<Record<string, boolean>>({})
 
@@ -119,6 +133,14 @@ export const useDiscussionTreeUiState = ({
 
   useEffect(() => clearBranchPendingTimer, [clearBranchPendingTimer])
 
+  const requestPanelFocus = useCallback((nodeId: string) => {
+    setPanelFocusRequestNodeId(nodeId)
+  }, [])
+
+  const consumePanelFocusRequest = useCallback(() => {
+    setPanelFocusRequestNodeId(null)
+  }, [])
+
   const clampPanelWidth = (candidate: number) => {
     if (!containerWidth) {
       return candidate
@@ -154,6 +176,17 @@ export const useDiscussionTreeUiState = ({
     })
   }
 
+  // A11a: auto-follow reveals a hidden target by unfolding it and its folded
+  // ancestors in one write. Each is an explicit unfold, the same as choosing it
+  // from the "N+" menu, so it stays unfolded until the user folds it again.
+  const unfoldNodes = (nodeIds: string[]) => {
+    setFoldedNodeIds((current) =>
+      nodeIds.every((nodeId) => current[nodeId] === false)
+        ? current
+        : { ...current, ...Object.fromEntries(nodeIds.map((nodeId) => [nodeId, false])) },
+    )
+  }
+
   const openConversation = (nodeId: string) => {
     dispatch(setOpenNodeId(nodeId))
     setPendingBootstrap(null)
@@ -168,6 +201,9 @@ export const useDiscussionTreeUiState = ({
   ) => {
     dispatch(setOpenNodeId(nodeId))
     setPendingBootstrap({ nodeId, bootstrap: branchFollowupBootstrap })
+    // The branch was confirmed in the follow-up menu, which unmounts with the
+    // parent's panel: focus goes to the child's panel when it opens.
+    setPanelFocusRequestNodeId(nodeId)
     setBranchPending((current) =>
       current && current.childNodeId === null ? { ...current, childNodeId: nodeId } : current,
     )
@@ -244,6 +280,10 @@ export const useDiscussionTreeUiState = ({
     setExpandedFoldMenuNodeId(nextOpen ? nodeId : null)
   }
 
+  const focusNode = useCallback((nodeId: string) => {
+    setFocusedNodeId(nodeId)
+  }, [])
+
   return {
     foldedNodeIds,
     expandedFoldMenuNodeId,
@@ -258,6 +298,7 @@ export const useDiscussionTreeUiState = ({
     panelWidthMax,
     foldNode,
     unfoldNode,
+    unfoldNodes,
     openConversation,
     openConversationWithBranchFollowup,
     closeConversation,
@@ -266,8 +307,13 @@ export const useDiscussionTreeUiState = ({
     onCardOptionsOpenChange,
     onFoldedMenuOpenChange,
     clearMenus,
+    focusedNodeId,
+    focusNode,
     branchPending,
     startBranchPending,
     failBranchPending,
+    panelFocusRequestNodeId,
+    requestPanelFocus,
+    consumePanelFocusRequest,
   }
 }

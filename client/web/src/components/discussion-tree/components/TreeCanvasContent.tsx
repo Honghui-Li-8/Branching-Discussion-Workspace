@@ -10,9 +10,14 @@ type TreeCanvasContentProps = {
   conversationNodeId: string | null
   /** The card marked "Creating branch…", if a branch is being created from it. */
   branchPendingParentId: string | null
+  /** The card holding the tree's one tab stop. */
+  tabStopNodeId: string | null
   expandedFoldMenuNodeId: string | null
   expandedCardOptionsNodeId: string | null
   onOpenConversation: (nodeId: string) => void
+  onFocusNode: (nodeId: string) => void
+  /** Brings a card tree focus moved to into view (auto-follow). */
+  onRequestScroll: (nodeId: string) => void
   onCardOptionsOpenChange: (nodeId: string, nextOpen: boolean) => void
   onFoldedMenuOpenChange: (nodeId: string, nextOpen: boolean) => void
   onFoldNode: (nodeId: string) => void
@@ -29,9 +34,12 @@ export const TreeCanvasContent = ({
   error,
   conversationNodeId,
   branchPendingParentId,
+  tabStopNodeId,
   expandedFoldMenuNodeId,
   expandedCardOptionsNodeId,
   onOpenConversation,
+  onFocusNode,
+  onRequestScroll,
   onCardOptionsOpenChange,
   onFoldedMenuOpenChange,
   onFoldNode,
@@ -53,9 +61,12 @@ export const TreeCanvasContent = ({
           layout={layout}
           conversationNodeId={conversationNodeId}
           branchPendingParentId={branchPendingParentId}
+          tabStopNodeId={tabStopNodeId}
           expandedFoldMenuNodeId={expandedFoldMenuNodeId}
           expandedCardOptionsNodeId={expandedCardOptionsNodeId}
           onOpenConversation={onOpenConversation}
+          onFocusNode={onFocusNode}
+          onRequestScroll={onRequestScroll}
           onCardOptionsOpenChange={onCardOptionsOpenChange}
           onFoldedMenuOpenChange={onFoldedMenuOpenChange}
           onFoldNode={onFoldNode}

@@ -41,7 +41,16 @@ import { useBranchRequest } from '../discussion-tree/branchRequestContext'
 
 /** Lets a control outside the annotation layer select the whole reply. */
 export type WholeReplySelectionHandle = {
-  selectWholeReply: () => void
+  /** `opener` is the control that asked; focus returns to it when the menu is dismissed. */
+  selectWholeReply: (opener?: HTMLElement) => void
+}
+
+// Which open menu came from "Branch from this reply", so only that path moves focus (A11a).
+// A drag selection must not: moving focus collapses the document selection, and Recogito's
+// selectionchange handler then deletes the just-dragged annotation and closes the menu.
+type WholeReplyOpen = {
+  annotationId: string
+  opener: HTMLElement | null
 }
 
 type AssistantMessageAnnotationWrapperProps = {
@@ -342,11 +351,15 @@ const buildWholeReplySelector = (
 
 type AssistantWholeReplySelectorProps = {
   handleRef: Ref<WholeReplySelectionHandle>
+  onWholeReplyOpen: (open: WholeReplyOpen) => void
 }
 
 // Rendered outside <TextAnnotator> so it adds nothing to the annotated text. It opens the same
 // popup a drag selection opens, by adding and selecting a transient annotation of the same shape.
-const AssistantWholeReplySelector = ({ handleRef }: AssistantWholeReplySelectorProps) => {
+const AssistantWholeReplySelector = ({
+  handleRef,
+  onWholeReplyOpen,
+}: AssistantWholeReplySelectorProps) => {
   const annotator = useAnnotator<
     RecogitoTextAnnotator<TextAnnotation, W3CTextAnnotation> | undefined
   >()
@@ -354,7 +367,7 @@ const AssistantWholeReplySelector = ({ handleRef }: AssistantWholeReplySelectorP
   useImperativeHandle(
     handleRef,
     () => ({
-      selectWholeReply: () => {
+      selectWholeReply: (opener) => {
         if (!annotator) {
           return
         }
@@ -377,11 +390,12 @@ const AssistantWholeReplySelector = ({ handleRef }: AssistantWholeReplySelectorP
           },
         }
 
+        onWholeReplyOpen({ annotationId: id, opener: opener ?? null })
         annotator.state.store.addAnnotation(annotation)
         annotator.setSelected(id, true)
       },
     }),
-    [annotator],
+    [annotator, onWholeReplyOpen],
   )
 
   return null
@@ -419,6 +433,7 @@ type AssistantAnnotationPopupProps = {
   onBranchPendingStateChange: (pending: boolean) => void
   onBranchFollowupCreated?: AssistantMessageAnnotationWrapperProps['onBranchFollowupCreated']
   isBranchPending: boolean
+  wholeReplyOpen: WholeReplyOpen | null
 }
 
 const AssistantAnnotationPopup = ({
@@ -429,6 +444,7 @@ const AssistantAnnotationPopup = ({
   onBranchPendingStateChange,
   onBranchFollowupCreated,
   isBranchPending,
+  wholeReplyOpen,
 }: AssistantAnnotationPopupProps) => {
   const annotator = useAnnotator<
     RecogitoTextAnnotator<TextAnnotation, W3CTextAnnotation> | undefined
@@ -720,6 +736,8 @@ const AssistantAnnotationPopup = ({
           )
         }
 
+        const isWholeReplyMenu = wholeReplyOpen?.annotationId === annotation.id
+
         return (
           <AssistantSelectionMenu
             selectedText={selectedText}
@@ -728,6 +746,8 @@ const AssistantAnnotationPopup = ({
             onDelete={handleDeleteAnnotation}
             onDismiss={handleDismiss}
             isBranchActionPending={isBranchActionPending}
+            focusInputOnOpen={isWholeReplyMenu}
+            returnFocusTo={isWholeReplyMenu ? wholeReplyOpen.opener : null}
           />
         )
       }}
@@ -929,6 +949,7 @@ export const AssistantMessageAnnotationWrapper = ({
   children,
 }: AssistantMessageAnnotationWrapperProps) => {
   const [isBranchPending, setIsBranchPending] = useState(false)
+  const [wholeReplyOpen, setWholeReplyOpen] = useState<WholeReplyOpen | null>(null)
   const shouldEnableAnnotations = useMemo(() => isPersistedMessageId(messageId), [messageId])
 
   const annotationSource = useMemo(() => buildAnnotationSource(messageId), [messageId])
@@ -1020,6 +1041,7 @@ export const AssistantMessageAnnotationWrapper = ({
           onBranchPendingStateChange={setIsBranchPending}
           onBranchFollowupCreated={onBranchFollowupCreated}
           isBranchPending={isBranchPending}
+          wholeReplyOpen={wholeReplyOpen}
         />
       </TextAnnotator>
       <AssistantAnnotationHydration
@@ -1027,7 +1049,10 @@ export const AssistantMessageAnnotationWrapper = ({
         suspendHydration={isBranchPending}
       />
       {!readOnly && wholeReplyRef ? (
-        <AssistantWholeReplySelector handleRef={wholeReplyRef} />
+        <AssistantWholeReplySelector
+          handleRef={wholeReplyRef}
+          onWholeReplyOpen={setWholeReplyOpen}
+        />
       ) : null}
     </Annotorious>
   )

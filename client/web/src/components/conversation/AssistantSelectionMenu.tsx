@@ -46,9 +46,10 @@ type AutoResizeTextareaProps = {
   value: string
   onChange: (value: string) => void
   placeholder?: string
+  focusOnOpen?: boolean
 }
 
-const AutoResizeTextarea = ({ value, onChange, placeholder }: AutoResizeTextareaProps) => {
+const AutoResizeTextarea = ({ value, onChange, placeholder, focusOnOpen }: AutoResizeTextareaProps) => {
   const ref = useRef<HTMLTextAreaElement | null>(null)
 
   const adjust = () => {
@@ -60,6 +61,22 @@ const AutoResizeTextarea = ({ value, onChange, placeholder }: AutoResizeTextarea
   }
 
   useEffect(() => { adjust() }, [value])
+
+  // The annotator's popup mounts at its offset parent's origin and is placed a frame later.
+  // Focusing at mount (autoFocus) scrolled the page to that origin, the top of a tall reply,
+  // away from where the popup then landed; focus once it is placed, then bring it into view.
+  useEffect(() => {
+    if (!focusOnOpen) return
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        const el = ref.current
+        if (!el) return
+        el.focus({ preventScroll: true })
+        el.scrollIntoView({ block: 'nearest' })
+      })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [focusOnOpen])
 
   return (
     <textarea
@@ -184,6 +201,10 @@ type AssistantSelectionMenuProps = {
   onDelete: () => void
   onDismiss: () => void
   isBranchActionPending?: boolean
+  // Keyboard path (A11a): move focus into the follow-up input on open, and on dismiss
+  // return it to the control that opened the menu.
+  focusInputOnOpen?: boolean
+  returnFocusTo?: HTMLElement | null
 }
 
 export const AssistantSelectionMenu = ({
@@ -193,6 +214,8 @@ export const AssistantSelectionMenu = ({
   onDelete,
   onDismiss,
   isBranchActionPending = false,
+  focusInputOnOpen = false,
+  returnFocusTo = null,
 }: AssistantSelectionMenuProps) => {
   const [inputText, setInputText] = useState('')
   const [suggestionConflictError, setSuggestionConflictError] = useState<string | null>(null)
@@ -259,6 +282,18 @@ export const AssistantSelectionMenu = ({
   const { longPressMouseDown, longPressMouseUp, longPressMouseLeave, longPressProgress } =
     useLongPress(handleBranchClick, handleSuggestLongPress, handleDeleteLongPress)
 
+  // Enter / Space on a button dispatch a click with `detail === 0`; a mouse click has
+  // `detail >= 1` and is already handled on mouseup by useLongPress, so it is ignored here.
+  const handleBranchKeyboardClick = (e: MouseEvent<HTMLButtonElement>) => {
+    if (e.detail !== 0) return
+    handleBranchClick()
+  }
+
+  const handleDismissClick = () => {
+    onDismiss()
+    returnFocusTo?.focus()
+  }
+
   const handleSuggestionClick = (suggestion: string) => {
     if (inputText.trim()) {
       setSuggestionConflictError('Clear your input first to use a suggestion.')
@@ -277,7 +312,7 @@ export const AssistantSelectionMenu = ({
       <button
         type="button"
         aria-label="Close selection menu"
-        onClick={onDismiss}
+        onClick={handleDismissClick}
         className="absolute top-2 right-2.5 z-10 px-1 text-[18px] font-semibold leading-none text-[#d89a9a] transition-colors hover:text-[#cc7a7a] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e8b8a8]/50"
       >
         ×
@@ -336,6 +371,7 @@ export const AssistantSelectionMenu = ({
             value={inputText}
             onChange={handleInputChange}
             placeholder="Ask a follow-up question to explore this further…"
+            focusOnOpen={focusInputOnOpen}
           />
           {/* Branch button — aligned to bottom of last text line */}
           <button
@@ -344,6 +380,7 @@ export const AssistantSelectionMenu = ({
             onMouseDown={longPressMouseDown}
             onMouseUp={longPressMouseUp}
             onMouseLeave={longPressMouseLeave}
+            onClick={handleBranchKeyboardClick}
             className="mb-0.5 flex-shrink-0 select-none rounded-md border border-[#6ea9c7] bg-white px-3 py-1 text-[11px] font-semibold text-[#1f607d] hover:bg-[#eef9ff] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5da8d2]/50 disabled:cursor-not-allowed disabled:opacity-50"
             style={getLongPressButtonStyle(longPressProgress)}
           >

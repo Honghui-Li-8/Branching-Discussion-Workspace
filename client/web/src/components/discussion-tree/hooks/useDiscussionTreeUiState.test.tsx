@@ -107,6 +107,48 @@ describe('conversation panel state (A10)', () => {
   })
 })
 
+describe('tree focus (A11a)', () => {
+  it('starts on the node already open', () => {
+    const store = createAppStore()
+    store.dispatch(setOpenNodeId('n1'))
+    const wrapper = ({ children }: { children: ReactNode }) => <Provider store={store}>{children}</Provider>
+    const { result } = renderHook(() => useDiscussionTreeUiState({ containerWidth: 1000 }), { wrapper })
+
+    expect(result.current.focusedNodeId).toBe('n1')
+  })
+
+  it('an open from outside the tree (the outline) moves the focused node to it', () => {
+    const { result, store } = renderUiState()
+    act(() => result.current.focusNode('n1'))
+
+    act(() => {
+      store.dispatch(setOpenNodeId('n2'))
+    })
+
+    expect(result.current.focusedNodeId).toBe('n2')
+  })
+
+  it('focusing a node never opens it', () => {
+    const { result, store } = renderUiState()
+    act(() => result.current.openConversation('n1'))
+
+    act(() => result.current.focusNode('n2'))
+
+    expect(result.current.focusedNodeId).toBe('n2')
+    expect(store.getState().appShell.openNodeId).toBe('n1')
+    expect(result.current.conversationNodeId).toBe('n1')
+  })
+
+  it('closing the conversation leaves focus where it was', () => {
+    const { result } = renderUiState()
+    act(() => result.current.openConversation('n1'))
+
+    act(() => result.current.closeConversation())
+
+    expect(result.current.focusedNodeId).toBe('n1')
+  })
+})
+
 describe('branch being created (A11a)', () => {
   const bootstrap = {
     turnId: 't1',
@@ -192,5 +234,72 @@ describe('branch being created (A11a)', () => {
     unmount()
 
     expect(jest.getTimerCount()).toBe(0)
+  })
+})
+
+describe('panel focus request (A11a review)', () => {
+  const bootstrap = {
+    turnId: 't1',
+    userFollowupMessageId: null,
+    text: 'Why?',
+    status: 'pending' as const,
+  }
+
+  it('a branch open asks that the child’s panel take focus; consuming spends it', () => {
+    const { result } = renderUiState()
+    act(() => result.current.openConversation('parent'))
+
+    act(() => result.current.openConversationWithBranchFollowup('child', bootstrap))
+    expect(result.current.panelFocusRequestNodeId).toBe('child')
+
+    act(() => result.current.consumePanelFocusRequest())
+    expect(result.current.panelFocusRequestNodeId).toBeNull()
+  })
+
+  it('a request for the node about to open survives that open (Back to parent)', () => {
+    const { result, store } = renderUiState()
+    act(() => result.current.openConversation('child'))
+
+    act(() => {
+      result.current.requestPanelFocus('parent')
+      store.dispatch(setOpenNodeId('parent'))
+    })
+
+    expect(result.current.conversationNodeId).toBe('parent')
+    expect(result.current.panelFocusRequestNodeId).toBe('parent')
+  })
+
+  it('opens from the tree and from the Outline ask for nothing', () => {
+    const { result, store } = renderUiState()
+
+    act(() => result.current.openConversation('n1'))
+    expect(result.current.panelFocusRequestNodeId).toBeNull()
+
+    act(() => {
+      store.dispatch(setOpenNodeId('n2'))
+    })
+    expect(result.current.panelFocusRequestNodeId).toBeNull()
+  })
+
+  it('an open of another node drops a pending request, from the tree or the Outline', () => {
+    const { result, store } = renderUiState()
+    act(() => result.current.openConversationWithBranchFollowup('child', bootstrap))
+    act(() => result.current.openConversation('other'))
+    expect(result.current.panelFocusRequestNodeId).toBeNull()
+
+    act(() => result.current.openConversationWithBranchFollowup('child', bootstrap))
+    act(() => {
+      store.dispatch(setOpenNodeId('elsewhere'))
+    })
+    expect(result.current.panelFocusRequestNodeId).toBeNull()
+  })
+
+  it('closing the conversation drops a pending request', () => {
+    const { result } = renderUiState()
+    act(() => result.current.openConversationWithBranchFollowup('child', bootstrap))
+
+    act(() => result.current.closeConversation())
+
+    expect(result.current.panelFocusRequestNodeId).toBeNull()
   })
 })
