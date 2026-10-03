@@ -11,6 +11,7 @@ import {
   listNodesByWorkspace,
   listNodesByWorkspaceForAuthor,
   markNodeMergedForAuthor,
+  setNodeStatusForAuthorInTransaction,
   updateNode,
   updateNodeForAuthor,
 } from './node'
@@ -279,6 +280,37 @@ describe('node queries', () => {
       authorUserId: 'u2',
       conclusion: 'Use GraphQL for realtime data.',
     })
+
+    expect(result).toBeNull()
+  })
+
+  test('setNodeStatusForAuthorInTransaction writes an author-scoped, merged-guarded status through the client', async () => {
+    const transactionQueryMock = jest.fn(async (..._args: unknown[]) => ({
+      rows: [{ ...nodeRow, status: 'needs_approval' }],
+    }))
+
+    const result = await setNodeStatusForAuthorInTransaction(
+      { query: transactionQueryMock } as never,
+      { nodeId: 'n1', authorUserId: 'u1', status: 'needs_approval' },
+    )
+
+    expect(result).toMatchObject({ id: 'n1', status: 'needs_approval' })
+    expect(transactionQueryMock).toHaveBeenCalledTimes(1)
+    expect(transactionQueryMock).toHaveBeenCalledWith(
+      expect.stringContaining('AND w.author_user_id = $2'),
+      ['n1', 'u1', 'needs_approval'],
+    )
+    expect(transactionQueryMock.mock.calls[0]?.[0]).toContain("AND n.status <> 'merged'")
+    expect(queryMock).not.toHaveBeenCalled()
+  })
+
+  test('setNodeStatusForAuthorInTransaction returns null when no row matched', async () => {
+    const transactionQueryMock = jest.fn(async () => ({ rows: [] }))
+
+    const result = await setNodeStatusForAuthorInTransaction(
+      { query: transactionQueryMock } as never,
+      { nodeId: 'n1', authorUserId: 'u2', status: 'exploring' },
+    )
 
     expect(result).toBeNull()
   })
