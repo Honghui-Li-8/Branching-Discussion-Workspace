@@ -13,11 +13,11 @@ export const MergeEventMessage = ({ message }: MergeEventMessageProps) => {
   }
 
   return (
-    <div className="rounded-[14px] border border-[#b8d9c8] bg-[#f0f9f4] px-4 py-3">
-      <p className="m-0 mb-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-[#3a7a5a]">
+    <div className="rounded-lg border border-merged-wash bg-merged-tint px-4 py-3">
+      <p className="m-0 mb-1 text-caption font-medium uppercase tracking-wide text-merged-strong">
         ↩ Merged from: {metadata.sourceBranchTitle}
       </p>
-      <p className="m-0 text-sm leading-relaxed text-[#12384c]">{metadata.conclusion}</p>
+      <p className="m-0 text-body text-text-default">{metadata.conclusion}</p>
     </div>
   )
 }

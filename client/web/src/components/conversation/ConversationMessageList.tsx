@@ -76,6 +76,7 @@ const renderMessageRow = ({
         key={message.id}
         message={message}
         nodeId={nodeId}
+        readOnly={readOnly}
         onNodeIsMerged={onNodeIsMerged}
         onMergeActionPending={onMergeActionPending}
         onMergeActionSettled={onMergeActionSettled}

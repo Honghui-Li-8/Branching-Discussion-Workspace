@@ -15,7 +15,7 @@
  * axe scan at the serious/critical threshold.
  */
 import type { ReactNode, Ref } from 'react'
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 
 import { DiscussionTreeView } from '../DiscussionTreeView'
 import { renderWithProviders } from '../../testing/renderWithProviders'
@@ -26,6 +26,8 @@ import {
   BRANCH_ID,
   BRANCH_REPLY_TEXT,
   BRANCH_TITLE,
+  INHERITED_PENDING_TEXT,
+  INHERITED_PROPOSAL_BRANCH,
   MERGED_BRANCH,
   ROOT_REPLY_TEXT,
   ROOT_TITLE,
@@ -97,7 +99,27 @@ const mergeElsewhere = (backend: ReturnType<typeof createMergeBackend>) => {
   if (branch) branch.status = 'merged'
 }
 
+const APPROVE = 'Approve and bring back'
+const CONSEQUENCE = `Approving adds this conclusion to "${ROOT_TITLE}" and makes this branch read-only.`
+
+/** The branch's pending proposal on the fake server, for a test to change behind the client's back. */
+const pendingOnServer = (backend: ReturnType<typeof createMergeBackend>) => {
+  const row = backend.state.messagesByNode[BRANCH_ID].find((message) => message.metadata?.mergeStatus === 'pending')
+  if (!row?.metadata) throw new Error('no pending proposal on the fake server')
+  return row.metadata
+}
+const setBranchStatus = (backend: ReturnType<typeof createMergeBackend>, status: 'needs_approval' | 'exploring' | 'merged') => {
+  const branch = backend.state.nodes.find((node) => node.id === BRANCH_ID)
+  if (branch) branch.status = status
+}
+
 const COPY = {
+  proposalChanged: 'This proposal changed. Showing the current state.',
+  noBranchOrigin: "This branch has no recorded branch point, so it can't be merged.",
+  approveFailed: "Couldn't approve. Try again.",
+  reviseFailed: "Couldn't revise. Try again.",
+  emptyConclusion: 'Conclusion cannot be empty.',
+  emptyRevision: 'Write what should be changed first.',
   generationFailed: "Couldn't generate a proposal. Try again.",
   cancelFailed: "Couldn't cancel the merge. Try again.",
   alreadyMerged: 'This branch was already merged.',
@@ -105,8 +127,10 @@ const COPY = {
 }
 
 
-const renderLoop = (fixture: MergeFixture) => {
+/** `prepare` edits the fake server's data before anything is fetched. */
+const renderLoop = (fixture: MergeFixture, prepare?: (backend: ReturnType<typeof createMergeBackend>) => void) => {
   const backend = createMergeBackend(fixture)
+  prepare?.(backend)
   const calls: string[] = []
   const rendered = renderWithProviders(<DiscussionTreeView />, {
     authStatus: 'authenticated',
@@ -132,8 +156,27 @@ const renderLoop = (fixture: MergeFixture) => {
     expect(await within(panel()).findAllByText(replyText)).not.toHaveLength(0)
     await settled()
   }
-  const openBranch = () => openNode(BRANCH_TITLE, BRANCH_REPLY_TEXT)
-  return { backend, calls, clickOpen, settled, openNode, openBranch, ...rendered }
+  /**
+   * Opens the branch. On the mergeable fixture it also waits for Merge to be
+   * enabled, so a case that clicks it next fails here, naming the cause,
+   * rather than as a timeout on what the click should have done (A11c review L2).
+   */
+  const openBranch = async () => {
+    await openNode(BRANCH_TITLE, BRANCH_REPLY_TEXT)
+    if (fixture === APP_BRANCH) {
+      await waitFor(() => expect(within(panel()).getByRole('button', { name: MERGE }).hasAttribute('aria-disabled')).toBe(false))
+    }
+  }
+  /** Opens the branch and starts a merge, returning the pending proposal card once the flow settles. */
+  const proposeMerge = async () => {
+    await openBranch()
+    fireEvent.click(within(panel()).getByRole('button', { name: MERGE }))
+    const card = await findProposalCard()
+    await waitFor(() => expect(document.activeElement).toBe(card))
+    await settled()
+    return card
+  }
+  return { backend, calls, clickOpen, settled, openNode, openBranch, proposeMerge, ...rendered }
 }
 
 /** Merge is rendered but refuses activation, stays focusable and says why. */
@@ -469,6 +512,447 @@ describe('merge-loop seam (A11c)', () => {
 
       held.reject('Send failed.')
       await waitFor(() => expect(within(panel()).getByRole('button', { name: MERGE }).hasAttribute('aria-disabled')).toBe(false))
+    })
+  })
+
+  describe('proposal card (A11b)', () => {
+    const cardButton = (card: HTMLElement, name: string) => within(card).getByRole('button', { name })
+    /** Rendered and focusable, but refusing activation: `aria-disabled`, never native `disabled`. */
+    const expectWaiting = (element: HTMLElement) => {
+      expect(element.getAttribute('aria-disabled')).toBe('true')
+      expect(element.hasAttribute('disabled')).toBe(false)
+    }
+    const cancelMerge = () => within(panel()).getByRole('button', { name: CANCEL_MERGE })
+
+    it('S8: leads with Approve and bring back and states what approving does', async () => {
+      const { container, proposeMerge } = renderLoop(APP_BRANCH)
+      const card = await proposeMerge()
+
+      const actions = within(card).getAllByRole('button')
+      expect(actions.map((button) => button.textContent)).toEqual([APPROVE, 'Edit', 'Reject'])
+      for (const button of actions) expect(button.hasAttribute('aria-disabled')).toBe(false)
+      expect(within(card).getByText(CONSEQUENCE)).toBeTruthy()
+      expect(card.textContent).toContain(CONCLUSION)
+      expect(await seriousViolations(container)).toHaveLength(0)
+    })
+
+    it('S9: Edit opens a labelled field; empty is invalid and Confirm edit waits; Discard returns to Edit', async () => {
+      const { container, calls, proposeMerge } = renderLoop(APP_BRANCH)
+      const card = await proposeMerge()
+
+      fireEvent.click(cardButton(card, 'Edit'))
+      const field = within(card).getByRole<HTMLTextAreaElement>('textbox', { name: 'Edit conclusion' })
+      await waitFor(() => expect(document.activeElement).toBe(field))
+      expect(field.value).toBe(CONCLUSION)
+      expect(field.hasAttribute('aria-invalid')).toBe(false)
+      expect(await seriousViolations(container)).toHaveLength(0)
+
+      fireEvent.change(field, { target: { value: '   ' } })
+      expect(field.getAttribute('aria-invalid')).toBe('true')
+      expect(within(card).getByRole('textbox', { name: 'Edit conclusion', description: COPY.emptyConclusion })).toBe(field)
+      const confirm = within(card).getByRole('button', { name: 'Confirm edit', description: COPY.emptyConclusion })
+      expectWaiting(confirm)
+      fireEvent.click(confirm)
+      expect(await seriousViolations(container)).toHaveLength(0)
+
+      fireEvent.click(cardButton(card, 'Discard edit'))
+      await waitFor(() => expect(document.activeElement).toBe(cardButton(card, 'Edit')))
+      expect(card.textContent).toContain(CONCLUSION)
+      expect(callsTo(calls, 'reviseMergeProposal')).toBe(0)
+    })
+
+    it('S9 -> S11 -> S8: a saved edit is busy meanwhile, then the new proposal takes focus', async () => {
+      const { container, backend, calls, proposeMerge } = renderLoop(APP_BRANCH)
+      const card = await proposeMerge()
+      fireEvent.click(cardButton(card, 'Edit'))
+      fireEvent.change(within(card).getByRole('textbox', { name: 'Edit conclusion' }), {
+        target: { value: 'Annual plans win on retention.' },
+      })
+      const held = backend.hold('reviseMergeProposal')
+
+      fireEvent.click(cardButton(card, 'Confirm edit'))
+
+      const saving = await within(card).findByRole('button', { name: 'Saving…', busy: true })
+      expectWaiting(saving)
+      expectWaiting(cardButton(card, 'Discard edit'))
+      // S11: Cancel merge waits too, with no reason of its own.
+      expectWaiting(cancelMerge())
+      expect(cancelMerge().hasAttribute('aria-describedby')).toBe(false)
+      expectStatusLine(/^Saving edit/)
+      expect(politeRegion().textContent).toBe('')
+      expect(await seriousViolations(container)).toHaveLength(0)
+
+      held.resolve()
+
+      await waitFor(() => expect(proposalCard()?.textContent).toContain('Annual plans win on retention.'))
+      await waitFor(() => expect(document.activeElement).toBe(proposalCard()))
+      await waitFor(() => expect(politeRegion().textContent).toBe('Proposal ready'))
+      expect(callsTo(calls, 'reviseMergeProposal')).toBe(1)
+      expect(cancelMerge().hasAttribute('aria-disabled')).toBe(false)
+      expect(await seriousViolations(container)).toHaveLength(0)
+    })
+
+    it('S10: Reject opens a labelled field; Submit waits until it says something; Cancel returns to Reject', async () => {
+      const { container, calls, proposeMerge } = renderLoop(APP_BRANCH)
+      const card = await proposeMerge()
+
+      fireEvent.click(cardButton(card, 'Reject'))
+      const field = within(card).getByRole('textbox', { name: 'What should be changed?' })
+      await waitFor(() => expect(document.activeElement).toBe(field))
+      expectWaiting(within(card).getByRole('button', { name: 'Submit', description: COPY.emptyRevision }))
+      // Enter in the empty field submits the form, which refuses it.
+      fireEvent.submit(field)
+      expect(callsTo(calls, 'reviseMergeProposal')).toBe(0)
+      expect(await seriousViolations(container)).toHaveLength(0)
+
+      fireEvent.click(cardButton(card, 'Cancel'))
+      await waitFor(() => expect(document.activeElement).toBe(cardButton(card, 'Reject')))
+      expect(callsTo(calls, 'reviseMergeProposal')).toBe(0)
+    })
+
+    it('S10 -> S8: Enter submits the revision, and the revised proposal takes focus', async () => {
+      const { container, calls, proposeMerge } = renderLoop(APP_BRANCH)
+      const card = await proposeMerge()
+      fireEvent.click(cardButton(card, 'Reject'))
+      const field = within(card).getByRole('textbox', { name: 'What should be changed?' })
+
+      fireEvent.change(field, { target: { value: 'Mention churn' } })
+      expect(cardButton(card, 'Submit').hasAttribute('aria-disabled')).toBe(false)
+      fireEvent.submit(field)
+
+      const revised = deterministicConclusion(BRANCH_TITLE, BRANCH_REPLY_TEXT, 'Mention churn')
+      await waitFor(() => expect(proposalCard()?.textContent).toContain(revised))
+      await waitFor(() => expect(document.activeElement).toBe(proposalCard()))
+      await waitFor(() => expect(politeRegion().textContent).toBe('Proposal ready'))
+      expect(callsTo(calls, 'reviseMergeProposal')).toBe(1)
+      expect(await seriousViolations(container)).toHaveLength(0)
+    })
+
+    it('S11: a held approve is busy, and every other action waits, Cancel merge included', async () => {
+      const { container, backend, calls, proposeMerge, settled } = renderLoop(APP_BRANCH)
+      const card = await proposeMerge()
+      const held = backend.hold('approveMerge')
+      const approve = cardButton(card, APPROVE)
+      approve.focus()
+
+      fireEvent.click(approve)
+
+      const approving = await within(card).findByRole('button', { name: 'Approving…', busy: true })
+      expect(approving).toBe(approve)
+      expect(document.activeElement).toBe(approve)
+      expectWaiting(approving)
+      expectWaiting(cardButton(card, 'Edit'))
+      expectWaiting(cardButton(card, 'Reject'))
+      expectWaiting(cancelMerge())
+      fireEvent.click(approving)
+      fireEvent.click(cardButton(card, 'Edit'))
+      fireEvent.click(cancelMerge())
+      expect(within(card).queryByRole('textbox')).toBeNull()
+      expectStatusLine(/^Approving merge/)
+      expect(await seriousViolations(container)).toHaveLength(0)
+
+      held.resolve()
+
+      // Until A11b/3 opens the parent: the branch refreshes to Merged and read-only, focus on the panel.
+      expect(await findBranchWithStatus('Merged')).toBe(branchCard())
+      await waitFor(() => expect(within(panel()).getByText('Merged — conclusion approved')).toBeTruthy())
+      expect(document.activeElement).toBe(panel())
+      expect(within(panel()).queryByRole('textbox', { name: 'Message' })).toBeNull()
+      expect(callsTo(calls, 'approveMerge')).toBe(1)
+      expect(callsTo(calls, 'cancelMerge')).toBe(0)
+      await settled()
+      expect(await seriousViolations(container)).toHaveLength(0)
+    })
+
+    it('S12: a failed approve says so on the card, politely, and focus is back on Approve', async () => {
+      const { container, backend, proposeMerge } = renderLoop(APP_BRANCH)
+      const card = await proposeMerge()
+      backend.failNext('approveMerge', 'Network error')
+      const approve = cardButton(card, APPROVE)
+      approve.focus()
+
+      fireEvent.click(approve)
+
+      await waitFor(() => expect(politeRegion().textContent).toBe(COPY.approveFailed))
+      expect(within(card).getByText(COPY.approveFailed)).toBeTruthy()
+      await waitFor(() => expect(document.activeElement).toBe(cardButton(card, APPROVE)))
+      expect(cardButton(card, APPROVE).hasAttribute('aria-disabled')).toBe(false)
+      expect(branchCard()).toBe(await findBranchWithStatus('Needs Approval'))
+      expect(await seriousViolations(container)).toHaveLength(0)
+
+      // A retry clears the failure at once.
+      backend.hold('approveMerge')
+      fireEvent.click(cardButton(card, APPROVE))
+      expect(within(card).queryByText(COPY.approveFailed)).toBeNull()
+    })
+
+    it('S12: a failed revision keeps the form and the instruction, and focus is back on Submit', async () => {
+      const { container, backend, proposeMerge } = renderLoop(APP_BRANCH)
+      const card = await proposeMerge()
+      fireEvent.click(cardButton(card, 'Reject'))
+      const field = within(card).getByRole<HTMLInputElement>('textbox', { name: 'What should be changed?' })
+      fireEvent.change(field, { target: { value: 'Mention churn' } })
+      backend.failNext('reviseMergeProposal', 'Network error')
+
+      fireEvent.submit(field)
+
+      await waitFor(() => expect(politeRegion().textContent).toBe(COPY.reviseFailed))
+      expect(within(card).getByText(COPY.reviseFailed)).toBeTruthy()
+      await waitFor(() => expect(document.activeElement).toBe(cardButton(card, 'Submit')))
+      expect(field.value).toBe('Mention churn')
+      expect(await seriousViolations(container)).toHaveLength(0)
+    })
+
+    it('S13: while a cancel is held, Approve, Edit and Reject wait (A11c review M1)', async () => {
+      const { container, backend, calls, proposeMerge } = renderLoop(APP_BRANCH)
+      const card = await proposeMerge()
+      const held = backend.hold('cancelMerge')
+
+      fireEvent.click(cancelMerge())
+
+      await within(panel()).findByRole('button', { name: CANCEL_MERGE, busy: true })
+      for (const name of [APPROVE, 'Edit', 'Reject']) expectWaiting(cardButton(card, name))
+      fireEvent.click(cardButton(card, APPROVE))
+      fireEvent.click(cardButton(card, 'Edit'))
+      expect(within(card).queryByRole('textbox')).toBeNull()
+      expect(await seriousViolations(container)).toHaveLength(0)
+
+      held.resolve()
+      expect(await findBranchWithStatus('Exploring')).toBe(branchCard())
+      expect(callsTo(calls, 'approveMerge')).toBe(0)
+    })
+
+    it('L3: a proposal that turns up after a failed generation drops "Try again"', async () => {
+      const { container, backend, openBranch, settled } = renderLoop(APP_BRANCH)
+      await openBranch()
+      // The proposal was written, but initiate still failed (its status step, say).
+      backend.propose(BRANCH_ID, CONCLUSION)
+      backend.failNext('initiateNodeMerge', 'Assistant generation failed.')
+
+      fireEvent.click(within(panel()).getByRole('button', { name: MERGE }))
+
+      await waitFor(() => expect(politeRegion().textContent).toBe(COPY.generationFailed))
+      await findProposalCard()
+      await settled()
+      expect(within(panel()).queryAllByText(COPY.generationFailed).filter((element) => element !== politeRegion())).toHaveLength(0)
+      expect(await seriousViolations(container)).toHaveLength(0)
+    })
+
+    it('L4: a focus target that renders only after the wait has ended does not pull focus', async () => {
+      const { backend, openBranch, settled, queryClient } = renderLoop(APP_BRANCH)
+      await openBranch()
+      const merge = within(panel()).getByRole('button', { name: MERGE })
+      merge.focus()
+      // Initiate succeeds, but the refresh that would show its card fails.
+      backend.failNext('messagesByNode', 'Network error')
+      fireEvent.click(merge)
+      await waitFor(() => expect(politeRegion().textContent).toBe('Proposal ready'))
+      await settled()
+      expect(proposalCard()).toBeNull()
+
+      const now = Date.now()
+      const clock = jest.spyOn(Date, 'now').mockReturnValue(now + 10_000)
+      try {
+        await queryClient.invalidateQueries()
+        await findProposalCard()
+        await settled()
+        expect(document.activeElement).not.toBe(proposalCard())
+      } finally {
+        clock.mockRestore()
+      }
+    })
+  })
+
+  describe('conflicts refresh to the server state (A11b)', () => {
+    const cardButton = (name: string) => within(panel()).getByRole('button', { name })
+
+    it('S16 from revise: merged elsewhere turns the panel read-only, with no resume', async () => {
+      const { container, backend, proposeMerge, settled } = renderLoop(APP_BRANCH)
+      await proposeMerge()
+      fireEvent.click(cardButton('Reject'))
+      const field = within(panel()).getByRole('textbox', { name: 'What should be changed?' })
+      fireEvent.change(field, { target: { value: 'Mention churn' } })
+      mergeElsewhere(backend)
+
+      fireEvent.submit(field)
+
+      await waitFor(() => expect(politeRegion().textContent).toBe(COPY.alreadyMerged))
+      expect(document.activeElement).toBe(panel())
+      expect(within(panel()).queryByRole('textbox', { name: 'Message' })).toBeNull()
+      expect(await findBranchWithStatus('Merged')).toBe(branchCard())
+      await settled()
+      expect(within(panel()).getAllByText(BRANCH_REPLY_TEXT)).not.toHaveLength(0)
+      expect(await seriousViolations(container)).toHaveLength(0)
+    })
+
+    it('S16 from approve: merged elsewhere turns the panel read-only, with no resume', async () => {
+      const { container, backend, proposeMerge, settled } = renderLoop(APP_BRANCH)
+      await proposeMerge()
+      mergeElsewhere(backend)
+
+      fireEvent.click(cardButton(APPROVE))
+
+      await waitFor(() => expect(politeRegion().textContent).toBe(COPY.alreadyMerged))
+      expect(document.activeElement).toBe(panel())
+      expect(within(panel()).queryByRole('textbox', { name: 'Message' })).toBeNull()
+      expect(await findBranchWithStatus('Merged')).toBe(branchCard())
+      await settled()
+      // Still the branch's panel: approve's merge event id is unknown, so nothing opens the parent.
+      expect(within(panel()).getAllByText(BRANCH_REPLY_TEXT)).not.toHaveLength(0)
+      expect(await seriousViolations(container)).toHaveLength(0)
+    })
+
+    it('S15 from approve: a proposal superseded elsewhere refreshes to the newer one, which takes focus', async () => {
+      const { container, backend, calls, proposeMerge, settled } = renderLoop(APP_BRANCH)
+      await proposeMerge()
+      backend.propose(BRANCH_ID, 'Annual plans, revised in another tab.')
+
+      fireEvent.click(cardButton(APPROVE))
+
+      await waitFor(() => expect(proposalCard()?.textContent).toContain('Annual plans, revised in another tab.'))
+      await waitFor(() => expect(document.activeElement).toBe(proposalCard()))
+      await waitFor(() => expect(politeRegion().textContent).toBe(COPY.proposalChanged))
+      expectStatusLine(COPY.proposalChanged)
+      expect(branchCard()).toBe(await findBranchWithStatus('Needs Approval'))
+      await settled()
+      expect(callsTo(calls, 'approveMerge')).toBe(1)
+      expect(await seriousViolations(container)).toHaveLength(0)
+    })
+
+    it('S15 from approve: approved elsewhere refetches the node list, so Merge does not come back', async () => {
+      const { container, backend, calls, proposeMerge, settled } = renderLoop(APP_BRANCH)
+      await proposeMerge()
+      // Another tab's approve won the proposal lock: this one finds it no longer pending.
+      pendingOnServer(backend).mergeStatus = 'approved'
+      setBranchStatus(backend, 'merged')
+      backend.failNext('approveMerge', 'INVALID_PROPOSAL')
+      const nodeReads = callsTo(calls, 'nodesByWorkspace')
+
+      fireEvent.click(cardButton(APPROVE))
+
+      await waitFor(() => expect(politeRegion().textContent).toBe(COPY.proposalChanged))
+      expect(callsTo(calls, 'nodesByWorkspace')).toBeGreaterThan(nodeReads)
+      expect(await findBranchWithStatus('Merged')).toBe(branchCard())
+      await settled()
+      expect(within(panel()).queryByRole('button', { name: MERGE })).toBeNull()
+      expect(within(panel()).getByText('Merged — conclusion approved')).toBeTruthy()
+      expect(within(panel()).queryByRole('textbox', { name: 'Message' })).toBeNull()
+      expect(document.activeElement).toBe(panel())
+      expect(await seriousViolations(container)).toHaveLength(0)
+    })
+
+    it('S15 from revise: a proposal cancelled elsewhere refreshes to none, and focus goes to Merge', async () => {
+      const { container, backend, proposeMerge, settled } = renderLoop(APP_BRANCH)
+      await proposeMerge()
+      fireEvent.click(cardButton('Reject'))
+      const field = within(panel()).getByRole('textbox', { name: 'What should be changed?' })
+      fireEvent.change(field, { target: { value: 'Mention churn' } })
+      pendingOnServer(backend).mergeStatus = 'cancelled'
+      setBranchStatus(backend, 'exploring')
+
+      fireEvent.submit(field)
+
+      await waitFor(() => expect(politeRegion().textContent).toBe(COPY.proposalChanged))
+      await waitFor(() => expect(document.activeElement).toBe(within(panel()).getByRole('button', { name: MERGE })))
+      expect(proposalCard()).toBeNull()
+      expect(await findBranchWithStatus('Exploring')).toBe(branchCard())
+      await settled()
+      expect(await seriousViolations(container)).toHaveLength(0)
+    })
+
+    it('L5: a cancel that finds nothing to cancel refreshes instead of reporting success', async () => {
+      const { container, backend, calls, proposeMerge, settled } = renderLoop(APP_BRANCH)
+      await proposeMerge()
+      // Cancelled in another tab: the server answers cancelledCount 0.
+      pendingOnServer(backend).mergeStatus = 'cancelled'
+      setBranchStatus(backend, 'exploring')
+
+      fireEvent.click(within(panel()).getByRole('button', { name: CANCEL_MERGE }))
+
+      await waitFor(() => expect(politeRegion().textContent).toBe(COPY.proposalChanged))
+      expect(within(panel()).queryByText('Merge cancelled')).toBeNull()
+      await waitFor(() => expect(document.activeElement).toBe(within(panel()).getByRole('button', { name: MERGE })))
+      expect(await findBranchWithStatus('Exploring')).toBe(branchCard())
+      await settled()
+      expect(callsTo(calls, 'cancelMerge')).toBe(1)
+      expect(await seriousViolations(container)).toHaveLength(0)
+    })
+
+    it('S8b: a pending proposal with no branch point offers only Cancel merge', async () => {
+      const { container, calls, openBranch, settled } = renderLoop(SEEDED_BRANCH, (backend) => {
+        backend.propose(BRANCH_ID, CONCLUSION)
+        setBranchStatus(backend, 'needs_approval')
+      })
+      await openBranch()
+
+      const card = await findProposalCard()
+      for (const name of [APPROVE, 'Edit', 'Reject']) {
+        const action = within(card).getByRole('button', { name, description: COPY.noBranchOrigin })
+        expect(action.getAttribute('aria-disabled')).toBe('true')
+        expect(action.hasAttribute('disabled')).toBe(false)
+        fireEvent.click(action)
+      }
+      expect(within(card).getByText(COPY.noBranchOrigin)).toBeTruthy()
+      expect(within(card).queryByRole('textbox')).toBeNull()
+      expect(callsTo(calls, 'approveMerge')).toBe(0)
+      const cancel = within(panel()).getByRole('button', { name: CANCEL_MERGE })
+      expect(cancel.hasAttribute('aria-disabled')).toBe(false)
+      expect(await seriousViolations(container)).toHaveLength(0)
+
+      // S8b -> S5 -> S2: the way out leaves an unmergeable branch that says why.
+      fireEvent.click(cancel)
+      expect(await findBranchWithStatus('Exploring')).toBe(branchCard())
+      await waitFor(() => expectMergeDisabled(COPY.noBranchOrigin))
+      await settled()
+      expect(await seriousViolations(container)).toHaveLength(0)
+    })
+
+    it('S19: proposals in inherited history render without actions', async () => {
+      const { container, openBranch } = renderLoop(INHERITED_PROPOSAL_BRANCH)
+      await openBranch()
+
+      const history = within(panel()).getByRole('button', { name: /Inherited history/ }).closest('section')
+      if (!(history instanceof HTMLElement)) throw new Error('no inherited history section')
+      expect(await within(history).findByText(INHERITED_PENDING_TEXT)).toBeTruthy()
+      expect(within(history).getByText('Merged — conclusion approved')).toBeTruthy()
+      expect(within(history).getAllByRole('button').map((button) => button.textContent)).toEqual([
+        'Inherited historyHide',
+      ])
+      expect(within(history).queryByRole('group', { name: 'Merge proposal' })).toBeNull()
+      expect(within(panel()).queryByRole('button', { name: APPROVE })).toBeNull()
+      expect(await seriousViolations(container)).toHaveLength(0)
+    })
+  })
+
+  describe('a panel per node (A11b)', () => {
+    afterEach(() => {
+      jest.useRealTimers()
+    })
+
+    it('"Proposal ready" stays with its panel: another node opens clean, and its timeout is gone', async () => {
+      // Fake time that still moves with the clock, so the fake server answers as usual.
+      jest.useFakeTimers({ advanceTimers: true })
+      const consoleError = jest.spyOn(console, 'error')
+      try {
+        const { container, openNode, proposeMerge } = renderLoop(APP_BRANCH)
+        await proposeMerge()
+        await waitFor(() => expect(politeRegion().textContent).toBe('Proposal ready'))
+        const branchPanel = panel()
+
+        await openNode(ROOT_TITLE, ROOT_REPLY_TEXT)
+
+        expect(panel()).not.toBe(branchPanel)
+        expect(within(panel()).queryByText('Proposal ready')).toBeNull()
+        expect(politeRegion().textContent).toBe('')
+        act(() => {
+          jest.advanceTimersByTime(5000)
+        })
+        expect(within(panel()).queryByText('Proposal ready')).toBeNull()
+        expect(consoleError).not.toHaveBeenCalled()
+        expect(await seriousViolations(container)).toHaveLength(0)
+      } finally {
+        consoleError.mockRestore()
+      }
     })
   })
 
