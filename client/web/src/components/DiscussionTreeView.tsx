@@ -113,8 +113,16 @@ const WorkspaceTreeCanvas = ({ activeWorkspace }: WorkspaceTreeCanvasProps) => {
     ],
   )
 
-  // At narrow, an open id the loaded tree does not have (A12a spec §9).
-  const isConversationUnavailable = isNarrow && Boolean(ui.conversationNodeId) && !isTreeLoading && !conversationNode
+  // At narrow, an open id the loaded tree does not have (A12a spec §9). A branch
+  // child the parent's mark still waits for is on its way, not missing: the
+  // branch opens before the refetch brings the child into the tree, and showing
+  // "isn't available" for those seconds would be false — A12b's vanished-node
+  // check (§9) makes the same exclusion. Once the mark gives up, the body shows.
+  const isAwaitedBranchChild = Boolean(
+    ui.conversationNodeId && branchPending?.childNodeIds.includes(ui.conversationNodeId),
+  )
+  const isConversationUnavailable =
+    isNarrow && Boolean(ui.conversationNodeId) && !isTreeLoading && !conversationNode && !isAwaitedBranchChild
   const unavailableBackRef = useRef<HTMLButtonElement | null>(null)
 
   /** The card a keyboard user returns to: the open node's, else the tree's tab stop. */

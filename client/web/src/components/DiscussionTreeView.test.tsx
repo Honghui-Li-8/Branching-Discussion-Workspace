@@ -1664,6 +1664,141 @@ describe('discussion tree seam (A11a)', () => {
     })
   })
 
+  describe('narrow: a branch that lands after the user left (A12a/3, H1)', () => {
+    const UNAVAILABLE = 'This conversation isn’t available.'
+    afterEach(() => {
+      jest.useRealTimers()
+    })
+    const marks = () => within(treeRegion()).queryAllByText(CREATING_BRANCH)
+    const panelStub = () => screen.getByRole('complementary', { name: 'Conversation (stub)' })
+    const withChild = [...WIDE, nodeRow({ id: NEW_CHILD_ID, parent: 'w3', depth: 2, title: 'New branch', at: 99 })]
+    /** Renders WIDE, goes narrow, opens Wide child 3 and confirms a branch from it. */
+    const confirmFromChild3 = async () => {
+      let rows = WIDE
+      const rendered = renderTree(WIDE, trpcFetch({ workspacesList: () => [WORKSPACE], nodesByWorkspace: () => rows }))
+      await findCard('Wide child 3')
+      act(() => {
+        rendered.store.dispatch(setLayoutMode({ mode: 'narrow' }))
+      })
+      fireEvent.click(within(card('Wide child 3')).getByRole('button', { name: 'Open Wide child 3' }))
+      await waitFor(() => expect(document.activeElement).toBe(panelStub()))
+      fireEvent.click(screen.getByRole('button', { name: 'Stub: confirm branch' }))
+      expect(marks()).toHaveLength(1)
+      const childArrives = () => {
+        rows = withChild
+        return act(() => rendered.queryClient.invalidateQueries({ queryKey: [['nodesByWorkspace']] }))
+      }
+      return { ...rendered, childArrives }
+    }
+
+    it('back in the tree: the branch does not open or take focus, and the mark clears when the child arrives', async () => {
+      const { container, store, childArrives } = await confirmFromChild3()
+      act(() => {
+        store.dispatch(showRegion('tree'))
+      })
+      const focused = card('Wide child 3')
+      expect(document.activeElement).toBe(focused)
+
+      // The success lands, through the hidden panel's callback (R2-14).
+      fireEvent.click(screen.getByRole('button', { name: 'Stub: branch created' }))
+
+      expect(store.getState().appShell.openNodeId).toBe('w3')
+      expect(store.getState().appShell.region).toBe('tree')
+      expect(document.activeElement).toBe(focused)
+      expect(within(card('Wide child 3')).getByText(CREATING_BRANCH)).toBeTruthy()
+
+      await childArrives()
+
+      await findCard('New branch')
+      expect(marks()).toHaveLength(0)
+      expect(card('New branch').getAttribute('aria-selected')).toBe('false')
+      expect(store.getState().appShell.openNodeId).toBe('w3')
+      expect(document.activeElement).toBe(focused)
+      expect(await seriousViolations(container)).toHaveLength(0)
+
+      // Opened later, the child shows its persisted conversation, not the turn's bootstrap overlay.
+      fireEvent.click(within(card('New branch')).getByRole('button', { name: 'Open New branch' }))
+      expect(mockPanelProps).toHaveBeenLastCalledWith(
+        expect.objectContaining({ node: expect.objectContaining({ id: NEW_CHILD_ID }), branchFollowupBootstrap: null }),
+      )
+    })
+
+    it('in another node’s conversation: the branch does not open', async () => {
+      const { store, childArrives } = await confirmFromChild3()
+      // The parent's panel callback, as the request captured it.
+      const parentProps = mockPanelProps.mock.calls[mockPanelProps.mock.calls.length - 1][0] as {
+        onOpenBranchConversation: (nodeId: string, bootstrap: unknown) => void
+      }
+      act(() => {
+        store.dispatch(setOpenNodeId('w5'))
+      })
+      await waitFor(() => expect(panelStub().textContent).toBe('Wide child 5'))
+
+      act(() =>
+        parentProps.onOpenBranchConversation(NEW_CHILD_ID, { turnId: 'turn-1', userFollowupMessageId: null, text: 'Why?', status: 'pending' }),
+      )
+
+      expect(store.getState().appShell.openNodeId).toBe('w5')
+      expect(store.getState().appShell.region).toBe('conversation')
+      await childArrives()
+      await findCard('New branch')
+      expect(marks()).toHaveLength(0)
+      expect(store.getState().appShell.openNodeId).toBe('w5')
+    })
+
+    // The branch opens before the refetch brings the child into the tree (A11a). The
+    // child is on its way, not missing: no §9 body for those seconds (commit-6 finding).
+    it('still in the parent’s conversation: no “isn’t available” body while the child is on its way', async () => {
+      const { queryClient, store, childArrives } = await confirmFromChild3()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Stub: branch created' }))
+
+      expect(store.getState().appShell.openNodeId).toBe(NEW_CHILD_ID)
+      expect(store.getState().appShell.region).toBe('conversation')
+      expect(screen.queryByText(UNAVAILABLE)).toBeNull()
+      // A refetch that still lacks the child: the tree is loaded, the child is still awaited.
+      await act(() => queryClient.invalidateQueries({ queryKey: [['nodesByWorkspace']] }))
+      expect(screen.queryByText(UNAVAILABLE)).toBeNull()
+
+      await childArrives()
+      await waitFor(() => expect(panelStub().textContent).toBe('New branch'))
+      expect(screen.queryByText(UNAVAILABLE)).toBeNull()
+    })
+
+    it(`a branch child that never arrives gets the body once the mark gives up (${BRANCH_PENDING_TIMEOUT_MS / 1000} s)`, async () => {
+      const { store } = renderTree(WIDE)
+      await findCard('Wide child 3')
+      act(() => {
+        store.dispatch(setLayoutMode({ mode: 'narrow' }))
+      })
+      jest.useFakeTimers()
+
+      fireEvent.click(within(card('Wide child 3')).getByRole('button', { name: 'Open Wide child 3' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Stub: confirm branch' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Stub: branch created' }))
+      expect(store.getState().appShell.openNodeId).toBe(NEW_CHILD_ID)
+      expect(screen.queryByText(UNAVAILABLE)).toBeNull()
+
+      act(() => {
+        jest.advanceTimersByTime(BRANCH_PENDING_TIMEOUT_MS)
+      })
+      expect(screen.getByText(UNAVAILABLE)).toBeTruthy()
+    })
+
+    it('still in the parent’s conversation: the branch opens and takes focus, as at wide', async () => {
+      const { store, childArrives } = await confirmFromChild3()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Stub: branch created' }))
+
+      expect(store.getState().appShell.openNodeId).toBe(NEW_CHILD_ID)
+      expect(store.getState().appShell.region).toBe('conversation')
+      await childArrives()
+      await waitFor(() => expect(panelStub().textContent).toBe('New branch'))
+      expect(document.activeElement).toBe(panelStub())
+      expect(marks()).toHaveLength(0)
+    })
+  })
+
   it('seeded: an unnamed icon button inside the tree turns the scan red', async () => {
     const { container } = renderTree(WIDE)
     await findCard('Wide root')

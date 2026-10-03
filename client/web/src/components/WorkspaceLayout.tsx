@@ -9,7 +9,10 @@ import { cn } from '../lib/utils'
 /**
  * The signed-in shell (A10): navigation landmark beside one main landmark.
  * The main region is a flex column of fixed height so the workspace region
- * inside it can fill it with `flex-1 min-h-0` instead of a viewport pin.
+ * inside it can fill it with `flex-1 min-h-0` instead of a viewport pin. The
+ * shell is the dynamic viewport's height (A12a spec §8), so with the viewport
+ * meta's `interactive-widget=resizes-content` an open soft keyboard shrinks it
+ * and the composer stays above the keyboard.
  * Edge to edge, as in A03 frame 302:445: the sidebar's own border is the only
  * divider, with no padding around the workspace region.
  *
@@ -26,7 +29,7 @@ export const WorkspaceLayout = () => {
   return (
     <div
       className={cn(
-        'grid h-screen grid-cols-1 overflow-hidden bg-bg-subtlest text-text-default lg:grid-cols-[auto_minmax(0,1fr)]',
+        'grid h-dvh grid-cols-1 overflow-hidden bg-bg-subtlest text-text-default lg:grid-cols-[auto_minmax(0,1fr)]',
         isNarrow && 'grid-rows-[auto_minmax(0,1fr)]',
       )}
     >

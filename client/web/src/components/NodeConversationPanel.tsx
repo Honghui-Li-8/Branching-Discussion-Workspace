@@ -10,9 +10,11 @@ import {
   useState,
 } from 'react'
 import type { TreeMessage, TreeNode } from '../types/tree'
+import { useStore } from 'react-redux'
+import type { RootState } from '../store'
 import { useAppSelector } from '../store/hooks'
 import { selectAuthUser } from '../store/slices/authSlice'
-import { selectActiveWorkspace } from '../store/slices/appShellSlice'
+import { selectActiveWorkspace, selectIsConversationVisible } from '../store/slices/appShellSlice'
 import { trpc } from '../trpc'
 import { useNodeConversation } from './discussion-tree/hooks/useNodeConversation'
 import { useBranchConversationView } from './discussion-tree/hooks/useBranchConversationView'
@@ -40,6 +42,7 @@ import { ConversationPanelHeader } from './conversation/ConversationPanelHeader'
 import { BranchProvenanceBar } from './conversation/BranchProvenanceBar'
 import { useBranchRequest, usePanelFocusRequest } from './discussion-tree/branchRequestContext'
 import { useIsNarrow } from './shell/useRegionVisibility'
+import { useChromeOverflow } from './shell/useChromeOverflow'
 
 const RESIZE_KEY_STEP = 24
 
@@ -221,12 +224,18 @@ export const NodeConversationPanel = ({
   // unmounts. An action that settles then refreshes data only: it moves no
   // focus and announces nothing.
   const isMountedRef = useRef(false)
+  const store = useStore<RootState>()
   /**
    * Whether the user is still in this panel, so a settled merge action may
    * move focus, show its outcome or resume into the parent (review M3). The
-   * one "user left" test: today, the panel is still mounted.
+   * one "user left" test: the panel is still mounted and, read at call time,
+   * the conversation is on screen — a narrow user back in the tree has left
+   * it (A12a spec §11, C2).
    */
-  const isUserPresent = useCallback(() => isMountedRef.current, [])
+  const isUserPresent = useCallback(
+    () => isMountedRef.current && selectIsConversationVisible(store.getState()),
+    [store],
+  )
   // The panel is keyed per node (`DiscussionTreeView`), so another node gets a
   // fresh panel: nothing here resets on a node change, and the cleanup below
   // is what stops this panel's timers once it is gone (A11b).
@@ -1080,13 +1089,28 @@ export const NodeConversationPanel = ({
     }
   }
 
+  // A12a spec §8 (review M5): at narrow, when the fixed chrome leaves the message
+  // list less than its floor, the panel scrolls as one column instead of clipping,
+  // so focusing the composer brings it and Send into view. Every child keeps its
+  // own height (`flex-none`), and the chrome below the list is scroll padding, so
+  // following the latest reply never scrolls the composer away. Above the
+  // threshold nothing changes.
+  const compact = useChromeOverflow(panelRef, conversationScrollRef, isNarrow)
+
   return (
     <aside
       ref={panelRef}
       tabIndex={-1}
       aria-label="Conversation"
-      className={`relative flex h-full min-h-0 shrink-0 flex-col overflow-hidden bg-bg-default focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus ${isNarrow ? 'w-full' : 'border-l border-border-default'}`}
-      style={isNarrow ? undefined : { width: `${width}px` }}
+      data-compact={compact.overflows || undefined}
+      className={`relative flex h-full min-h-0 shrink-0 flex-col bg-bg-default focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus ${compact.overflows ? 'overflow-y-auto *:flex-none' : 'overflow-hidden'} ${isNarrow ? 'w-full' : 'border-l border-border-default'}`}
+      style={
+        isNarrow
+          ? compact.overflows
+            ? { scrollPaddingBottom: `${compact.trailingChrome}px` }
+            : undefined
+          : { width: `${width}px` }
+      }
     >
       {isNarrow ? null : (
         <div

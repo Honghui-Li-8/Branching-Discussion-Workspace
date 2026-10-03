@@ -123,7 +123,7 @@ export const AppSidebar = () => {
         aria-label="Workspace navigation"
         {...regionProps}
         className={cn(
-          'flex min-h-0 flex-col border-b border-border-default bg-bg-default transition-[width] duration-300 ease-in-out motion-reduce:transition-none lg:min-h-screen lg:border-r lg:border-b-0',
+          'flex min-h-0 flex-col border-b border-border-default bg-bg-default transition-[width] duration-300 ease-in-out motion-reduce:transition-none lg:min-h-dvh lg:border-r lg:border-b-0',
           isCollapsed ? 'lg:w-12 lg:overflow-hidden' : 'lg:w-72',
           // The region row's cell, shared with main's region content (WorkspaceLayout).
           isNarrow && 'col-start-1 row-start-2',

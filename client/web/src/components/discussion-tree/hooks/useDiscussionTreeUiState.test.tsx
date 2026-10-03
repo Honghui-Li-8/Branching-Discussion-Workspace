@@ -34,11 +34,13 @@ describe('conversation panel state (A10)', () => {
     act(() => result.current.handlePanelResize(result.current.panelWidth - 24))
 
     expect(result.current.conversationPanelFullscreen).toBe(false)
-    expect(result.current.panelWidth).toBe(976)
+    // Docked again, so it leaves the tree one card column: 1000 − 21rem (A12a, L4).
+    expect(result.current.panelWidth).toBe(664)
   })
 
   it('the docked width is clamped to a narrowed container and restored when it widens', () => {
-    const { result, rerender } = renderUiState(1000)
+    // Wide enough that 800 also leaves the tree its card column (A12a, L4).
+    const { result, rerender } = renderUiState(1400)
     act(() => result.current.openConversation('n1'))
     act(() => result.current.handlePanelResize(800))
     expect(result.current.panelWidth).toBe(800)
@@ -46,7 +48,7 @@ describe('conversation panel state (A10)', () => {
     rerender({ containerWidth: 390 })
     expect(result.current.panelWidth).toBe(390)
 
-    rerender({ containerWidth: 1000 })
+    rerender({ containerWidth: 1400 })
     expect(result.current.panelWidth).toBe(800)
   })
 
@@ -54,7 +56,6 @@ describe('conversation panel state (A10)', () => {
     const { result, rerender } = renderUiState(390)
     act(() => result.current.openConversation('n1'))
     expect(result.current.panelWidth).toBe(390)
-    act(() => result.current.closeConversation())
     act(() =>
       result.current.openConversationWithBranchFollowup('child', {
         turnId: 't1',
@@ -72,13 +73,60 @@ describe('conversation panel state (A10)', () => {
     const { result, rerender } = renderUiState(1000)
     act(() => result.current.openConversation('n1'))
     expect(result.current.panelWidthMin).toBe(300)
-    expect(result.current.panelWidthMax).toBe(1000)
+    // The docked cap: the container less one card column of tree (A12a, L4).
+    expect(result.current.panelWidthMax).toBe(664)
     expect(result.current.panelWidth).toBeGreaterThanOrEqual(result.current.panelWidthMin)
     expect(result.current.panelWidth).toBeLessThanOrEqual(result.current.panelWidthMax)
 
     // Before the container is measured, the width is the only upper bound.
     rerender({ containerWidth: 0 })
     expect(result.current.panelWidthMax).toBe(result.current.panelWidth)
+  })
+
+  describe('the tree keeps one card column beside a docked panel (A12a, L4)', () => {
+    // jsdom's root font size reads as the 16 px default, so the tree keeps 21rem = 336 px.
+    it('at lg with the sidebar open (a 736 px canvas) the default 560 docks at 400; fullscreen takes all 736', () => {
+      const { result } = renderUiState(736)
+      act(() => result.current.openConversation('n1'))
+
+      expect(result.current.panelWidth).toBe(400)
+      expect(result.current.panelWidthMax).toBe(400)
+      expect(result.current.isPanelFullscreenLike).toBe(false)
+
+      act(() => result.current.handlePanelResize(700))
+      expect(result.current.panelWidth).toBe(400)
+
+      act(() => result.current.togglePanelFullScreen())
+      expect(result.current.isPanelFullscreenLike).toBe(true)
+      expect(result.current.panelWidth).toBe(736)
+      expect(result.current.panelWidthMax).toBe(736)
+
+      act(() => result.current.togglePanelFullScreen())
+      expect(result.current.isPanelFullscreenLike).toBe(false)
+      expect(result.current.panelWidth).toBe(400)
+    })
+
+    it('a stored width above the cap is not read as fullscreen once the canvas narrows', () => {
+      const { result, rerender } = renderUiState(1400)
+      act(() => result.current.openConversation('n1'))
+      act(() => result.current.handlePanelResize(1000))
+      expect(result.current.panelWidth).toBe(1000)
+      expect(result.current.isPanelFullscreenLike).toBe(false)
+
+      rerender({ containerWidth: 736 })
+
+      expect(result.current.panelWidth).toBe(400)
+      expect(result.current.isPanelFullscreenLike).toBe(false)
+      expect(result.current.panelWidthMax).toBe(400)
+    })
+
+    it('a canvas too narrow for a card column beside the narrowest panel is not capped (below lg)', () => {
+      const { result } = renderUiState(600)
+      act(() => result.current.openConversation('n1'))
+
+      expect(result.current.panelWidth).toBe(560)
+      expect(result.current.panelWidthMax).toBe(600)
+    })
   })
 
   it('a node opened from the store (the outline) starts docked, like a canvas open', () => {
@@ -104,6 +152,8 @@ describe('conversation panel state (A10)', () => {
       text: 'Why?',
       status: 'failed' as const,
     }
+    // Branched from the open parent's conversation (A12a, H1: a success with no conversation on screen opens nothing).
+    act(() => result.current.openConversation('parent'))
     act(() => result.current.openConversationWithBranchFollowup('child', bootstrap))
     expect(result.current.conversationTarget).toEqual({
       nodeId: 'child',
@@ -282,6 +332,24 @@ describe('branch being created (A11a)', () => {
     }
   })
 
+  it('a success after the user left the parent records the child without opening it (A12a, H1)', () => {
+    const { result, store } = renderUiState()
+    act(() => result.current.openConversation('parent'))
+    act(() => {
+      result.current.startBranchPending()
+    })
+    // The success callback is the one captured when the request started.
+    const { openConversationWithBranchFollowup } = result.current
+
+    act(() => result.current.closeConversation())
+    act(() => openConversationWithBranchFollowup('child', bootstrap))
+
+    expect(store.getState().appShell.openNodeId).toBeNull()
+    expect(result.current.panelFocusRequestNodeId).toBeNull()
+    expect(result.current.branchPending).toEqual({ parentNodeId: 'parent', requestTokens: [], childNodeIds: ['child'] })
+    expect(markedParent(result.current.branchPending, ['child'])).toBeNull()
+  })
+
   it('a branch open with nothing pending marks nothing', () => {
     const { result } = renderUiState()
 
@@ -377,7 +445,9 @@ describe('panel focus request (A11a review)', () => {
 
   it('an open of another node drops a pending request, from the tree or the Outline', () => {
     const { result, store } = renderUiState()
+    act(() => result.current.openConversation('parent'))
     act(() => result.current.openConversationWithBranchFollowup('child', bootstrap))
+    expect(result.current.panelFocusRequestNodeId).toBe('child')
     act(() => result.current.openConversation('other'))
     expect(result.current.panelFocusRequestNodeId).toBeNull()
 
@@ -390,7 +460,9 @@ describe('panel focus request (A11a review)', () => {
 
   it('closing the conversation drops a pending request', () => {
     const { result } = renderUiState()
+    act(() => result.current.openConversation('parent'))
     act(() => result.current.openConversationWithBranchFollowup('child', bootstrap))
+    expect(result.current.panelFocusRequestNodeId).toBe('child')
 
     act(() => result.current.closeConversation())
 

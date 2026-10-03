@@ -21,6 +21,7 @@ import { DiscussionTreeView } from '../DiscussionTreeView'
 import { renderWithProviders } from '../../testing/renderWithProviders'
 import { trpcFetch } from '../../testing/trpcFetch'
 import { seriousViolations } from '../../testing/axe'
+import { setLayoutMode, showRegion } from '../../store/slices/appShellSlice'
 import {
   APP_BRANCH,
   BRANCH_ID,
@@ -1274,6 +1275,50 @@ describe('merge-loop seam (A11c)', () => {
       await settled()
       expect(conversationPanels()).toHaveLength(0)
       expect(store.getState().appShell.openNodeId).toBeNull()
+      expect(await seriousViolations(container)).toHaveLength(0)
+    })
+
+    it('C2 (A12a): at narrow, a held approve that lands after the user went back to the tree pulls nothing, and is announced', async () => {
+      const { container, backend, proposeMerge, settled, store } = renderLoop(APP_BRANCH)
+      const card = await proposeMerge()
+      // Below lg the conversation is the one region on screen.
+      act(() => {
+        store.dispatch(setLayoutMode({ mode: 'narrow' }))
+      })
+      expect(store.getState().appShell.region).toBe('conversation')
+      const held = backend.hold('approveMerge')
+      fireEvent.click(within(card).getByRole('button', { name: APPROVE }))
+      await within(card).findByRole('button', { name: 'Approving…', busy: true })
+
+      // ‹ Tree: the panel stays mounted, hidden, and focus goes to the branch's card.
+      act(() => {
+        store.dispatch(showRegion('tree'))
+      })
+      const branchPanel = panel()
+      expect(branchPanel.closest('[inert]')).not.toBeNull()
+      expect(document.activeElement).toBe(branchCard())
+
+      held.resolve()
+
+      // The approval lands: the tree reads Merged and the arrival is spoken from the tree-level region.
+      expect(await findBranchWithStatus('Merged')).toBe(branchCard())
+      await waitFor(() => expect(workspaceRegion().textContent).toBe(`Brought back into ${ROOT_TITLE}`))
+      await settled()
+      // Nothing moved: the branch is still the open node, the tree still the region, focus where it was.
+      expect(store.getState().appShell.openNodeId).toBe(BRANCH_ID)
+      expect(store.getState().appShell.region).toBe('tree')
+      expect(panel()).toBe(branchPanel)
+      expect(document.activeElement).toBe(branchCard())
+      // No status line or panel announcement for an outcome the user was not there for (R2-15).
+      expect(politeRegion().textContent).toBe('')
+      expect(alertRegion().textContent).toBe('')
+      expect(within(panel()).queryByText(ARRIVAL)).toBeNull()
+
+      // Back in the conversation, the branch reads merged: read-only, no composer.
+      act(() => {
+        store.dispatch(showRegion('conversation'))
+      })
+      await waitFor(() => expect(within(panel()).queryByRole('textbox', { name: 'Message' })).toBeNull())
       expect(await seriousViolations(container)).toHaveLength(0)
     })
 

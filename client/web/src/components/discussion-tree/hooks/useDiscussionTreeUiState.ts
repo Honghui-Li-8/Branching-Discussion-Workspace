@@ -1,10 +1,19 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from 'react-redux'
 import type { RootState } from '../../../store'
 import { useAppDispatch, useAppSelector } from '../../../store/hooks'
-import { selectLayoutMode, selectOpenNodeId, setOpenNodeId } from '../../../store/slices/appShellSlice'
+import {
+  selectIsConversationVisible,
+  selectLayoutMode,
+  selectOpenNodeId,
+  setOpenNodeId,
+} from '../../../store/slices/appShellSlice'
+import { CANVAS_PADDING_REM, CARD_WIDTH_REM } from '../../tree/treeUtils'
+import { useRootFontSize } from './useRootFontSize'
 const DEFAULT_PANEL_WIDTH = 560
 const MIN_PANEL_WIDTH = 300
+/** The narrowest tree a docked panel may leave: one card column and the canvas inset on both sides (A12a spec §10). */
+const MIN_TREE_WIDTH_REM = CARD_WIDTH_REM + 2 * CANVAS_PADDING_REM
 
 /**
  * The fallback that clears a branch-being-created mark nothing else cleared.
@@ -208,6 +217,12 @@ export const useDiscussionTreeUiState = ({
   const [branchPending, setBranchPending] = useState<BranchPending | null>(null)
   const branchPendingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const branchRequestTokenRef = useRef(0)
+  // The pending entry as last committed, for a branch success to read at call
+  // time: the success callback is the one captured when the request started.
+  const branchPendingRef = useRef(branchPending)
+  useLayoutEffect(() => {
+    branchPendingRef.current = branchPending
+  }, [branchPending])
 
   const clearBranchPendingTimer = useCallback(() => {
     if (branchPendingTimerRef.current !== null) {
@@ -278,12 +293,21 @@ export const useDiscussionTreeUiState = ({
     setPanelFocusRequestNodeId(null)
   }, [])
 
+  // A12a spec §10 (L4): a docked panel leaves the tree one card column — at
+  // 1024 with the sidebar open, a 736 px canvas caps it at 400 px. A container
+  // that cannot hold a card column beside the narrowest panel is below `lg`,
+  // where the panel fills its own region and ignores widths, so it is not capped.
+  // Fullscreen is not docked: it still takes the whole container.
+  const minTreeWidth = MIN_TREE_WIDTH_REM * useRootFontSize()
+  const dockedMaxWidth =
+    containerWidth - minTreeWidth >= MIN_PANEL_WIDTH ? containerWidth - minTreeWidth : containerWidth
+
   const clampPanelWidth = (candidate: number) => {
     if (!containerWidth) {
       return candidate
     }
 
-    const bounded = Math.min(candidate, containerWidth)
+    const bounded = Math.min(candidate, dockedMaxWidth)
     return Math.max(Math.min(MIN_PANEL_WIDTH, containerWidth), bounded)
   }
 
@@ -331,15 +355,9 @@ export const useDiscussionTreeUiState = ({
     setConversationPanelFullscreen(false)
   }
 
-  const openConversationWithBranchFollowup = (
-    nodeId: string,
-    branchFollowupBootstrap: BranchFollowupBootstrap,
-  ) => {
-    dispatch(setOpenNodeId(nodeId))
-    setPendingBootstrap({ nodeId, bootstrap: branchFollowupBootstrap })
-    // The branch was confirmed in the follow-up menu, which unmounts with the
-    // parent's panel: focus goes to the child's panel when it opens.
-    setPanelFocusRequestNodeId(nodeId)
+  // A success ends the oldest request in flight and records its child, so the
+  // parent's mark clears once the child reaches the tree layout.
+  const recordBranchChild = (nodeId: string) => {
     setBranchPending((current) =>
       current && current.requestTokens.length > 0
         ? {
@@ -349,6 +367,32 @@ export const useDiscussionTreeUiState = ({
           }
         : current,
     )
+  }
+
+  const openConversationWithBranchFollowup = (
+    nodeId: string,
+    branchFollowupBootstrap: BranchFollowupBootstrap,
+  ) => {
+    // A12a spec §11 (H1, R2-14): a branch that lands after the user left does
+    // not pull them back. Read at call time — this callback can be the one
+    // captured when the request started. The parent is the pending entry's,
+    // else the node open when this callback was made. Left: another node is
+    // open, or the conversation is off screen (a narrow user back in the tree
+    // or the list; a closed panel). Then only the mark is resolved: no open,
+    // no bootstrap overlay, no focus request.
+    const state = store.getState()
+    const parentNodeId = branchPendingRef.current?.parentNodeId ?? openNodeId
+    if (selectOpenNodeId(state) !== parentNodeId || !selectIsConversationVisible(state)) {
+      recordBranchChild(nodeId)
+      return
+    }
+
+    dispatch(setOpenNodeId(nodeId))
+    setPendingBootstrap({ nodeId, bootstrap: branchFollowupBootstrap })
+    // The branch was confirmed in the follow-up menu, which unmounts with the
+    // parent's panel: focus goes to the child's panel when it opens.
+    setPanelFocusRequestNodeId(nodeId)
+    recordBranchChild(nodeId)
     clearMenus()
     setConversationPanelFullscreen(false)
   }
@@ -377,8 +421,10 @@ export const useDiscussionTreeUiState = ({
     setConversationPanelFullscreen(true)
   }
 
+  // Read from the docked width as rendered, so a stored width above the cap
+  // does not report a 400 px panel as fullscreen (A12a, L4).
   const isPanelNearFullscreen =
-    containerWidth > 0 && conversationPanelWidth >= containerWidth * 0.8
+    containerWidth > 0 && clampPanelWidth(conversationPanelWidth) >= containerWidth * 0.8
   const isPanelFullscreenLike = conversationPanelFullscreen || isPanelNearFullscreen
 
   // An open never writes the clamped width back (A12a, L3): at a narrow width it
@@ -391,14 +437,15 @@ export const useDiscussionTreeUiState = ({
     ? containerWidth || conversationPanelWidth
     : clampPanelWidth(conversationPanelWidth)
 
-  // The separator's announced range (A10): the clamp's own bounds, widened to
-  // include the current width so the value never sits outside its range —
+  // The separator's announced range (A10): the clamp's own bounds, the docked
+  // cap included (A12a, L4), widened to include the current width so the value
+  // never sits outside its range — fullscreen's whole width included, and
   // before the container is measured, the width is the only bound known.
   const panelWidthMin = Math.min(
     containerWidth ? Math.min(MIN_PANEL_WIDTH, containerWidth) : MIN_PANEL_WIDTH,
     panelWidth,
   )
-  const panelWidthMax = Math.max(containerWidth, panelWidth)
+  const panelWidthMax = Math.max(dockedMaxWidth, panelWidth)
 
   const togglePanelFullScreen = () => {
     if (isPanelFullscreenLike) {
