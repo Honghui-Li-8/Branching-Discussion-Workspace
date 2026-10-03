@@ -34,6 +34,16 @@
 import { expect, test, type Page } from '@playwright/test'
 
 import { PATHS, REFLOW_TARGETS, SECTIONS } from '../src/routePaths'
+import { guidanceDeclinedInitScript } from '../src/testing/guidanceSeed'
+import { guidanceKey, type GuidanceRecord } from '../src/lib/guidancePreference'
+import {
+  GUIDE_ACTION_LABELS,
+  OFFER_TEXT,
+  OFF_PATH_COPY,
+  PRODUCT_LABELS,
+  SUGGESTED_FOLLOW_UP,
+  chipText,
+} from '../src/components/guidance/guidanceCopy'
 
 /** ADR-0004 — Tailwind's default set. `lg` is the product's canonical boundary. */
 const BREAKPOINTS = [
@@ -199,10 +209,20 @@ const batchInputs = (url: string, postBody: string | null): unknown[] => {
     })
 }
 
+/** The mocked signed-in user's `users.id`. */
+const E2E_USER_ID = 'e2e-user'
+
 const mockAuthenticated = async (
   page: Page,
-  { workspaces = [] as MockWorkspace[], fixtures = {} as TrpcFixtures } = {},
+  {
+    workspaces = [] as MockWorkspace[],
+    fixtures = {} as TrpcFixtures,
+    // A09 (spec H2): the mocked user has declined the guidance offer, so no
+    // case here measures it by accident. `fresh` leaves no record (A09's cases).
+    guidance = 'declined' as 'declined' | 'fresh',
+  } = {},
 ) => {
+  if (guidance === 'declined') await page.addInitScript(guidanceDeclinedInitScript(E2E_USER_ID))
   const handlers: TrpcFixtures = { workspacesList: () => workspaces, ...fixtures }
   const cors = (origin: string) => ({
     'access-control-allow-origin': origin,
@@ -219,7 +239,7 @@ const mockAuthenticated = async (
       body: JSON.stringify({
         authenticated: true,
         user: {
-          id: 'e2e-user',
+          id: E2E_USER_ID,
           authUserId: 'e2e-auth-user',
           email: 'e2e@example.com',
           displayName: 'E2E reviewer',
@@ -274,11 +294,19 @@ const POPULATED: MockWorkspace[] = [
   { id: TREE_WORKSPACE_ID, title: 'MVP Branching Decisions', summary: 'Should we branch this?' },
 ]
 
-const nodeRow = (id: string, parent: string | null, depth: number, title: string, status: string, at: number) => {
+const nodeRow = (
+  id: string,
+  parent: string | null,
+  depth: number,
+  title: string,
+  status: string,
+  at: number,
+  workspaceId = TREE_WORKSPACE_ID,
+) => {
   const timestamp = new Date(Date.UTC(2026, 0, 1) + at * 60_000).toISOString()
   return {
     id,
-    workspaceId: TREE_WORKSPACE_ID,
+    workspaceId,
     authorUserId: 'e2e-user',
     parentNodeId: parent ?? id, // the root is its own parent (the canonical root shape)
     depth,
@@ -1469,6 +1497,434 @@ test.describe('merge review on a touch screen (A11b, q-a)', () => {
   })
 })
 
+/**
+ * A09: the guided example as the shell sees it, one stage per fixture. The
+ * guide derives its step from the raw `nodesByWorkspace` rows and the open
+ * node, so each stage is a node list (one root, then its one child at
+ * `open`, `needs_approval` or `merged`) plus the threads a user would see
+ * there; the browser record that names the example is written by init
+ * script, as a guided create would have left it. Built by hand, never from
+ * the server seed, as the jsdom fixtures are.
+ */
+const GUIDED_WORKSPACE_ID = 'e2e-guided'
+const GUIDED_WORKSPACES: MockWorkspace[] = [{ id: GUIDED_WORKSPACE_ID, title: 'Guided example', summary: null }]
+const GUIDED_ROOT_TITLE = 'Should I start my side project now?'
+const GUIDED_REPLY = 'The biggest risk is scope: a four-week plan rarely survives week one, so start smaller.'
+/** The branch takes the reply it came from as its title, as the app's branch path names it. */
+const GUIDED_BRANCH_TITLE = GUIDED_REPLY
+const GUIDED_BRANCH_ANSWER = `echo - ${SUGGESTED_FOLLOW_UP}`
+const GUIDED_CONCLUSION = `${GUIDED_BRANCH_TITLE}: ${GUIDED_BRANCH_ANSWER}`
+
+type GuidedStage = 1 | 2 | 3 | 4
+
+const guidedMessageId = (n: number) => `b1b2c3d4-0000-4000-8000-${String(n).padStart(12, '0')}`
+
+const GUIDED_ROOT_MESSAGES = [
+  messageRow(
+    guidedMessageId(1),
+    'g-root',
+    'user',
+    'I have about four weeks of free evenings. Should I start my side project now, or wait until I have more time?',
+    0,
+  ),
+  messageRow(
+    guidedMessageId(2),
+    'g-root',
+    'assistant',
+    'Starting now can work if the goal is something you could show at the end of week four. Three things decide it: whether a first version fits in four weeks, whether you will still care about it in a month, and what you give up to make the time.',
+    1,
+  ),
+  messageRow(guidedMessageId(3), 'g-root', 'user', 'What is the biggest risk if I start now?', 2),
+  messageRow(guidedMessageId(4), 'g-root', 'assistant', GUIDED_REPLY, 3),
+]
+
+const GUIDED_BRANCH_MESSAGES = [
+  messageRow(guidedMessageId(10), 'g-branch', 'system', GUIDED_REPLY, 4, {
+    eventType: 'branch_event',
+    sourceNodeId: 'g-root',
+    sourceMessageId: guidedMessageId(4),
+    sourceContext: GUIDED_REPLY,
+    branchNodeId: 'g-branch',
+  }),
+  messageRow(guidedMessageId(11), 'g-branch', 'user', SUGGESTED_FOLLOW_UP, 5),
+  messageRow(guidedMessageId(12), 'g-branch', 'assistant', GUIDED_BRANCH_ANSWER, 6),
+]
+
+const guidedProposal = (mergeStatus: 'pending' | 'approved') =>
+  messageRow(guidedMessageId(20), 'g-branch', 'assistant', GUIDED_CONCLUSION, 7, {
+    eventType: 'merge_proposal',
+    proposalId: 'e2e-guided-proposal',
+    proposedConclusion: GUIDED_CONCLUSION,
+    mergeStatus,
+    revisionRound: 1,
+  })
+
+const GUIDED_MERGE_EVENT = messageRow(
+  guidedMessageId(30),
+  'g-root',
+  'user',
+  `Merged from "${GUIDED_BRANCH_TITLE}" (branched from message ${guidedMessageId(4)}): ${GUIDED_CONCLUSION}`,
+  8,
+  {
+    eventType: 'merge_event',
+    sourceNodeId: 'g-branch',
+    sourceBranchTitle: GUIDED_BRANCH_TITLE,
+    sourceBranchOriginMessageId: guidedMessageId(4),
+    conclusion: GUIDED_CONCLUSION,
+    mergedAt: new Date(Date.UTC(2026, 0, 2, 1)).toISOString(),
+  },
+)
+
+const GUIDED_CHILD_STATUS: Record<Exclude<GuidedStage, 1>, string> = { 2: 'open', 3: 'needs_approval', 4: 'merged' }
+
+/** Stage 1: the root alone. 2: its branch, open. 3: awaiting approval with a pending proposal. 4: merged back. */
+const guidedFixtures = (stage: GuidedStage): TrpcFixtures => {
+  const nodes: Array<Omit<ReturnType<typeof nodeRow>, 'conclusion'> & { conclusion: string | null }> = [
+    nodeRow('g-root', null, 0, GUIDED_ROOT_TITLE, 'open', 0, GUIDED_WORKSPACE_ID),
+  ]
+  if (stage > 1) {
+    const branch = nodeRow('g-branch', 'g-root', 1, GUIDED_BRANCH_TITLE, GUIDED_CHILD_STATUS[stage as 2 | 3 | 4], 1, GUIDED_WORKSPACE_ID)
+    nodes.push(stage === 4 ? { ...branch, conclusion: GUIDED_CONCLUSION } : branch)
+  }
+  const branchMessages =
+    stage === 1
+      ? []
+      : [
+          ...GUIDED_BRANCH_MESSAGES,
+          ...(stage === 3 ? [guidedProposal('pending')] : stage === 4 ? [guidedProposal('approved')] : []),
+        ]
+  const rootMessages = stage === 4 ? [...GUIDED_ROOT_MESSAGES, GUIDED_MERGE_EVENT] : GUIDED_ROOT_MESSAGES
+  return {
+    nodesByWorkspace: (input) =>
+      (input as { workspaceId?: string } | undefined)?.workspaceId === GUIDED_WORKSPACE_ID ? nodes : [],
+    messagesByNode: (input) => {
+      const nodeId = nodeIdOf(input)
+      return nodeId === 'g-root' ? rootMessages : nodeId === 'g-branch' ? branchMessages : []
+    },
+    inheritedMessagesByNode: (input) => (nodeIdOf(input) === 'g-branch' ? GUIDED_ROOT_MESSAGES : []),
+    messageAnnotationsByMessage: () => [],
+  }
+}
+
+/** The record a guided create leaves: active, naming the example and its main topic. */
+const activeGuidedRecord = (collapsed: boolean): GuidanceRecord => ({
+  v: 1,
+  status: 'active',
+  workspaceId: GUIDED_WORKSPACE_ID,
+  startingNodeId: 'g-root',
+  collapsed,
+  // Older than any list this page fetches, so the list counts as returned (8a's freshness guard).
+  updatedAt: '2026-01-01T00:00:00.000Z',
+})
+
+/** Writes `record` for the mocked user before the app's scripts run, as `guidanceDeclinedInitScript` does. */
+const guidanceRecordInitScript = (record: GuidanceRecord): string =>
+  `try { window.localStorage.setItem(${JSON.stringify(guidanceKey(E2E_USER_ID))}, ${JSON.stringify(
+    JSON.stringify(record),
+  )}) } catch (error) { /* storage unavailable */ }`
+
+const readStoredGuidance = (page: Page) =>
+  page.evaluate((key) => {
+    const raw = window.localStorage.getItem(key)
+    return raw === null ? null : (JSON.parse(raw) as { status: string; collapsed: boolean })
+  }, guidanceKey(E2E_USER_ID))
+
+const guideRegionOf = (page: Page) => page.getByRole('region', { name: 'Guide', exact: true })
+/** The step text (or off-path line): the guide's programmatic focus target. */
+const guideStepTextOf = (page: Page) => guideRegionOf(page).locator('p[tabindex="-1"]')
+const GUIDE_LIVE_REGION = { name: 'Guide updates', exact: true } as const
+
+/** Signs in on a guided stage with the example's record written, nothing open; returns once the guide shows. */
+const openGuidedExample = async (page: Page, width: number, stage: GuidedStage, { collapsed = false } = {}) => {
+  await mockAuthenticated(page, { workspaces: GUIDED_WORKSPACES, fixtures: guidedFixtures(stage), guidance: 'fresh' })
+  await page.addInitScript(guidanceRecordInitScript(activeGuidedRecord(collapsed)))
+  await page.setViewportSize({ width, height: 900 })
+  await page.goto(PATHS.root)
+  await page.waitForLoadState('networkidle')
+  const guide = guideRegionOf(page)
+  await expect(guide).toBeVisible()
+  return {
+    guide,
+    tree: page.getByRole('tree', { name: 'Discussion tree' }),
+    panel: page.getByRole('complementary', { name: 'Conversation' }),
+  }
+}
+
+/**
+ * The guide's own text and controls that clip or run past the strip (or the
+ * viewport): "no clipped guide text" at every width and at 200% (spec user
+ * story 37). Empty when the strip reflows.
+ */
+const guideTextOverflow = (page: Page) =>
+  guideRegionOf(page).evaluate((region) => {
+    const limit = Math.min(region.getBoundingClientRect().right, document.documentElement.clientWidth)
+    return [...region.querySelectorAll<HTMLElement>('p, ol, li, button')]
+      .filter((el) => el.getBoundingClientRect().width > 0)
+      .filter((el) => el.scrollWidth > el.clientWidth + 1 || el.getBoundingClientRect().right > limit + 1)
+      .map((el) => `${el.tagName.toLowerCase()} "${(el.textContent ?? '').slice(0, 40)}" (${el.scrollWidth} > ${el.clientWidth})`)
+  })
+
+/**
+ * The guide's polite region: mounted, inside the Guide region and no other
+ * labelled region, and under no ancestor that hides it (spec "A12a must
+ * know": it stays outside any region a narrow layout hides).
+ */
+const expectGuideLiveRegion = async (page: Page) => {
+  const live = page.getByRole('status', GUIDE_LIVE_REGION)
+  await expect(live).toBeAttached()
+  const placement = await live.evaluate((el) => {
+    const labelledRegion = (from: Element | null) =>
+      from?.closest('section[aria-label], aside[aria-label], [role="region"], [role="tree"]') ?? null
+    const owner = labelledRegion(el.parentElement)
+    let hiddenBy: string | null = null
+    for (let node = el.parentElement; node && hiddenBy === null; node = node.parentElement) {
+      const style = getComputedStyle(node)
+      if (
+        node.hidden ||
+        node.getAttribute('aria-hidden') === 'true' ||
+        node.hasAttribute('inert') ||
+        style.display === 'none' ||
+        style.visibility === 'hidden'
+      ) {
+        hiddenBy = `${node.tagName.toLowerCase()}[${node.getAttribute('aria-label') ?? ''}]`
+      }
+    }
+    return {
+      owner: owner?.getAttribute('aria-label') ?? null,
+      outerRegion: labelledRegion(owner?.parentElement ?? null)?.getAttribute('aria-label') ?? null,
+      inMain: el.closest('main') !== null,
+      hiddenBy,
+    }
+  })
+  expect(placement).toEqual({ owner: 'Guide', outerRegion: null, inMain: true, hiddenBy: null })
+}
+
+/**
+ * The guide strip at this width: visible, its text and controls reflowing
+ * inside it, every control at least 24×24 (A-T3e §2), the live region in
+ * place, and the strip itself on screen. Its height is recorded as a test
+ * annotation (spec R1 item 13: the strip may take noticeable height at 390
+ * until A12a places it); the bound asserted is only that it fits the viewport.
+ */
+const expectGuideStrip = async (page: Page, width: number, label: string) => {
+  const guide = guideRegionOf(page)
+  await expect(guide).toBeVisible()
+  expect(await guideTextOverflow(page), `guide text clipped or past the strip: ${label}`).toEqual([])
+  for (const control of await guide.getByRole('button').all()) {
+    await expectTargetSize(control, `${await control.textContent()} (${label})`)
+  }
+  await expectGuideLiveRegion(page)
+  const box = await guide.boundingBox()
+  const viewport = page.viewportSize()!
+  expect(box, `${label}: the Guide region has no box`).not.toBeNull()
+  expect(box!.x + box!.width, `${label}: strip right edge`).toBeLessThanOrEqual(viewport.width + 1)
+  expect(box!.y + box!.height, `${label}: strip bottom edge`).toBeLessThanOrEqual(viewport.height + 1)
+  test.info().annotations.push({
+    type: 'guide strip height',
+    description: `${label}: ${Math.round(box!.height)}px of a ${viewport.height}px viewport`,
+  })
+}
+
+/** The guide's indicator: `n. Name` per step, the current one marked, earlier ones "(done)". */
+const expectGuideAtStep = async (page: Page, step: GuidedStage) => {
+  const steps = guideRegionOf(page).getByRole('list', { name: 'Guide steps' })
+  const names = ['Branch', 'Explore', 'Approve', 'Resume']
+  await expect(steps.getByRole('listitem')).toHaveText(
+    names.map((name, i) => `${i + 1}. ${name}${i + 1 < step ? ' (done)' : ''}`),
+  )
+  await expect(steps.locator('[aria-current="step"]')).toHaveText(`${step}. ${names[step - 1]}`)
+}
+
+const guideButtons = (page: Page) => guideRegionOf(page).getByRole('button')
+
+/**
+ * The off-path state a reload lands on (nothing open): its line and its way
+ * back, silent. Measured, then the way back is taken and focus lands on the
+ * step text.
+ */
+const measureOffPathThenReturn = async (
+  page: Page,
+  width: number,
+  stage: GuidedStage,
+  wayBack: 'open-main-topic' | 'open-branch',
+  screenshot: string,
+) => {
+  await expectGuideAtStep(page, stage)
+  await expect(guideStepTextOf(page)).toHaveText(OFF_PATH_COPY[stage])
+  await expect(guideButtons(page)).toHaveText([GUIDE_ACTION_LABELS[wayBack], GUIDE_ACTION_LABELS['hide-guide']])
+  await expect(page.getByRole('status', GUIDE_LIVE_REGION)).toHaveText('')
+  await expectGuideStrip(page, width, `off-path at step ${stage}, ${width}px`)
+  await expectNoShellOverflow(page, `guide off-path at step ${stage} ${width}px`)
+  await evidenceScreenshot(page, width, screenshot)
+
+  await guideRegionOf(page).getByRole('button', { name: GUIDE_ACTION_LABELS[wayBack], exact: true }).click()
+  await expect(guideStepTextOf(page)).toBeFocused()
+}
+
+// A09: the welcome's new hierarchy, the first-run offer and the guide strip
+// at every step, off-path, hidden and finished — at every width and at 200%.
+// Each state is asserted on screen first (its text, controls and indicator),
+// so a fixture or record that stopped matching cannot pass as a measurement
+// of an empty strip.
+test.describe('reflow contract (ADR-0004) — guided first run (A09)', () => {
+  for (const { name, width } of ALL_WIDTHS) {
+    test(`welcome (W0) at ${name} (${width}px)`, async ({ page }) => {
+      await mockAuthenticated(page, { guidance: 'fresh' })
+      await page.setViewportSize({ width, height: 900 })
+      await page.goto(PATHS.root)
+      await page.waitForLoadState('networkidle')
+
+      const welcome = page.getByRole('region', { name: /opening or creating a workspace/i })
+      await expect(welcome.getByRole('heading', { level: 1 })).toBeVisible()
+      // Try guided example leads, New blank workspace follows, the other examples sit below.
+      const actions = welcome.getByRole('button')
+      await expect(actions.nth(0)).toHaveText('Try guided example')
+      await expect(actions.nth(1)).toHaveText('New blank workspace')
+      await expect(welcome.getByText('Or start from another example', { exact: true })).toBeVisible()
+      await expect(welcome.getByRole('button', { name: 'Guided example', exact: true })).toHaveCount(0)
+      expect(await actions.count(), 'the other examples render below').toBeGreaterThan(2)
+      for (const action of await actions.all()) {
+        await expectTargetSize(action, `${await action.textContent()} at ${width}px`)
+      }
+      // No workspace, no guide: the region and its live region are mounted and empty.
+      await expect(guideRegionOf(page).getByRole('button')).toHaveCount(0)
+      await expect(page.getByRole('status', GUIDE_LIVE_REGION)).toHaveText('')
+      await expectGuideLiveRegion(page)
+
+      await expectNoShellOverflow(page, `welcome (W0) ${width}px`)
+      await evidenceScreenshot(page, width, 'w0-welcome')
+    })
+
+    test(`first-run offer (G0) at ${name} (${width}px)`, async ({ page }) => {
+      await mockAuthenticated(page, { workspaces: POPULATED, fixtures: TREE_FIXTURES, guidance: 'fresh' })
+      await page.setViewportSize({ width, height: 900 })
+      await page.goto(PATHS.root)
+      await page.waitForLoadState('networkidle')
+
+      const guide = guideRegionOf(page)
+      await expect(guide).toBeVisible()
+      await expect(guide.getByText(OFFER_TEXT, { exact: true })).toBeVisible()
+      await expect(guideButtons(page)).toHaveText([
+        GUIDE_ACTION_LABELS['try-guided-example'],
+        GUIDE_ACTION_LABELS['new-blank-workspace'],
+        GUIDE_ACTION_LABELS['not-now'],
+      ])
+      // The workspace under the offer is the populated tree, not the welcome.
+      await expect(page.getByRole('tree', { name: 'Discussion tree' }).getByRole('treeitem')).toHaveCount(
+        VISIBLE_CARD_COUNT,
+      )
+      await expect(page.getByRole('status', GUIDE_LIVE_REGION)).toHaveText('')
+
+      await expectGuideStrip(page, width, `offer ${width}px`)
+      await expectNoShellOverflow(page, `first-run offer (G0) ${width}px`)
+      await evidenceScreenshot(page, width, 'g0-offer')
+    })
+
+    test(`guide off-path (O1), then step 1 Branch at ${name} (${width}px)`, async ({ page }) => {
+      const { tree, panel } = await openGuidedExample(page, width, 1)
+      await measureOffPathThenReturn(page, width, 1, 'open-main-topic', 'o1-off-path')
+
+      await expectGuideAtStep(page, 1)
+      await expect(guideStepTextOf(page)).toContainText(PRODUCT_LABELS.BRANCH_FROM_REPLY)
+      await expect(guideButtons(page)).toHaveText([GUIDE_ACTION_LABELS['hide-guide']])
+      await expect(tree.getByRole('treeitem', { name: GUIDED_ROOT_TITLE })).toHaveAttribute('aria-selected', 'true')
+      await expect(panel.getByRole('heading', { name: GUIDED_ROOT_TITLE })).toBeVisible()
+      await expect(
+        panel.getByRole('button', { name: PRODUCT_LABELS.BRANCH_FROM_REPLY, exact: true }).last(),
+      ).toBeAttached()
+
+      await expectGuideStrip(page, width, `step 1 ${width}px`)
+      await expectNoShellOverflow(page, `guide step 1 ${width}px`)
+      await evidenceScreenshot(page, width, 'step1-branch')
+    })
+
+    test(`guide off-path (O2), then step 2 Explore at ${name} (${width}px)`, async ({ page }) => {
+      const { tree, panel } = await openGuidedExample(page, width, 2)
+      await measureOffPathThenReturn(page, width, 2, 'open-branch', 'o2-off-path')
+
+      await expectGuideAtStep(page, 2)
+      await expect(guideStepTextOf(page)).toContainText(PRODUCT_LABELS.MERGE)
+      await expect(tree.getByRole('treeitem', { name: GUIDED_BRANCH_TITLE })).toHaveAttribute('aria-selected', 'true')
+      await expect(panel.getByRole('group', { name: 'Branch provenance' })).toBeVisible()
+      await expect(panel.getByRole('button', MERGE_BUTTON)).toBeVisible()
+
+      await expectGuideStrip(page, width, `step 2 ${width}px`)
+      await expectNoShellOverflow(page, `guide step 2 ${width}px`)
+      await evidenceScreenshot(page, width, 'step2-explore')
+    })
+
+    test(`guide off-path (O2), then step 3 Approve at ${name} (${width}px)`, async ({ page }) => {
+      const { tree, panel } = await openGuidedExample(page, width, 3)
+      await measureOffPathThenReturn(page, width, 3, 'open-branch', 'o2-off-path-approve')
+
+      await expectGuideAtStep(page, 3)
+      await expect(guideStepTextOf(page)).toContainText(PRODUCT_LABELS.APPROVE)
+      await expect(tree.getByRole('treeitem', { name: GUIDED_BRANCH_TITLE })).toHaveAccessibleDescription(
+        /Needs Approval/,
+      )
+      await expect(panel.getByRole('group', PROPOSAL_CARD).getByRole('button', APPROVE_BUTTON)).toBeVisible()
+
+      await expectGuideStrip(page, width, `step 3 ${width}px`)
+      await expectNoShellOverflow(page, `guide step 3 ${width}px`)
+      await evidenceScreenshot(page, width, 'step3-approve')
+    })
+
+    test(`guide off-path (O3), then the completion card and the Done chip at ${name} (${width}px)`, async ({
+      page,
+    }) => {
+      const { tree, panel } = await openGuidedExample(page, width, 4)
+      await measureOffPathThenReturn(page, width, 4, 'open-main-topic', 'o3-off-path')
+
+      // Completion (step 4 on the main topic), recorded the moment it is reached.
+      await expectGuideAtStep(page, 4)
+      await expect(guideStepTextOf(page)).toContainText(PRODUCT_LABELS.ARRIVAL_MARK)
+      await expect(guideButtons(page)).toHaveText([
+        GUIDE_ACTION_LABELS['hide-guide'],
+        GUIDE_ACTION_LABELS['continue-on-your-own'],
+        GUIDE_ACTION_LABELS['start-fresh-example'],
+      ])
+      await expect(tree.getByRole('treeitem', { name: GUIDED_BRANCH_TITLE })).toHaveAccessibleDescription(/Merged/)
+      await expect(panel.getByRole('heading', { name: GUIDED_ROOT_TITLE })).toBeVisible()
+      await expect.poll(async () => (await readStoredGuidance(page))?.status).toBe('completed')
+
+      await expectGuideStrip(page, width, `completion ${width}px`)
+      await expectNoShellOverflow(page, `guide completion ${width}px`)
+      await evidenceScreenshot(page, width, 'step4-completion')
+
+      // Hidden after finishing: the chip reads Done, focus on Show guide.
+      await guideRegionOf(page).getByRole('button', { name: GUIDE_ACTION_LABELS['hide-guide'], exact: true }).click()
+      await expect(guideRegionOf(page).getByText(chipText('Resume', 4, true), { exact: true })).toBeVisible()
+      await expect(guideButtons(page)).toHaveText([GUIDE_ACTION_LABELS['show-guide'], GUIDE_ACTION_LABELS['end-guide']])
+      await expect(
+        guideRegionOf(page).getByRole('button', { name: GUIDE_ACTION_LABELS['show-guide'], exact: true }),
+      ).toBeFocused()
+
+      await expectGuideStrip(page, width, `Done chip ${width}px`)
+      await expectNoShellOverflow(page, `guide Done chip ${width}px`)
+      await evidenceScreenshot(page, width, 'chip-done')
+    })
+
+    test(`guide hidden to the chip at ${name} (${width}px)`, async ({ page }) => {
+      await openGuidedExample(page, width, 2, { collapsed: true })
+
+      await expect(guideRegionOf(page).getByText(chipText('Explore', 2, false), { exact: true })).toBeVisible()
+      await expect(guideButtons(page)).toHaveText([GUIDE_ACTION_LABELS['show-guide'], GUIDE_ACTION_LABELS['end-guide']])
+      await expect(guideRegionOf(page).getByRole('list', { name: 'Guide steps' })).toHaveCount(0)
+      await expect(page.getByRole('status', GUIDE_LIVE_REGION)).toHaveText('')
+
+      await expectGuideStrip(page, width, `chip ${width}px`)
+      await expectNoShellOverflow(page, `guide chip ${width}px`)
+      await evidenceScreenshot(page, width, 'chip-explore')
+
+      // Show guide expands it again where the user is (off the path: nothing open), focus on its line.
+      await guideRegionOf(page).getByRole('button', { name: GUIDE_ACTION_LABELS['show-guide'], exact: true }).click()
+      await expect(guideStepTextOf(page)).toBeFocused()
+      await expectGuideAtStep(page, 2)
+      expect((await readStoredGuidance(page))?.collapsed).toBe(false)
+    })
+  }
+})
+
 test.describe('section deep-links (A06) — scroll and focus, across routes', () => {
   test('a section link on /login lands on /, scrolls to the section and focuses it', async ({
     page,
@@ -1618,6 +2074,38 @@ test.describe('reflow harness self-check (ADR-0004) — these must be able to fa
 
     await page.evaluate(() => document.getElementById('__seeded_merge_caption')?.remove())
     expect(await shellRegionOverflow(page)).toEqual([])
+  })
+
+  // A09: the guide cases' checks can see a step line that does not wrap.
+  test('a seeded wide element in the guide step text is detected as overflow at 390', async ({ page }) => {
+    await openGuidedExample(page, 390, 1)
+    await guideRegionOf(page).getByRole('button', { name: GUIDE_ACTION_LABELS['open-main-topic'], exact: true }).click()
+    const stepText = guideStepTextOf(page)
+    await expect(stepText).toBeFocused()
+    expect(await shellRegionOverflow(page)).toEqual([])
+    expect(await guideTextOverflow(page)).toEqual([])
+
+    await stepText.evaluate((el) => {
+      const seed = document.createElement('span')
+      seed.id = '__seeded_guide_step'
+      seed.style.display = 'inline-block'
+      seed.style.width = '1200px'
+      seed.style.height = '10px'
+      el.appendChild(seed)
+    })
+
+    expect(
+      (await shellRegionOverflow(page)).join(' '),
+      'harness failed to detect a 1200px element inside the guide step text at 390px',
+    ).toContain('section[Guide]')
+    expect(
+      (await guideTextOverflow(page)).join(' '),
+      'the guide text check failed to see a step line running past the strip at 390px',
+    ).toContain('p "')
+
+    await page.evaluate(() => document.getElementById('__seeded_guide_step')?.remove())
+    expect(await shellRegionOverflow(page)).toEqual([])
+    expect(await guideTextOverflow(page)).toEqual([])
   })
 })
 
