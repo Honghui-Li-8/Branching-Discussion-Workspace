@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from 'react-redux'
 import type { RootState } from '../../../store'
 import { useAppDispatch, useAppSelector } from '../../../store/hooks'
-import { selectOpenNodeId, setOpenNodeId } from '../../../store/slices/appShellSlice'
+import { selectLayoutMode, selectOpenNodeId, setOpenNodeId } from '../../../store/slices/appShellSlice'
 const DEFAULT_PANEL_WIDTH = 560
 const MIN_PANEL_WIDTH = 300
 
@@ -138,6 +138,16 @@ export const useDiscussionTreeUiState = ({
     setPendingBootstrap((current) => (current && current.nodeId !== openNodeId ? null : current))
     setPanelFocusRequestNodeId((current) => (current === openNodeId ? current : null))
     setMergeArrival((current) => (current && current.parentNodeId !== openNodeId ? null : current))
+  }
+
+  // A12a spec §6: the tree's menus are controlled state, so a change of layout
+  // mode closes them rather than leave one open over a region that recomposed.
+  const layoutMode = useAppSelector(selectLayoutMode)
+  const [lastLayoutMode, setLastLayoutMode] = useState(layoutMode)
+  if (layoutMode !== lastLayoutMode) {
+    setLastLayoutMode(layoutMode)
+    setExpandedFoldMenuNodeId(null)
+    setExpandedCardOptionsNodeId(null)
   }
 
   // A11b: the tree-level polite announcement, which outlives any one panel.
@@ -319,7 +329,6 @@ export const useDiscussionTreeUiState = ({
     setPendingBootstrap(null)
     clearMenus()
     setConversationPanelFullscreen(false)
-    setConversationPanelWidth((current) => clampPanelWidth(current))
   }
 
   const openConversationWithBranchFollowup = (
@@ -342,7 +351,6 @@ export const useDiscussionTreeUiState = ({
     )
     clearMenus()
     setConversationPanelFullscreen(false)
-    setConversationPanelWidth((current) => clampPanelWidth(current))
   }
 
   const closeConversation = () => {
@@ -373,6 +381,8 @@ export const useDiscussionTreeUiState = ({
     containerWidth > 0 && conversationPanelWidth >= containerWidth * 0.8
   const isPanelFullscreenLike = conversationPanelFullscreen || isPanelNearFullscreen
 
+  // An open never writes the clamped width back (A12a, L3): at a narrow width it
+  // would overwrite the user's docked choice with the screen's width.
   // The stored width is what the user chose; the rendered width is clamped to
   // the container as it is now. The panel is a non-shrinking sibling of the
   // canvas, so a width chosen on a wide window must not overflow a narrower

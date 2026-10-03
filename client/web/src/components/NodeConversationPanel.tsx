@@ -39,6 +39,7 @@ import { ConversationMessageList } from './conversation/ConversationMessageList'
 import { ConversationPanelHeader } from './conversation/ConversationPanelHeader'
 import { BranchProvenanceBar } from './conversation/BranchProvenanceBar'
 import { useBranchRequest, usePanelFocusRequest } from './discussion-tree/branchRequestContext'
+import { useIsNarrow } from './shell/useRegionVisibility'
 
 const RESIZE_KEY_STEP = 24
 
@@ -169,6 +170,9 @@ export const NodeConversationPanel = ({
 }: NodeConversationPanelProps) => {
   const authUser = useAppSelector(selectAuthUser)
   const activeWorkspace = useAppSelector(selectActiveWorkspace)
+  // A12a: below `lg` the panel is a region of its own and fills it; the docked
+  // width, the separator and the fullscreen toggle are desktop-only.
+  const isNarrow = useIsNarrow()
   const [conversationModel, setConversationModel] = useState(CHAT_MODELS[0])
   const conversation = useNodeConversation({
     nodeId: node.id,
@@ -1081,27 +1085,30 @@ export const NodeConversationPanel = ({
       ref={panelRef}
       tabIndex={-1}
       aria-label="Conversation"
-      className="relative flex h-full min-h-0 shrink-0 flex-col overflow-hidden border-l border-border-default bg-bg-default focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
-      style={{ width: `${width}px` }}
+      className={`relative flex h-full min-h-0 shrink-0 flex-col overflow-hidden bg-bg-default focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus ${isNarrow ? 'w-full' : 'border-l border-border-default'}`}
+      style={isNarrow ? undefined : { width: `${width}px` }}
     >
-      <div
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="Resize conversation panel"
-        aria-valuenow={Math.round(width)}
-        aria-valuemin={Math.round(minWidth)}
-        aria-valuemax={Math.round(maxWidth)}
-        tabIndex={0}
-        className="absolute inset-y-0 left-0 w-2 -translate-x-1 cursor-ew-resize touch-none hover:bg-accent-wash/60 focus-visible:bg-accent-wash focus-visible:outline-none"
-        onPointerDown={handleResizeStart}
-        onKeyDown={handleResizeKeyDown}
-      />
+      {isNarrow ? null : (
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize conversation panel"
+          aria-valuenow={Math.round(width)}
+          aria-valuemin={Math.round(minWidth)}
+          aria-valuemax={Math.round(maxWidth)}
+          tabIndex={0}
+          className="absolute inset-y-0 left-0 w-2 -translate-x-1 cursor-ew-resize touch-none hover:bg-accent-wash/60 focus-visible:bg-accent-wash focus-visible:outline-none"
+          onPointerDown={handleResizeStart}
+          onKeyDown={handleResizeKeyDown}
+        />
+      )}
 
       <ConversationPanelHeader
         topic={node.title}
         conclusion={getNodeConclusion(messages, conversation.messagesLoadError)}
         isFullscreen={isFullscreen}
         onToggleFullScreen={onToggleFullScreen}
+        showFullscreenToggle={!isNarrow}
         onClose={onClose}
         mergeFlow={mergeFlow}
         mergeButtonRef={mergeButtonRef}

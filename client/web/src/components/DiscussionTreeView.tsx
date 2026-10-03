@@ -1,9 +1,8 @@
-import { useMemo, useRef } from 'react'
+import { useMemo, useRef, type Ref } from 'react'
 import { NodeConversationPanel } from './NodeConversationPanel'
-import { IntroScreen } from './IntroScreen'
-import { WorkspacesLoadError } from './WorkspacesLoadError'
-import { useAppSelector } from '../store/hooks'
-import { selectActiveWorkspace, selectWorkspacesLoadFailed } from '../store/slices/appShellSlice'
+import { NoActiveWorkspace } from './NoActiveWorkspace'
+import { useAppDispatch, useAppSelector } from '../store/hooks'
+import { selectActiveWorkspace, showRegion } from '../store/slices/appShellSlice'
 import { findNodeById, findParentNode } from './tree/treeUtils'
 import { rovingTabStopId } from './tree/treeNavigation'
 import { useWorkspaceTreeData } from './discussion-tree/hooks/useWorkspaceTreeData'
@@ -16,8 +15,31 @@ import { TreeCanvasFrame } from './discussion-tree/components/TreeCanvasFrame'
 import { TreeCanvasScrollArea } from './discussion-tree/components/TreeCanvasScrollArea'
 import { BranchRequestContext, type BranchRequestSignals } from './discussion-tree/branchRequestContext'
 import { Button } from './ui/button'
-import { ICONS } from '../lib/icons'
+import { ICONS, NAV_CHEVRON_ICONS } from '../lib/icons'
 import { zIndex } from '../theme/zIndex'
+import { cn } from '../lib/utils'
+import { REGION_HIDDEN_CLASS, useIsNarrow, useRegionVisibility } from './shell/useRegionVisibility'
+import { isFocusStranded, useRegionMove } from './shell/useRegionMove'
+
+/**
+ * A12a spec §9 (the cheap half of L8): at narrow the conversation region is on
+ * screen for an open id whose node the tree does not have, so no panel renders.
+ * Without this the region is blank apart from the bar. Nothing is dispatched
+ * or announced; the way out is the tree, and it takes focus on arrival.
+ */
+const ConversationUnavailable = ({ backRef }: { backRef: Ref<HTMLButtonElement> }) => {
+  const dispatch = useAppDispatch()
+  const BackIcon = NAV_CHEVRON_ICONS.back
+  return (
+    <div className="flex flex-1 flex-col items-center justify-center gap-3 bg-bg-default px-6 py-8 text-center">
+      <p className="m-0 text-label text-text-default">This conversation isn’t available.</p>
+      <Button ref={backRef} variant="secondary" size="sm" onClick={() => dispatch(showRegion('tree'))}>
+        <BackIcon className="h-4 w-4" aria-hidden="true" />
+        Tree
+      </Button>
+    </div>
+  )
+}
 
 type WorkspaceTreeCanvasProps = {
   activeWorkspace: {
@@ -31,6 +53,9 @@ const WorkspaceTreeCanvas = ({ activeWorkspace }: WorkspaceTreeCanvasProps) => {
   const scrollAreaRef = useRef<HTMLDivElement | null>(null)
   const containerWidth = useTreeCanvasWidth(canvasRef)
   const ui = useDiscussionTreeUiState({ containerWidth })
+  const isNarrow = useIsNarrow()
+  const treeRegion = useRegionVisibility('tree')
+  const conversationRegion = useRegionVisibility('conversation')
   const { tree, layout, isLoading: isTreeLoading, error: treeError } = useWorkspaceTreeData({
     workspaceId: activeWorkspace.id,
     foldedNodeIds: ui.foldedNodeIds,
@@ -88,11 +113,46 @@ const WorkspaceTreeCanvas = ({ activeWorkspace }: WorkspaceTreeCanvasProps) => {
     ],
   )
 
+  // At narrow, an open id the loaded tree does not have (A12a spec §9).
+  const isConversationUnavailable = isNarrow && Boolean(ui.conversationNodeId) && !isTreeLoading && !conversationNode
+  const unavailableBackRef = useRef<HTMLButtonElement | null>(null)
+
+  /** The card a keyboard user returns to: the open node's, else the tree's tab stop. */
+  const findReturnCard = () => {
+    const cards = Array.from(scrollAreaRef.current?.querySelectorAll<HTMLElement>('[role="treeitem"]') ?? [])
+    const byId = (nodeId: string | null) => (nodeId ? cards.find((card) => card.dataset.nodeId === nodeId) : undefined)
+    return byId(ui.conversationNodeId) ?? byId(tabStopNodeId)
+  }
+
+  // Narrow focus coordinator (A12a spec §6–7), for the two regions this view holds.
+  // - Into the conversation, for any reason — an open from the tree or the Outline,
+  //   the bar's Conversation ›, the node that is already open included (review M2) —
+  //   the panel is asked to take focus. Raised on the region move, not on a node
+  //   change, so re-entering the same conversation moves focus too, while a node
+  //   change inside the region keeps its own request (A11a) and wide is untouched.
+  // - Back into the tree from the conversation (‹ Tree, Close): the open node's card,
+  //   or the tree's tab stop with nothing open, and auto-follow brings the open card
+  //   into view from any route in.
+  // - A resize into either region focuses it only when focus was left in a hidden one.
+  useRegionMove(({ from, to }) => {
+    if (to === 'conversation') {
+      if (from === 'wide' && !isFocusStranded()) return
+      if (conversationNode) ui.requestPanelFocus(conversationNode.id)
+      else unavailableBackRef.current?.focus()
+      return
+    }
+    if (to !== 'tree' || from === 'wide') return
+    if (ui.conversationNodeId) follow.requestScroll(ui.conversationNodeId)
+    if (from === 'conversation') findReturnCard()?.focus({ preventScroll: true })
+  })
+
   return (
-    <DiscussionTreeShell workspaceTitle={activeWorkspace.title}>
+    <DiscussionTreeShell workspaceTitle={activeWorkspace.title} isNarrow={isNarrow}>
       <TreeCanvasFrame canvasRef={canvasRef}>
         <TreeCanvasScrollArea
           scrollAreaRef={scrollAreaRef}
+          regionProps={treeRegion.regionProps}
+          hidden={treeRegion.hidden}
           overlay={
             // Recenter (A11a): in the tree region but outside the tree, so it is its own tab
             // stop after the tree's. Absent, not disabled, while nothing is open: there is no
@@ -135,26 +195,42 @@ const WorkspaceTreeCanvas = ({ activeWorkspace }: WorkspaceTreeCanvasProps) => {
           />
         </TreeCanvasScrollArea>
 
-        {conversationNode ? (
-          // The panel is the only consumer: its follow-up menu starts and fails branch requests,
-          // a node change made inside it asks that the next panel take focus, and an approved
-          // merge resumes into the parent (A11b).
-          <BranchRequestContext.Provider value={branchRequestSignals}>
-            <NodeConversationPanel
-              key={`${conversationNode.id}:${ui.conversationTarget?.branchFollowupBootstrap?.turnId ?? 'base'}`}
-              node={conversationNode}
-              branchFollowupBootstrap={ui.conversationTarget?.branchFollowupBootstrap ?? null}
-              onOpenBranchConversation={ui.openConversationWithBranchFollowup}
-              width={ui.panelWidth}
-              minWidth={ui.panelWidthMin}
-              maxWidth={ui.panelWidthMax}
-              isFullscreen={ui.isPanelFullscreenLike}
-              onClose={ui.closeConversation}
-              onWidthChange={ui.handlePanelResize}
-              onToggleFullScreen={ui.togglePanelFullScreen}
-              parentNode={parentNode ? { id: parentNode.id, title: parentNode.title } : null}
-            />
-          </BranchRequestContext.Provider>
+        {conversationNode || isConversationUnavailable ? (
+          // The conversation region's container (A12a spec §3). At wide it adds no box, so the
+          // panel stays the canvas's flex sibling; at narrow it fills the frame over the tree
+          // region, and whichever of the two is off screen is inert and invisible. Rendered the
+          // same way at every width, so the panel never remounts on a region or mode change.
+          <div
+            {...conversationRegion.regionProps}
+            className={cn(
+              isNarrow ? 'absolute inset-0 flex min-h-0 min-w-0' : 'contents',
+              conversationRegion.hidden && REGION_HIDDEN_CLASS,
+            )}
+          >
+            {conversationNode ? (
+              // The panel is the only consumer: its follow-up menu starts and fails branch requests,
+              // a node change made inside it asks that the next panel take focus, and an approved
+              // merge resumes into the parent (A11b).
+              <BranchRequestContext.Provider value={branchRequestSignals}>
+                <NodeConversationPanel
+                  key={`${conversationNode.id}:${ui.conversationTarget?.branchFollowupBootstrap?.turnId ?? 'base'}`}
+                  node={conversationNode}
+                  branchFollowupBootstrap={ui.conversationTarget?.branchFollowupBootstrap ?? null}
+                  onOpenBranchConversation={ui.openConversationWithBranchFollowup}
+                  width={ui.panelWidth}
+                  minWidth={ui.panelWidthMin}
+                  maxWidth={ui.panelWidthMax}
+                  isFullscreen={ui.isPanelFullscreenLike}
+                  onClose={ui.closeConversation}
+                  onWidthChange={ui.handlePanelResize}
+                  onToggleFullScreen={ui.togglePanelFullScreen}
+                  parentNode={parentNode ? { id: parentNode.id, title: parentNode.title } : null}
+                />
+              </BranchRequestContext.Provider>
+            ) : (
+              <ConversationUnavailable backRef={unavailableBackRef} />
+            )}
+          </div>
         ) : null}
       </TreeCanvasFrame>
       {/* A11b: the arrival announcement. Outside the tree and the panel, so it
@@ -169,11 +245,9 @@ const WorkspaceTreeCanvas = ({ activeWorkspace }: WorkspaceTreeCanvasProps) => {
 
 export const DiscussionTreeView = () => {
   const activeWorkspace = useAppSelector(selectActiveWorkspace)
-  const isWorkspacesLoadFailed = useAppSelector(selectWorkspacesLoadFailed)
 
   if (!activeWorkspace) {
-    // A failed load is not an empty account: offer the retry, not the create actions.
-    return isWorkspacesLoadFailed ? <WorkspacesLoadError placement="main" /> : <IntroScreen />
+    return <NoActiveWorkspace />
   }
 
   return <WorkspaceTreeCanvas key={activeWorkspace.id} activeWorkspace={activeWorkspace} />

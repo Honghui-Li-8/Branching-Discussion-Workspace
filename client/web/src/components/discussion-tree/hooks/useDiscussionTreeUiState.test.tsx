@@ -50,6 +50,24 @@ describe('conversation panel state (A10)', () => {
     expect(result.current.panelWidth).toBe(800)
   })
 
+  it('opening at a narrow width keeps the chosen docked width for a later wide one (A12a, L3)', () => {
+    const { result, rerender } = renderUiState(390)
+    act(() => result.current.openConversation('n1'))
+    expect(result.current.panelWidth).toBe(390)
+    act(() => result.current.closeConversation())
+    act(() =>
+      result.current.openConversationWithBranchFollowup('child', {
+        turnId: 't1',
+        userFollowupMessageId: null,
+        text: 'Why?',
+        status: 'pending',
+      }),
+    )
+
+    rerender({ containerWidth: 1000 })
+    expect(result.current.panelWidth).toBe(560)
+  })
+
   it('the separator range is the clamp bounds and always contains the width', () => {
     const { result, rerender } = renderUiState(1000)
     act(() => result.current.openConversation('n1'))

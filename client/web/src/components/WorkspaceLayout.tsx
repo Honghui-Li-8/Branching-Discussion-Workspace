@@ -1,6 +1,10 @@
 import { DiscussionTreeView } from './DiscussionTreeView'
 import { AppSidebar } from './AppSidebar'
 import { GuideRegion } from './guidance/GuideRegion'
+import { RegionBar } from './shell/RegionBar'
+import { useLayoutMode } from './shell/useLayoutMode'
+import { useIsNarrow } from './shell/useRegionVisibility'
+import { cn } from '../lib/utils'
 
 /**
  * The signed-in shell (A10): navigation landmark beside one main landmark.
@@ -8,15 +12,43 @@ import { GuideRegion } from './guidance/GuideRegion'
  * inside it can fill it with `flex-1 min-h-0` instead of a viewport pin.
  * Edge to edge, as in A03 frame 302:445: the sidebar's own border is the only
  * divider, with no padding around the workspace region.
+ *
+ * Below `lg` (A12a spec §3): two rows, a top row for the guide strip and a
+ * region row where the sidebar and main's region content share one cell; only
+ * the region on screen is visible. `main` spans both rows as a subgrid, so the
+ * strip sits above whichever region shows. The element tree is the same at
+ * every width — only classes and attributes change — so nothing remounts.
  */
 export const WorkspaceLayout = () => {
+  useLayoutMode()
+  const isNarrow = useIsNarrow()
+
   return (
-    <div className="grid h-screen grid-cols-1 overflow-hidden bg-bg-subtlest text-text-default lg:grid-cols-[auto_minmax(0,1fr)]">
+    <div
+      className={cn(
+        'grid h-screen grid-cols-1 overflow-hidden bg-bg-subtlest text-text-default lg:grid-cols-[auto_minmax(0,1fr)]',
+        isNarrow && 'grid-rows-[auto_minmax(0,1fr)]',
+      )}
+    >
       <AppSidebar />
 
-      <main id="main" aria-label="Workspace" className="flex min-h-0 min-w-0 flex-col overflow-y-auto">
+      {/* Never inert (A12a spec §3): its children are the hideable units. */}
+      <main
+        id="main"
+        aria-label="Workspace"
+        className={cn(
+          'flex min-h-0 min-w-0 flex-col overflow-y-auto',
+          isNarrow && 'col-start-1 row-span-2 row-start-1 grid grid-rows-subgrid',
+        )}
+      >
+        {/* A09's guide strip, before the region bar: the top row at narrow,
+            shown in every region and never inside one that hides (A12a spec
+            §3, R2-17). Above the tree at lg, as A09 placed it. */}
         <GuideRegion />
-        <DiscussionTreeView />
+        <div className={isNarrow ? 'row-start-2 flex min-h-0 min-w-0 flex-col overflow-y-auto' : 'contents'}>
+          <RegionBar />
+          <DiscussionTreeView />
+        </div>
       </main>
     </div>
   )

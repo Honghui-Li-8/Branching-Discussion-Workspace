@@ -8,6 +8,8 @@ type ConversationPanelHeaderProps = {
   conclusion: string
   isFullscreen: boolean
   onToggleFullScreen: () => void
+  /** A12a (C1): below `lg` the panel always fills its region, so the toggle has nothing to do. */
+  showFullscreenToggle?: boolean
   onClose: () => void
   /** Which merge controls show, and in what state; absent from both when omitted. */
   mergeFlow?: Pick<MergeFlow, 'merge' | 'cancel'>
@@ -31,6 +33,7 @@ export const ConversationPanelHeader = ({
   conclusion,
   isFullscreen,
   onToggleFullScreen,
+  showFullscreenToggle = true,
   onClose,
   mergeFlow = NO_MERGE_FLOW,
   mergeButtonRef,
@@ -52,17 +55,19 @@ export const ConversationPanelHeader = ({
         {/* The title keeps its natural width first; the conclusion shrinks three
             times as readily, so a long conclusion never squeezes the topic. */}
         <div className="flex min-w-0 grow items-start gap-2">
-          <Button
-            variant="ghost"
-            size="sm"
-            className="mt-0.5 shrink-0 px-2"
-            title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
-            onClick={onToggleFullScreen}
-            aria-label="Toggle fullscreen conversation panel"
-            aria-pressed={isFullscreen}
-          >
-            <FullscreenIcon className="h-4 w-4" aria-hidden="true" />
-          </Button>
+          {showFullscreenToggle ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="mt-0.5 shrink-0 px-2"
+              title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+              onClick={onToggleFullScreen}
+              aria-label="Toggle fullscreen conversation panel"
+              aria-pressed={isFullscreen}
+            >
+              <FullscreenIcon className="h-4 w-4" aria-hidden="true" />
+            </Button>
+          ) : null}
           <div className="min-w-0">
             <p className="m-0 text-caption font-medium uppercase tracking-wide text-text-muted">Topic</p>
             <h2

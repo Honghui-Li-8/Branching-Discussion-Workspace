@@ -1,4 +1,8 @@
 export const zIndex = {
+  // A12a: at narrow the sidebar shares a grid cell with the main region's
+  // content and paints above it while it is the region on screen. Under every
+  // portalled layer, so its own menus and popover still open above it.
+  narrowRegion: 10,
   canvasBase: 20,
   edgeLayer: 30,
   cardLayer: 40,
