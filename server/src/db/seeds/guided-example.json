@@ -1,0 +1,64 @@
+{
+  "formatVersion": "workspace-export.v1",
+  "exportedAt": "2026-10-03T00:00:00.000Z",
+  "workspace": {
+    "sourceWorkspaceId": "6c1f5a2e-3b4d-4e8f-9a0b-1c2d3e4f5a01",
+    "title": "Guided example",
+    "authorUserId": "00000000-0000-4000-a000-000000000099",
+    "rootNodeSourceId": "6c1f5a2e-3b4d-4e8f-9a0b-1c2d3e4f5a02",
+    "createdAt": "2026-10-03T00:00:00.000Z",
+    "updatedAt": "2026-10-03T00:00:00.000Z"
+  },
+  "nodes": [
+    {
+      "sourceNodeId": "6c1f5a2e-3b4d-4e8f-9a0b-1c2d3e4f5a02",
+      "sourceParentNodeId": "6c1f5a2e-3b4d-4e8f-9a0b-1c2d3e4f5a02",
+      "workspaceSourceId": "6c1f5a2e-3b4d-4e8f-9a0b-1c2d3e4f5a01",
+      "authorUserId": "00000000-0000-4000-a000-000000000099",
+      "depth": 0,
+      "type": "decision",
+      "title": "Should I start my side project now?",
+      "status": "open",
+      "confidence": "medium",
+      "summary": "Four weeks of free evenings: start now or wait?",
+      "conclusion": null,
+      "rationale": null,
+      "createdAt": "2026-10-03T00:00:00.000Z",
+      "updatedAt": "2026-10-03T00:00:00.000Z"
+    }
+  ],
+  "messages": [
+    {
+      "sourceMessageId": "6c1f5a2e-3b4d-4e8f-9a0b-1c2d3e4f5a11",
+      "nodeSourceId": "6c1f5a2e-3b4d-4e8f-9a0b-1c2d3e4f5a02",
+      "authorUserId": "00000000-0000-4000-a000-000000000099",
+      "role": "user",
+      "content": "I have about four weeks of free evenings. Should I start my side project now, or wait until I have more time?",
+      "createdAt": "2026-10-03T00:00:01.000Z"
+    },
+    {
+      "sourceMessageId": "6c1f5a2e-3b4d-4e8f-9a0b-1c2d3e4f5a12",
+      "nodeSourceId": "6c1f5a2e-3b4d-4e8f-9a0b-1c2d3e4f5a02",
+      "authorUserId": "00000000-0000-4000-a000-000000000099",
+      "role": "assistant",
+      "content": "Starting now can work if the goal is something you could show at the end of week four. Three things decide it: whether a first version fits in four weeks, whether you will still care about it in a month, and what you give up to make the time.",
+      "createdAt": "2026-10-03T00:00:02.000Z"
+    },
+    {
+      "sourceMessageId": "6c1f5a2e-3b4d-4e8f-9a0b-1c2d3e4f5a13",
+      "nodeSourceId": "6c1f5a2e-3b4d-4e8f-9a0b-1c2d3e4f5a02",
+      "authorUserId": "00000000-0000-4000-a000-000000000099",
+      "role": "user",
+      "content": "What is the biggest risk if I start now?",
+      "createdAt": "2026-10-03T00:00:03.000Z"
+    },
+    {
+      "sourceMessageId": "6c1f5a2e-3b4d-4e8f-9a0b-1c2d3e4f5a14",
+      "nodeSourceId": "6c1f5a2e-3b4d-4e8f-9a0b-1c2d3e4f5a02",
+      "authorUserId": "00000000-0000-4000-a000-000000000099",
+      "role": "assistant",
+      "content": "The biggest risk is scope: a four-week plan rarely survives week one, so start smaller.",
+      "createdAt": "2026-10-03T00:00:04.000Z"
+    }
+  ]
+}
