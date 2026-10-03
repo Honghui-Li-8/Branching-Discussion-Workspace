@@ -19,6 +19,7 @@ import {
 import {
   getNodeByIdForAuthor,
   markNodeMergedForAuthorInTransaction,
+  setNodeStatusForAuthorInTransaction,
 } from '../db/queries/node.js'
 import { selectProvider } from '../chat/providers/selectProvider.js'
 import {
@@ -53,6 +54,10 @@ type MergeNodeToParentDeps = {
 }
 
 const DEFAULT_MERGE_MODEL = 'gpt-5'
+// Opt-in dev/test double, keyed on the model name and never on provider.id:
+// a gpt-* model without an API key must still fail visibly.
+const DETERMINISTIC_MERGE_MODEL = 'placeholder'
+const DETERMINISTIC_CONCLUSION_MAX_LENGTH = 280
 
 const defaultDeps: MergeNodeToParentDeps = {
   selectProvider,
@@ -139,6 +144,33 @@ const generateConclusion = async ({
   return parseMergeConclusionOutput(result.content)
 }
 
+const isDeterministicMergeModel = (model: string): boolean =>
+  model.trim().toLowerCase() === DETERMINISTIC_MERGE_MODEL
+
+const buildDeterministicConclusion = ({
+  node,
+  messages,
+  revisionInstruction,
+}: {
+  node: NodeRecord
+  messages: MessageRecord[]
+  revisionInstruction?: string
+}): string => {
+  const assistantReplies = messages.filter((message) => message.role === 'assistant')
+  const lastReply = assistantReplies[assistantReplies.length - 1]?.content
+    .replace(/\s+/g, ' ')
+    .trim() ?? ''
+  const reply = lastReply.length > DETERMINISTIC_CONCLUSION_MAX_LENGTH
+    ? `${lastReply.slice(0, DETERMINISTIC_CONCLUSION_MAX_LENGTH - 1)}…`
+    : lastReply
+  const base = reply || node.summary.trim() || node.title
+  const conclusion = `${node.title}: ${base}`
+
+  return revisionInstruction === undefined
+    ? conclusion
+    : `${conclusion} (Revised: ${revisionInstruction.trim()})`
+}
+
 const buildMergeEventContent = ({
   branchTitle,
   sourceBranchOriginMessageId,
@@ -154,6 +186,37 @@ export const createMergeNodeToParentService = (
   deps: Partial<MergeNodeToParentDeps> = {},
 ) => {
   const resolvedDeps = { ...defaultDeps, ...deps }
+
+  // Locks the same proposal row as cancel and approve, so a proposal cancelled or approved in the
+  // meantime leaves the status alone. Runs after generation: no lock is held during the AI call.
+  const markNeedsApprovalIfStillPending = async (
+    nodeId: string,
+    currentUserId: string,
+  ): Promise<void> => {
+    const client = await resolvedDeps.getClient()
+    try {
+      await client.query('BEGIN')
+      const pendingProposal = await getPendingMergeProposalForAuthorInTransaction(
+        client,
+        nodeId,
+        currentUserId,
+        { lock: true },
+      )
+      if (pendingProposal) {
+        await setNodeStatusForAuthorInTransaction(client, {
+          nodeId,
+          authorUserId: currentUserId,
+          status: 'needs_approval',
+        })
+      }
+      await client.query('COMMIT')
+    } catch (error) {
+      await client.query('ROLLBACK')
+      throw error
+    } finally {
+      client.release()
+    }
+  }
 
   const initiateNodeMerge = async ({
     input,
@@ -173,23 +236,25 @@ export const createMergeNodeToParentService = (
     )
     if (existingProposal) {
       const metadata = getPendingProposalMetadataOrThrow(existingProposal)
+      await markNeedsApprovalIfStillPending(input.nodeId, currentUserId)
       return proposalOutput(existingProposal, metadata)
     }
 
     const messages = branchMessagesForAi(
       await resolvedDeps.listMessagesForNodeForAuthor(input.nodeId, currentUserId),
     )
-    const provider = resolvedDeps.selectProvider({ model: resolvedDeps.mergeModel })
-    const conclusion = await generateConclusion({
-      provider,
-      model: resolvedDeps.mergeModel,
-      prompt: buildInitialMergeConclusionPrompt({
-        branchTitle: node.title,
-        branchSummary: node.summary,
-        existingConclusion: node.conclusion,
-        messages,
-      }),
-    })
+    const conclusion = isDeterministicMergeModel(resolvedDeps.mergeModel)
+      ? buildDeterministicConclusion({ node, messages })
+      : await generateConclusion({
+          provider: resolvedDeps.selectProvider({ model: resolvedDeps.mergeModel }),
+          model: resolvedDeps.mergeModel,
+          prompt: buildInitialMergeConclusionPrompt({
+            branchTitle: node.title,
+            branchSummary: node.summary,
+            existingConclusion: node.conclusion,
+            messages,
+          }),
+        })
     const metadata: MergeProposalMetadata & { mergeStatus: 'pending' } = {
       eventType: STRUCTURAL_MESSAGE_TYPES.mergeProposal,
       proposalId: resolvedDeps.createProposalId(),
@@ -206,8 +271,10 @@ export const createMergeNodeToParentService = (
     if (!proposal) {
       throw invalidProposal()
     }
+    const proposalMetadata = getPendingProposalMetadataOrThrow(proposal)
+    await markNeedsApprovalIfStillPending(input.nodeId, currentUserId)
 
-    return proposalOutput(proposal, getPendingProposalMetadataOrThrow(proposal))
+    return proposalOutput(proposal, proposalMetadata)
   }
 
   const reviseMergeProposal = async ({
@@ -234,19 +301,27 @@ export const createMergeNodeToParentService = (
 
     const nextConclusion = input.revision.mode === 'edit'
       ? input.revision.editedText.trim()
-      : await generateConclusion({
-          provider: resolvedDeps.selectProvider({ model: resolvedDeps.mergeModel }),
-          model: resolvedDeps.mergeModel,
-          prompt: buildRejectedMergeConclusionPrompt({
-            branchTitle: node.title,
-            branchSummary: node.summary,
-            existingConclusion: node.conclusion,
+      : isDeterministicMergeModel(resolvedDeps.mergeModel)
+        ? buildDeterministicConclusion({
+            node,
             messages: branchMessagesForAi(
               await resolvedDeps.listMessagesForNodeForAuthor(input.nodeId, currentUserId),
             ),
-            rejectionInstructions: input.revision.revisionInstruction,
-          }),
-        })
+            revisionInstruction: input.revision.revisionInstruction,
+          })
+        : await generateConclusion({
+            provider: resolvedDeps.selectProvider({ model: resolvedDeps.mergeModel }),
+            model: resolvedDeps.mergeModel,
+            prompt: buildRejectedMergeConclusionPrompt({
+              branchTitle: node.title,
+              branchSummary: node.summary,
+              existingConclusion: node.conclusion,
+              messages: branchMessagesForAi(
+                await resolvedDeps.listMessagesForNodeForAuthor(input.nodeId, currentUserId),
+              ),
+              rejectionInstructions: input.revision.revisionInstruction,
+            }),
+          })
 
     if (nextConclusion.length === 0) {
       throw emptyMergeConclusion()
@@ -328,6 +403,11 @@ export const createMergeNodeToParentService = (
         proposalMessageId: pendingProposal.id,
         authorUserId: currentUserId,
         mergeStatus: 'cancelled',
+      })
+      await setNodeStatusForAuthorInTransaction(client, {
+        nodeId: input.nodeId,
+        authorUserId: currentUserId,
+        status: 'exploring',
       })
       await client.query('COMMIT')
       return { cancelledCount: 1 }

@@ -8,6 +8,7 @@ import {
   isMergeProposalApproved,
   shouldRenderMergeProposalCard,
 } from './mergeProposalCardLogic'
+import { mergeProposalCardId } from './mergeFlowState'
 
 type MergeProposalCardProps = {
   message: TreeMessage
@@ -232,8 +233,16 @@ export const MergeProposalCard = ({
     )
   }
 
+  // A11c: a labelled group the panel focuses when a proposal is ready (S8).
   return (
-    <div key={message.id} className="rounded-2xl border border-[#c6ddea] bg-white px-4 py-3">
+    <div
+      key={message.id}
+      id={mergeProposalCardId(message.id)}
+      role="group"
+      aria-label="Merge proposal"
+      tabIndex={-1}
+      className="rounded-2xl border border-[#c6ddea] bg-white px-4 py-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+    >
       <p className="m-0 mb-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-[#4d7186]">
         Proposed conclusion
       </p>
