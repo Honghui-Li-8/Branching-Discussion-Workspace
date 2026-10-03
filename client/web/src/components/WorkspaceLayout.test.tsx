@@ -507,6 +507,57 @@ describe('signed-in shell layout (A10)', () => {
     expect(queryClient.getQueryCache().getAll().filter((query) => query.state.data !== undefined)).toHaveLength(0)
   })
 
+  it('logout then sign-in: the list comes back even when the server returns the same one', async () => {
+    const calls: string[] = []
+    const base = trpcFetch({ workspacesList: () => WORKSPACES }, calls)
+    const fetchImpl: typeof fetch = (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (!url.includes('/auth/logout')) return base(input, init)
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({}) } as unknown as Response)
+    }
+    const { store } = renderWithProviders(<WorkspaceLayout />, { authStatus: 'authenticated', fetchImpl })
+    await within(sidebar()).findByRole('button', { name: rowName(WORKSPACES[0]) })
+
+    fireEvent.keyDown(accountRow(), { key: 'Enter' })
+    fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Logout' }))
+    await waitFor(() => expect(store.getState().auth.status).toBe('unauthenticated'))
+    expect(store.getState().appShell.workspaces).toHaveLength(0)
+
+    // Sign back in as the same user, as a successful sign-in dispatches it.
+    const listRequests = () => calls.filter((procedure) => procedure === 'workspacesList').length
+    const listRequestsBefore = listRequests()
+    act(() => {
+      store.dispatch(setAuthState({ status: 'authenticated', user: TEST_USER }))
+    })
+    await waitFor(() => expect(listRequests()).toBeGreaterThan(listRequestsBefore))
+    // A refetch identical to the logged-out cache must still re-sync the shell
+    // (trellis-07p, trellis-swj). The real app routes away while signed out;
+    // here the shell stays mounted and Radix can leave the closed menu's
+    // aria-hidden behind, so this reads the store and text, not roles.
+    await waitFor(() => expect(store.getState().appShell.workspaces.map((w) => w.id)).toEqual(['w1', 'w2']))
+    expect(store.getState().appShell.activeWorkspaceId).toBe('w1')
+    expect(sidebar().textContent).toContain(WORKSPACES[0].title)
+    expect(within(sidebar()).queryByText(/no workspaces yet/i)).toBeNull()
+  })
+
+  it('sign-in twice: a second sign-in landing after the first keeps the list', async () => {
+    const { store } = renderWithProviders(<WorkspaceLayout />, {
+      authStatus: 'unauthenticated',
+      fetchImpl: trpcFetch({ workspacesList: () => WORKSPACES }),
+    })
+    act(() => {
+      store.dispatch(setAuthState({ status: 'authenticated', user: TEST_USER }))
+    })
+    await within(sidebar()).findByRole('button', { name: rowName(WORKSPACES[0]) })
+
+    // An equal user as a new object, as a second sign-in response delivers it.
+    act(() => {
+      store.dispatch(setAuthState({ status: 'authenticated', user: { ...TEST_USER } }))
+    })
+    await within(sidebar()).findByRole('button', { name: rowName(WORKSPACES[0]) })
+    expect(within(sidebar()).queryByText(/no workspaces yet/i)).toBeNull()
+  })
+
   it('collapsed: a failed logout is reported in the account menu, which stays open', async () => {
     const base = trpcFetch({ workspacesList: () => WORKSPACES })
     const fetchImpl: typeof fetch = (input, init) => {
