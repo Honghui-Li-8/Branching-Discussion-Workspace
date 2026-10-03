@@ -1,5 +1,7 @@
+import { type Ref, useId } from 'react'
 import { Button } from '../ui/button'
 import { FULLSCREEN_TOGGLE_ICONS, ICONS } from '../../lib/icons'
+import type { MergeControl, MergeFlow } from '../merge/mergeFlowState'
 
 type ConversationPanelHeaderProps = {
   topic: string
@@ -7,12 +9,29 @@ type ConversationPanelHeaderProps = {
   isFullscreen: boolean
   onToggleFullScreen: () => void
   onClose: () => void
-  showMergeButton?: boolean
-  isMergeInitiating?: boolean
-  isProposalPending?: boolean
+  /** Which merge controls show, and in what state; absent from both when omitted. */
+  mergeFlow?: Pick<MergeFlow, 'merge' | 'cancel'>
+  /** Merge, for the panel to return focus to once a cancel succeeds. */
+  mergeButtonRef?: Ref<HTMLButtonElement>
   onInitiateMerge?: () => void
   onCancelMerge?: () => void
 }
+
+const NO_MERGE_FLOW: Pick<MergeFlow, 'merge' | 'cancel'> = { merge: { state: 'absent' }, cancel: { state: 'absent' } }
+
+/**
+ * A11c: merge controls never use native `disabled`, which drops focus. A
+ * disabled or busy control stays focusable with `aria-disabled`, links its
+ * visible reason as its description, and ignores activation.
+ */
+const mergeControlProps = (control: MergeControl, reasonId: string, onActivate?: () => void) => ({
+  'aria-disabled': control.state === 'disabled' || control.state === 'busy' || undefined,
+  'aria-busy': control.state === 'busy' || undefined,
+  'aria-describedby': control.state === 'disabled' ? reasonId : undefined,
+  onClick: control.state === 'enabled' ? onActivate : undefined,
+})
+
+const MERGE_CONTROL_STATE_CLASS = 'aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-busy:cursor-wait'
 
 export const ConversationPanelHeader = ({
   topic,
@@ -20,12 +39,14 @@ export const ConversationPanelHeader = ({
   isFullscreen,
   onToggleFullScreen,
   onClose,
-  showMergeButton = false,
-  isMergeInitiating = false,
-  isProposalPending = false,
+  mergeFlow = NO_MERGE_FLOW,
+  mergeButtonRef,
   onInitiateMerge,
   onCancelMerge,
 }: ConversationPanelHeaderProps) => {
+  const mergeReasonId = useId()
+  const cancelReasonId = useId()
+  const { merge, cancel } = mergeFlow
   const FullscreenIcon = isFullscreen
     ? FULLSCREEN_TOGGLE_ICONS.default.shrink
     : FULLSCREEN_TOGGLE_ICONS.default.expand
@@ -68,21 +89,28 @@ export const ConversationPanelHeader = ({
           {conclusion}
         </p>
         <div className="flex items-center gap-2">
-          {showMergeButton && !isProposalPending ? (
+          {merge.state !== 'absent' ? (
             <Button
+              ref={mergeButtonRef}
               variant="secondary"
               size="sm"
-              onClick={onInitiateMerge}
-              pending={isMergeInitiating}
+              className={MERGE_CONTROL_STATE_CLASS}
               aria-label="Merge branch back to parent"
+              {...mergeControlProps(merge, mergeReasonId, onInitiateMerge)}
             >
               <ICONS.merge className="h-4 w-4" aria-hidden="true" />
-              Merge
+              {merge.state === 'busy' ? merge.label : 'Merge'}
             </Button>
           ) : null}
-          {isProposalPending ? (
-            <Button variant="ghost" size="sm" onClick={onCancelMerge} aria-label="Cancel merge proposal">
-              Cancel merge
+          {cancel.state !== 'absent' ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              className={MERGE_CONTROL_STATE_CLASS}
+              aria-label="Cancel merge proposal"
+              {...mergeControlProps(cancel, cancelReasonId, onCancelMerge)}
+            >
+              {cancel.state === 'busy' ? cancel.label : 'Cancel merge'}
             </Button>
           ) : null}
           <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close conversation">
@@ -90,6 +118,16 @@ export const ConversationPanelHeader = ({
           </Button>
         </div>
       </div>
+      {merge.state === 'disabled' ? (
+        <p id={mergeReasonId} className="m-0 mt-1 text-right text-caption text-text-muted">
+          {merge.reason}
+        </p>
+      ) : null}
+      {cancel.state === 'disabled' ? (
+        <p id={cancelReasonId} className="m-0 mt-1 text-right text-caption text-text-muted">
+          {cancel.reason}
+        </p>
+      ) : null}
     </header>
   )
 }

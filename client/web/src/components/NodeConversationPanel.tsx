@@ -19,7 +19,15 @@ import type { TurnStage } from './discussion-tree/hooks/conversationStreamState'
 import type { BranchFollowupBootstrap } from './discussion-tree/hooks/useDiscussionTreeUiState'
 import { invalidateMessagesByNode, invalidateNodesByWorkspace } from './discussion-tree/hooks/mutationInvalidation'
 import { parseMergeProposalMetadata, STRUCTURAL_MESSAGE_TYPES } from '@branching/shared'
-import { isMergeProposalPending } from './merge/mergeProposalCardLogic'
+import { classifyMergeError, isMergeProposalApproved, isMergeProposalPending } from './merge/mergeProposalCardLogic'
+import {
+  MERGE_FLOW_TEXT,
+  MERGE_OUTCOME_TEXT,
+  deriveMergeFlow,
+  mergeProposalCardId,
+  type MergeInFlight,
+  type MergeOutcome,
+} from './merge/mergeFlowState'
 import { ConversationComposer } from './conversation/ConversationComposer'
 import { CHAT_INPUT_MAX_HEIGHT, CHAT_INPUT_MIN_HEIGHT, CHAT_MODELS } from './conversation/conversationComposerConstants'
 import { ConversationMessageList } from './conversation/ConversationMessageList'
@@ -47,6 +55,14 @@ type NodeConversationPanelProps = {
   /** The open node's parent in the tree; null or absent for the root (A11a provenance bar). */
   parentNode?: { id: string; title: string } | null
 }
+
+/** Outcomes the status line keeps until the next merge action starts. */
+type MergeFailure = Extract<MergeOutcome, 'generation_failed' | 'cancel_failed' | 'already_merged'>
+/** Outcomes the status line shows for a few seconds. */
+type MergeCompletion = Extract<MergeOutcome, 'proposal_ready' | 'cancelled'>
+type MergeAnnouncements = { polite: string; assertive: string }
+
+const MERGE_COMPLETION_VISIBLE_MS = 4000
 
 const formatStatusElapsed = (elapsedSeconds: number): string => {
   if (elapsedSeconds < 60) {
@@ -143,11 +159,16 @@ export const NodeConversationPanel = ({
   const [conversationInputText, setConversationInputText] = useState('')
   const [isResizing, setIsResizing] = useState(false)
   const [sendBlockAlert, setSendBlockAlert] = useState<string | null>(null)
-  const [mergeError, setMergeError] = useState<string | null>(null)
+  const [mergeError, setMergeError] = useState<MergeFailure | null>(null)
   const [mergeTimerStartedAtMs, setMergeTimerStartedAtMs] = useState<number | null>(null)
   const [mergeTimerNowMs, setMergeTimerNowMs] = useState(0)
-  const [mergeCompletionMessage, setMergeCompletionMessage] = useState<string | null>(null)
+  const [mergeCompletionMessage, setMergeCompletionMessage] = useState<MergeCompletion | null>(null)
   const [mergeStatusLabel, setMergeStatusLabel] = useState<string | null>(null)
+  const [mergeInFlight, setMergeInFlight] = useState<MergeInFlight | null>(null)
+  // A11c: a send the merge flow refused. Shown only while the same reason holds.
+  const [refusedSendReason, setRefusedSendReason] = useState<string | null>(null)
+  // A11c: the text of the panel's two merge live regions, empty until something is announced.
+  const [mergeAnnouncements, setMergeAnnouncements] = useState<MergeAnnouncements>({ polite: '', assertive: '' })
 
   const utils = trpc.useUtils()
 
@@ -168,12 +189,115 @@ export const NodeConversationPanel = ({
   // React Compiler lint can see they are refs before a hook closes over them.
   const mergeCompletionTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const mergeActionTokenRef = useRef(0)
+  // A11a review: the panel's root is the focus target when it opens from a
+  // node change made inside the previous panel (Back to parent, a new branch).
+  const panelRef = useRef<HTMLElement | null>(null)
+  const mergeButtonRef = useRef<HTMLButtonElement | null>(null)
+  // A11c (M3): `useMutation` option callbacks still run after this panel
+  // unmounts. An action that settles then refreshes data only: it moves no
+  // focus and announces nothing.
+  const isMountedRef = useRef(false)
+  /** Finds the element a settled merge action moves focus to; tried on each render until it exists. */
+  const pendingMergeFocusRef = useRef<(() => HTMLElement | null) | null>(null)
+  const announceFramesRef = useRef<Record<keyof MergeAnnouncements, number | null>>({ polite: null, assertive: null })
 
-  const onMergeActionPending = useCallback((label: string): number => {
+  useEffect(() => {
+    isMountedRef.current = true
+    const frames = announceFramesRef.current
+    return () => {
+      isMountedRef.current = false
+      if (frames.polite !== null) window.cancelAnimationFrame(frames.polite)
+      if (frames.assertive !== null) window.cancelAnimationFrame(frames.assertive)
+      if (mergeCompletionTimeoutRef.current !== null) clearTimeout(mergeCompletionTimeoutRef.current)
+    }
+  }, [])
+
+  useLayoutEffect(() => {
+    const target = pendingMergeFocusRef.current?.()
+    if (target) {
+      pendingMergeFocusRef.current = null
+      target.focus()
+    }
+  })
+
+  const moveMergeFocusWhenReady = useCallback((find: () => HTMLElement | null) => {
+    const target = find()
+    if (target) {
+      pendingMergeFocusRef.current = null
+      target.focus()
+      return
+    }
+    pendingMergeFocusRef.current = find
+  }, [])
+
+  /**
+   * Writes `text` into one of the two always-mounted merge regions: emptied
+   * first, then written on the next frame, so a repeated message is spoken again.
+   */
+  const announceMerge = useCallback((text: string, politeness: keyof MergeAnnouncements) => {
+    const frames = announceFramesRef.current
+    const frame = frames[politeness]
+    if (frame !== null) window.cancelAnimationFrame(frame)
+    setMergeAnnouncements((current) => ({ ...current, [politeness]: '' }))
+    frames[politeness] = window.requestAnimationFrame(() => {
+      frames[politeness] = null
+      setMergeAnnouncements((current) => ({ ...current, [politeness]: text }))
+    })
+  }, [])
+
+  /**
+   * The one way a merge action starts (Merge, Cancel merge and the card's
+   * actions): clears the last outcome, its timeout and anything still to be
+   * announced, then starts the visible timer. Returns the action's token.
+   */
+  const beginMergeAction = useCallback((label: string): number => {
     mergeActionTokenRef.current += 1
     setMergeStatusLabel(label)
+    setMergeCompletionMessage(null)
+    if (mergeCompletionTimeoutRef.current !== null) {
+      clearTimeout(mergeCompletionTimeoutRef.current)
+      mergeCompletionTimeoutRef.current = null
+    }
+    setMergeError(null)
+    const now = Date.now()
+    setMergeTimerStartedAtMs(now)
+    setMergeTimerNowMs(now)
+    pendingMergeFocusRef.current = null
+    const frames = announceFramesRef.current
+    if (frames.polite !== null) window.cancelAnimationFrame(frames.polite)
+    if (frames.assertive !== null) window.cancelAnimationFrame(frames.assertive)
+    frames.polite = null
+    frames.assertive = null
+    setMergeAnnouncements({ polite: '', assertive: '' })
     return mergeActionTokenRef.current
   }, [])
+
+  const endMergeAction = useCallback(() => {
+    setMergeStatusLabel(null)
+    setMergeInFlight(null)
+  }, [])
+
+  /** Shows an outcome in the status line and announces it politely. */
+  const reportMergeOutcome = useCallback(
+    (outcome: MergeOutcome) => {
+      if (outcome === 'proposal_ready' || outcome === 'cancelled') {
+        setMergeCompletionMessage(outcome)
+        if (mergeCompletionTimeoutRef.current !== null) {
+          clearTimeout(mergeCompletionTimeoutRef.current)
+        }
+        mergeCompletionTimeoutRef.current = setTimeout(() => {
+          setMergeCompletionMessage(null)
+          mergeCompletionTimeoutRef.current = null
+        }, MERGE_COMPLETION_VISIBLE_MS)
+      } else {
+        setMergeError(outcome)
+      }
+      announceMerge(MERGE_OUTCOME_TEXT[outcome], 'polite')
+    },
+    [announceMerge],
+  )
+
+  const onMergeActionPending = beginMergeAction
 
   const onMergeActionSettled = useCallback((token: number) => {
     if (token === mergeActionTokenRef.current) {
@@ -181,45 +305,78 @@ export const NodeConversationPanel = ({
     }
   }, [])
 
+  const parentNodeId = parentNode?.id ?? null
+  const refreshAfterNodeIsMerged = useCallback(async () => {
+    await Promise.all([
+      invalidateAfterMergeAction(),
+      parentNodeId ? invalidateMessagesByNode(utils.messagesByNode.invalidate, parentNodeId) : Promise.resolve(),
+    ])
+  }, [invalidateAfterMergeAction, utils.messagesByNode.invalidate, parentNodeId])
+
+  /**
+   * S16 from initiate or cancel: the branch was merged elsewhere. The panel
+   * turns read-only at once and focus goes to its root, ahead of the Merge or
+   * Cancel merge control it removes; the refresh brings the tree, this
+   * conversation and the parent's up to date.
+   */
+  const handleMergedElsewhere = useCallback(async () => {
+    endMergeAction()
+    if (isMountedRef.current) {
+      reportMergeOutcome('already_merged')
+      panelRef.current?.focus()
+    }
+    await refreshAfterNodeIsMerged()
+  }, [endMergeAction, reportMergeOutcome, refreshAfterNodeIsMerged])
+
   const initiateNodeMergeMutation = trpc.initiateNodeMerge.useMutation({
-    onError: (error) => {
-      setMergeError(error.message === 'NODE_IS_MERGED' ? 'This node is already merged.' : 'Failed to initiate merge. Please try again.')
-    },
-    onSuccess: async () => {
-      setMergeError(null)
-      await invalidateAfterMergeAction()
-      setMergeCompletionMessage('Proposal ready')
-      if (mergeCompletionTimeoutRef.current !== null) {
-        clearTimeout(mergeCompletionTimeoutRef.current)
+    onError: async (error) => {
+      if (classifyMergeError(error.message) === 'node_is_merged') {
+        await handleMergedElsewhere()
+        return
       }
-      mergeCompletionTimeoutRef.current = setTimeout(() => {
-        setMergeCompletionMessage(null)
-        mergeCompletionTimeoutRef.current = null
-      }, 4000)
+      endMergeAction()
+      if (isMountedRef.current) {
+        reportMergeOutcome('generation_failed')
+      }
+      // L5: the proposal can exist although its status write failed; a refresh shows its card.
+      await invalidateMessagesByNode(utils.messagesByNode.invalidate, node.id)
     },
-    onSettled: () => {
-      setMergeStatusLabel(null)
+    onSuccess: async ({ proposalMessageId }) => {
+      await invalidateAfterMergeAction()
+      endMergeAction()
+      if (!isMountedRef.current) {
+        return
+      }
+      reportMergeOutcome('proposal_ready')
+      moveMergeFocusWhenReady(() => document.getElementById(mergeProposalCardId(proposalMessageId)))
     },
   })
 
   const cancelMergeMutation = trpc.cancelMerge.useMutation({
-    onError: () => {
-      setMergeError('Failed to cancel merge. Please try again.')
+    onError: async (error) => {
+      if (classifyMergeError(error.message) === 'node_is_merged') {
+        await handleMergedElsewhere()
+        return
+      }
+      endMergeAction()
+      // S14: Cancel merge stays, enabled again, and keeps focus.
+      if (isMountedRef.current) {
+        reportMergeOutcome('cancel_failed')
+      }
     },
     onSuccess: async () => {
-      setMergeError(null)
       await invalidateAfterMergeAction()
-    },
-    onSettled: () => {
-      setMergeStatusLabel(null)
+      endMergeAction()
+      if (!isMountedRef.current) {
+        return
+      }
+      reportMergeOutcome('cancelled')
+      moveMergeFocusWhenReady(() => mergeButtonRef.current)
     },
   })
 
   const startXRef = useRef(0)
   const startWidthRef = useRef(0)
-  // A11a review: the panel's root is the focus target when it opens from a
-  // node change made inside the previous panel (Back to parent, a new branch).
-  const panelRef = useRef<HTMLElement | null>(null)
   usePanelFocusRequest(node.id, panelRef)
   const conversationScrollRef = useRef<HTMLDivElement | null>(null)
   const conversationBottomAnchorRef = useRef<HTMLDivElement | null>(null)
@@ -238,11 +395,41 @@ export const NodeConversationPanel = ({
 
   const isMerged = node.status === 'Merged'
   const isRootNode = node.depth === 0
-  const hasPendingProposal = messages.some(
-    (m) => m.metadata?.eventType === STRUCTURAL_MESSAGE_TYPES.mergeProposal && isMergeProposalPending(parseMergeProposalMetadata(m.metadata)),
-  )
-  const isMergeInitiating = initiateNodeMergeMutation.isPending
-  const isMergeBlocked = isMerged || isMergeInitiating || hasPendingProposal
+  const proposalMetadata = messages
+    .filter((m) => m.metadata?.eventType === STRUCTURAL_MESSAGE_TYPES.mergeProposal)
+    .map((m) => parseMergeProposalMetadata(m.metadata))
+  const hasPendingProposal = proposalMetadata.some(isMergeProposalPending)
+  const mergeFlow = deriveMergeFlow({
+    isRoot: isRootNode,
+    isMerged,
+    hasBranchOrigin: Boolean(conversationView.branchEventMessage),
+    isLoadingMessages: conversation.isLoadingMessages,
+    isReplyInFlight: conversation.isSendingMessage || conversation.isGeneratingResponse,
+    proposal: hasPendingProposal ? 'pending' : proposalMetadata.some(isMergeProposalApproved) ? 'approved' : 'none',
+    inFlight: mergeInFlight,
+    lastOutcome: mergeError ?? mergeCompletionMessage,
+  })
+  const isReadOnly = isMerged || mergeError === 'already_merged'
+
+  const handleInitiateMerge = () => {
+    if (mergeFlow.merge.state !== 'enabled') {
+      return
+    }
+    beginMergeAction(MERGE_FLOW_TEXT.generating)
+    setMergeInFlight('initiate')
+    initiateNodeMergeMutation.mutate({ nodeId: node.id })
+  }
+
+  const handleCancelMerge = () => {
+    // S13: busy, so a repeat is refused here as well as in the header.
+    if (mergeFlow.cancel.state !== 'enabled') {
+      return
+    }
+    beginMergeAction(MERGE_FLOW_TEXT.cancelling)
+    setMergeInFlight('cancel')
+    cancelMergeMutation.mutate({ nodeId: node.id })
+  }
+
   const hasActiveStreamStatus =
     Boolean(streamStatusLabel) && !(streamStatusLabel?.startsWith('Error:') ?? false)
   const runtimeSummary = (() => {
@@ -438,19 +625,11 @@ export const NodeConversationPanel = ({
     }
   }, [node.id])
 
+  // The merge timer only ticks here; beginMergeAction starts it.
   useEffect(() => {
     if (!mergeStatusLabel) {
       return
     }
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- clears the prior completion message as this effect starts the merge timer; the two must not be visible together. Restructuring belongs to A11a's conversation-panel rework, not a lint pass.
-    setMergeCompletionMessage(null)
-    if (mergeCompletionTimeoutRef.current !== null) {
-      clearTimeout(mergeCompletionTimeoutRef.current)
-      mergeCompletionTimeoutRef.current = null
-    }
-    const now = Date.now()
-    setMergeTimerStartedAtMs(now)
-    setMergeTimerNowMs(now)
     const intervalId = window.setInterval(() => {
       setMergeTimerNowMs(Date.now())
     }, 1000)
@@ -493,12 +672,11 @@ export const NodeConversationPanel = ({
   }
 
   const sendConversationMessage = () => {
-    if (isMergeBlocked) {
-      if (isMerged) {
-        setSendBlockAlert('This node has been merged and is read-only.')
-      } else if (hasPendingProposal) {
-        setSendBlockAlert('A merge proposal is pending. Approve, edit, or reject it first.')
-      }
+    // A refusal the user caused, so it is the one assertive merge announcement.
+    if (mergeFlow.send.state === 'blocked') {
+      setSendBlockAlert(null)
+      setRefusedSendReason(mergeFlow.send.reason)
+      announceMerge(mergeFlow.send.reason, 'assertive')
       return
     }
 
@@ -507,6 +685,7 @@ export const NodeConversationPanel = ({
       return
     }
 
+    setRefusedSendReason(null)
     const didQueueSend = conversation.sendMessage(text)
     if (!didQueueSend) {
       if (!authUser?.id) {
@@ -577,22 +756,34 @@ export const NodeConversationPanel = ({
 
   type StatusSeverity = 'error' | 'merge' | 'info'
 
-  const activeStatusEntry: { message: string; severity: StatusSeverity } | null =
+  const refusedSendEntry =
+    refusedSendReason !== null && mergeFlow.send.state === 'blocked' && mergeFlow.send.reason === refusedSendReason
+      ? refusedSendReason
+      : null
+  // A request in flight shows its label and elapsed time; otherwise the last outcome.
+  const mergeStatusEntry = mergeStatusWithElapsed ?? mergeFlow.status?.text ?? null
+
+  // A11c: only stream and composer entries are live (`isLive`). Merge entries
+  // are announced through the merge regions instead, so the start label and
+  // its counter are never read out.
+  const activeStatusEntry: { message: string; severity: StatusSeverity; isLive: boolean } | null =
     sendBlockAlert
-      ? { message: sendBlockAlert, severity: 'error' }
-      : messageSendErrorEntry
-        ? { message: `Failed to send message: ${messageSendErrorEntry}`, severity: 'error' }
-        : mergeError
-          ? { message: mergeError, severity: 'error' }
-          : mergeStatusWithElapsed
-            ? { message: mergeStatusWithElapsed, severity: 'merge' }
-            : mergeCompletionMessage
-              ? { message: mergeCompletionMessage, severity: 'merge' }
-              : streamStatusWithElapsed
-                ? { message: streamStatusWithElapsed, severity: 'info' }
-                : isMerged
-                  ? { message: 'This branch has been merged. The conversation is read-only.', severity: 'merge' }
-                  : null
+      ? { message: sendBlockAlert, severity: 'error', isLive: true }
+      : refusedSendEntry
+        ? { message: refusedSendEntry, severity: 'error', isLive: false }
+        : messageSendErrorEntry
+          ? { message: `Failed to send message: ${messageSendErrorEntry}`, severity: 'error', isLive: true }
+          : mergeStatusEntry
+            ? {
+                message: mergeStatusEntry,
+                severity: mergeError === 'generation_failed' || mergeError === 'cancel_failed' ? 'error' : 'merge',
+                isLive: false,
+              }
+            : streamStatusWithElapsed
+              ? { message: streamStatusWithElapsed, severity: 'info', isLive: true }
+              : isMerged
+                ? { message: 'This branch has been merged. The conversation is read-only.', severity: 'merge', isLive: false }
+                : null
 
   const statusBarClass: Record<StatusSeverity, string> = {
     error: 'border-error-wash bg-error-tint text-error-strong',
@@ -640,17 +831,10 @@ export const NodeConversationPanel = ({
         isFullscreen={isFullscreen}
         onToggleFullScreen={onToggleFullScreen}
         onClose={onClose}
-        showMergeButton={!isRootNode && !isMerged}
-        isMergeInitiating={isMergeInitiating}
-        isProposalPending={hasPendingProposal}
-        onInitiateMerge={() => {
-          setMergeStatusLabel('Generating merge proposal')
-          initiateNodeMergeMutation.mutate({ nodeId: node.id })
-        }}
-        onCancelMerge={() => {
-          setMergeStatusLabel('Cancelling merge')
-          cancelMergeMutation.mutate({ nodeId: node.id })
-        }}
+        mergeFlow={mergeFlow}
+        mergeButtonRef={mergeButtonRef}
+        onInitiateMerge={handleInitiateMerge}
+        onCancelMerge={handleCancelMerge}
       />
       {parentNode ? (
         <BranchProvenanceBar
@@ -682,7 +866,7 @@ export const NodeConversationPanel = ({
       />
       {activeStatusEntry ? (
         <p
-          role="status"
+          role={activeStatusEntry.isLive ? 'status' : undefined}
           className={`m-0 shrink-0 border-t px-4 py-2 text-caption ${statusBarClass[activeStatusEntry.severity]}`}
         >
           {activeStatusEntry.message}
@@ -696,7 +880,7 @@ export const NodeConversationPanel = ({
           <p className="m-0 px-4 pb-2 text-caption text-text-muted">{runtimeSummary}</p>
         </details>
       ) : null}
-      {!isMerged ? (
+      {!isReadOnly ? (
         <ConversationComposer
           conversationModel={conversationModel}
           setConversationModel={setConversationModel}
@@ -708,6 +892,15 @@ export const NodeConversationPanel = ({
           conversationInputRef={conversationInputRef}
         />
       ) : null}
+      {/* A11c: mounted with the panel and empty until a merge announcement.
+          `alert` is the assertive live role; a bare `aria-live` element may
+          not carry a label (axe aria-prohibited-attr). */}
+      <div role="status" aria-label="Merge updates" className="sr-only">
+        {mergeAnnouncements.polite}
+      </div>
+      <div role="alert" aria-label="Merge alerts" className="sr-only">
+        {mergeAnnouncements.assertive}
+      </div>
     </aside>
   )
 }
