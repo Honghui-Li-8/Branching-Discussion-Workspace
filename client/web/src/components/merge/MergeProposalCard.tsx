@@ -152,8 +152,8 @@ export const MergeProposalCard = ({
       }
       reportFailure('approve', 'approve')
     },
-    onSuccess: async () => {
-      await review.onApproved()
+    onSuccess: async ({ parentMessageId }) => {
+      await review.onApproved(parentMessageId)
     },
     onSettled: () => {
       onMergeActionSettled?.(actionTokenRef.current)

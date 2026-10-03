@@ -29,9 +29,13 @@ import {
   INHERITED_PENDING_TEXT,
   INHERITED_PROPOSAL_BRANCH,
   MERGED_BRANCH,
+  MERGED_PARENT_BRANCH,
+  NESTED_BRANCH,
   ROOT_REPLY_TEXT,
   ROOT_TITLE,
   SEEDED_BRANCH,
+  SUB_BRANCH_REPLY_TEXT,
+  SUB_BRANCH_TITLE,
   createMergeBackend,
   deterministicConclusion,
   type MergeFixture,
@@ -653,11 +657,10 @@ describe('merge-loop seam (A11c)', () => {
 
       held.resolve()
 
-      // Until A11b/3 opens the parent: the branch refreshes to Merged and read-only, focus on the panel.
+      // S17: approved, so the parent opens with focus ("resume (A11b)" below looks closer).
       expect(await findBranchWithStatus('Merged')).toBe(branchCard())
-      await waitFor(() => expect(within(panel()).getByText('Merged — conclusion approved')).toBeTruthy())
-      expect(document.activeElement).toBe(panel())
-      expect(within(panel()).queryByRole('textbox', { name: 'Message' })).toBeNull()
+      await waitFor(() => expect(within(panel()).getByText('Just brought back')).toBeTruthy())
+      await waitFor(() => expect(document.activeElement).toBe(panel()))
       expect(callsTo(calls, 'approveMerge')).toBe(1)
       expect(callsTo(calls, 'cancelMerge')).toBe(0)
       await settled()
@@ -799,6 +802,7 @@ describe('merge-loop seam (A11c)', () => {
       await settled()
       // Still the branch's panel: approve's merge event id is unknown, so nothing opens the parent.
       expect(within(panel()).getAllByText(BRANCH_REPLY_TEXT)).not.toHaveLength(0)
+      expect(screen.getByRole('status', { name: 'Workspace updates' }).textContent).toBe('')
       expect(await seriousViolations(container)).toHaveLength(0)
     })
 
@@ -921,6 +925,213 @@ describe('merge-loop seam (A11c)', () => {
       expect(within(history).queryByRole('group', { name: 'Merge proposal' })).toBeNull()
       expect(within(panel()).queryByRole('button', { name: APPROVE })).toBeNull()
       expect(await seriousViolations(container)).toHaveLength(0)
+    })
+  })
+
+  describe('resume (A11b)', () => {
+    const ARRIVAL = 'Just brought back'
+    const workspaceRegion = () => screen.getByRole('status', { name: 'Workspace updates' })
+    const treeItem = (title: string) => within(treeRegion()).getByRole('treeitem', { name: title })
+    const conversationPanels = () => screen.queryAllByRole('complementary', { name: 'Conversation' })
+    const scrollIntoView = () => Element.prototype.scrollIntoView as jest.Mock
+    /** Lets every animation frame already asked for run: the panel's re-pin, then the arrival scroll. */
+    const flushFrames = () =>
+      act(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+    /** The element the thread was last scrolled to, and how. */
+    const lastScroll = () => {
+      const { contexts, calls } = scrollIntoView().mock
+      return { target: contexts[contexts.length - 1], options: calls[calls.length - 1]?.[0] }
+    }
+    /** The marked merge event: the block that holds the arrival label. */
+    const arrivalEvent = () => within(panel()).getByText(ARRIVAL).parentElement
+    /** Waits for the mark in whichever panel is open by then (the branch's panel goes on resume). */
+    const findArrival = () => waitFor(() => within(panel()).getByText(ARRIVAL))
+
+    // Resize callbacks are kept, so a case can fire them the way a browser does after a layout change.
+    let resizeCallbacks: Array<() => void> = []
+    const originalObserver = Object.getOwnPropertyDescriptor(globalThis, 'ResizeObserver')
+    beforeEach(() => {
+      resizeCallbacks = []
+      class RecordingResizeObserver {
+        constructor(callback: () => void) {
+          resizeCallbacks.push(callback)
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      }
+      Object.defineProperty(globalThis, 'ResizeObserver', { value: RecordingResizeObserver, configurable: true })
+      scrollIntoView().mockClear()
+    })
+    afterEach(() => {
+      if (originalObserver) Object.defineProperty(globalThis, 'ResizeObserver', originalObserver)
+    })
+
+    /** Opens the branch of the branch and proposes its merge; returns the card. */
+    const proposeSubBranch = async (loop: ReturnType<typeof renderLoop>) => {
+      await loop.openNode(SUB_BRANCH_TITLE, SUB_BRANCH_REPLY_TEXT)
+      await waitFor(() => expect(within(panel()).getByRole('button', { name: MERGE }).hasAttribute('aria-disabled')).toBe(false))
+      fireEvent.click(within(panel()).getByRole('button', { name: MERGE }))
+      const card = await findProposalCard()
+      await loop.settled()
+      return card
+    }
+
+    it('S17: approving opens the parent, focused, with the merge event marked and in view', async () => {
+      const { container, calls, proposeMerge, settled } = renderLoop(APP_BRANCH)
+      const card = await proposeMerge()
+      expect(workspaceRegion().textContent).toBe('')
+
+      fireEvent.click(within(card).getByRole('button', { name: APPROVE }))
+
+      // The parent's panel opens and the branch's closes.
+      await waitFor(() => expect(treeItem(ROOT_TITLE).getAttribute('aria-selected')).toBe('true'))
+      expect(treeItem(BRANCH_TITLE).getAttribute('aria-selected')).not.toBe('true')
+      expect(conversationPanels()).toHaveLength(1)
+      expect(within(panel()).getByRole('heading', { name: ROOT_TITLE })).toBeTruthy()
+      expect(within(panel()).queryByRole('button', { name: APPROVE })).toBeNull()
+      // Focus is in the parent's panel.
+      await waitFor(() => expect(document.activeElement).toBe(panel()))
+      // The merge event is marked as the arrival point: label text, not colour alone.
+      expect(await findArrival()).toBeTruthy()
+      expect(arrivalEvent()?.textContent).toContain(`Merged from: ${BRANCH_TITLE}`)
+      expect(arrivalEvent()?.textContent).toContain(CONCLUSION)
+      // It is the last thing scrolled to, after the re-pin frame, and the jump is instant.
+      await flushFrames()
+      expect(lastScroll()).toEqual({ target: arrivalEvent(), options: { block: 'start', behavior: 'auto' } })
+      // The tree shows the branch Merged.
+      expect(await findBranchWithStatus('Merged')).toBe(branchCard())
+      // The arrival is announced from the tree-level region, outside both the tree and the panel.
+      await waitFor(() => expect(workspaceRegion().textContent).toBe(`Brought back into ${ROOT_TITLE}`))
+      expect(panel().contains(workspaceRegion())).toBe(false)
+      expect(screen.getByRole('tree').contains(workspaceRegion())).toBe(false)
+      // Resume sends nothing and fills nothing in.
+      expect(callsTo(calls, 'conversationSend')).toBe(0)
+      expect(within(panel()).getByRole<HTMLTextAreaElement>('textbox', { name: 'Message' }).value).toBe('')
+      await settled()
+      expect(await seriousViolations(container)).toHaveLength(0)
+    })
+
+    it('S17: the arrival scroll outranks pin-to-bottom, even after a resize', async () => {
+      const { proposeMerge, settled } = renderLoop(APP_BRANCH)
+      const card = await proposeMerge()
+      fireEvent.click(within(card).getByRole('button', { name: APPROVE }))
+      await findArrival()
+      await settled()
+      await flushFrames()
+
+      act(() => {
+        for (const callback of resizeCallbacks) callback()
+      })
+      await flushFrames()
+
+      expect(lastScroll().target).toBe(arrivalEvent())
+    })
+
+    it('S17: the mark lasts while the parent is open and goes once another node opens', async () => {
+      const { openNode, proposeMerge } = renderLoop(APP_BRANCH)
+      const card = await proposeMerge()
+      fireEvent.click(within(card).getByRole('button', { name: APPROVE }))
+      await findArrival()
+
+      await openNode(BRANCH_TITLE, BRANCH_REPLY_TEXT)
+      await openNode(ROOT_TITLE, ROOT_REPLY_TEXT)
+
+      expect(within(panel()).getByText(`↩ Merged from: ${BRANCH_TITLE}`)).toBeTruthy()
+      expect(within(panel()).queryByText(ARRIVAL)).toBeNull()
+    })
+
+    it('M4: approving a branch of a merged node arrives in the read-only parent, with no composer', async () => {
+      const loop = renderLoop(MERGED_PARENT_BRANCH)
+      const card = await proposeSubBranch(loop)
+
+      fireEvent.click(within(card).getByRole('button', { name: APPROVE }))
+
+      await waitFor(() => expect(treeItem(BRANCH_TITLE).getAttribute('aria-selected')).toBe('true'))
+      await waitFor(() => expect(document.activeElement).toBe(panel()))
+      expect(await findArrival()).toBeTruthy()
+      expect(arrivalEvent()?.textContent).toContain(`Merged from: ${SUB_BRANCH_TITLE}`)
+      await flushFrames()
+      expect(lastScroll().target).toBe(arrivalEvent())
+      expect(within(panel()).queryByRole('textbox', { name: 'Message' })).toBeNull()
+      expect(await within(treeRegion()).findByRole('treeitem', { name: SUB_BRANCH_TITLE, description: 'Merged' })).toBeTruthy()
+      await waitFor(() => expect(workspaceRegion().textContent).toBe(`Brought back into ${BRANCH_TITLE}`))
+      await loop.settled()
+      expect(await seriousViolations(loop.container)).toHaveLength(0)
+    })
+
+    it('M3: a held approve that lands after the user went Back to parent pulls nothing, and is announced', async () => {
+      const { container, backend, proposeMerge, settled } = renderLoop(APP_BRANCH)
+      const card = await proposeMerge()
+      const held = backend.hold('approveMerge')
+      fireEvent.click(within(card).getByRole('button', { name: APPROVE }))
+      await within(card).findByRole('button', { name: 'Approving…', busy: true })
+
+      fireEvent.click(within(panel()).getByRole('button', { name: 'Back to parent' }))
+      await waitFor(() => expect(document.activeElement).toBe(panel()))
+      const rootPanel = panel()
+      const composer = within(rootPanel).getByRole('textbox', { name: 'Message' })
+      composer.focus()
+
+      held.resolve()
+
+      // The approval still lands: the tree, and the parent's thread on refresh.
+      expect(await findBranchWithStatus('Merged')).toBe(branchCard())
+      expect(await within(rootPanel).findByText(`↩ Merged from: ${BRANCH_TITLE}`)).toBeTruthy()
+      await waitFor(() => expect(workspaceRegion().textContent).toBe(`Brought back into ${ROOT_TITLE}`))
+      await settled()
+      expect(panel()).toBe(rootPanel)
+      expect(document.activeElement).toBe(composer)
+      expect(within(panel()).queryByText(ARRIVAL)).toBeNull()
+      expect(politeRegion().textContent).toBe('')
+      expect(await seriousViolations(container)).toHaveLength(0)
+    })
+
+    it('M3: a held approve that lands after the panel was closed does not reopen it', async () => {
+      const { container, backend, proposeMerge, settled, store } = renderLoop(APP_BRANCH)
+      const card = await proposeMerge()
+      const held = backend.hold('approveMerge')
+      fireEvent.click(within(card).getByRole('button', { name: APPROVE }))
+      await within(card).findByRole('button', { name: 'Approving…', busy: true })
+
+      fireEvent.click(within(panel()).getByRole('button', { name: 'Close conversation' }))
+      expect(conversationPanels()).toHaveLength(0)
+
+      held.resolve()
+
+      expect(await findBranchWithStatus('Merged')).toBe(branchCard())
+      await waitFor(() => expect(workspaceRegion().textContent).toBe(`Brought back into ${ROOT_TITLE}`))
+      await settled()
+      expect(conversationPanels()).toHaveLength(0)
+      expect(store.getState().appShell.openNodeId).toBeNull()
+      expect(await seriousViolations(container)).toHaveLength(0)
+    })
+
+    it('S17 fallback: with the parent gone from the tree, the merged branch stays open and says so', async () => {
+      const loop = renderLoop(NESTED_BRANCH)
+      const card = await proposeSubBranch(loop)
+      const held = loop.backend.hold('approveMerge')
+      fireEvent.click(within(card).getByRole('button', { name: APPROVE }))
+      await within(card).findByRole('button', { name: 'Approving…', busy: true })
+      // The branch it came from is deleted elsewhere: the tree now draws the sub-branch under the root.
+      loop.backend.state.nodes = loop.backend.state.nodes.filter((node) => node.id !== BRANCH_ID)
+      await act(() => loop.queryClient.invalidateQueries())
+      await waitFor(() => expect(within(treeRegion()).queryByRole('treeitem', { name: BRANCH_TITLE })).toBeNull())
+      const subPanel = panel()
+
+      held.resolve()
+
+      await waitFor(() => expect(politeRegion().textContent).toBe("Merged. The parent couldn't be opened from here."))
+      expectStatusLine("Merged. The parent couldn't be opened from here.")
+      expect(panel()).toBe(subPanel)
+      expect(document.activeElement).toBe(subPanel)
+      expect(treeItem(SUB_BRANCH_TITLE).getAttribute('aria-selected')).toBe('true')
+      expect(await within(treeRegion()).findByRole('treeitem', { name: SUB_BRANCH_TITLE, description: 'Merged' })).toBeTruthy()
+      expect(within(panel()).queryByRole('textbox', { name: 'Message' })).toBeNull()
+      await loop.settled()
+      expect(within(panel()).getByText('Merged — conclusion approved')).toBeTruthy()
+      expect(workspaceRegion().textContent).toBe('')
+      expect(await seriousViolations(loop.container)).toHaveLength(0)
     })
   })
 

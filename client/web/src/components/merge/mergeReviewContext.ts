@@ -18,7 +18,8 @@ export type MergeReview = {
   onProposalChanged: () => Promise<void>
   /** S8 after a revision: the new proposal, for focus and "Proposal ready". */
   onRevised: (proposalMessageId: string) => Promise<void>
-  onApproved: () => Promise<void>
+  /** Approved: the merge event written to the parent, which resume marks (S17). */
+  onApproved: (parentMessageId: string) => Promise<void>
 }
 
 const NO_REVIEW: MergeReview = {

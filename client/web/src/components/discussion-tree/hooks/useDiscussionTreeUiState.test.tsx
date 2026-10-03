@@ -379,3 +379,127 @@ describe('panel focus request (A11a review)', () => {
     expect(result.current.panelFocusRequestNodeId).toBeNull()
   })
 })
+
+describe('resume after an approved merge (A11b)', () => {
+  const request = {
+    childNodeId: 'child',
+    parentNodeId: 'parent',
+    mergeEventMessageId: 'merge-event',
+    branchTitle: 'Annual plans',
+  }
+  const everyNode = () => true
+
+  it('opens the parent, marks the merge event and asks the parent’s panel to take focus', () => {
+    const { result, store } = renderUiState()
+    act(() => result.current.openConversation('child'))
+
+    let outcome: string | null = null
+    act(() => {
+      outcome = result.current.resumeAfterMerge(request, everyNode)
+    })
+
+    expect(outcome).toBe('resumed')
+    expect(store.getState().appShell.openNodeId).toBe('parent')
+    expect(result.current.conversationNodeId).toBe('parent')
+    expect(result.current.panelFocusRequestNodeId).toBe('parent')
+    expect(result.current.mergeArrival).toEqual({
+      parentNodeId: 'parent',
+      mergeEventMessageId: 'merge-event',
+      branchTitle: 'Annual plans',
+    })
+  })
+
+  it('the arrival is kept while the parent is open and dropped once another node opens', () => {
+    const { result, store } = renderUiState()
+    act(() => result.current.openConversation('child'))
+    act(() => {
+      result.current.resumeAfterMerge(request, everyNode)
+    })
+
+    act(() => result.current.consumePanelFocusRequest())
+    act(() => result.current.openConversation('parent'))
+    expect(result.current.mergeArrival?.mergeEventMessageId).toBe('merge-event')
+
+    act(() => {
+      store.dispatch(setOpenNodeId('child'))
+    })
+    expect(result.current.mergeArrival).toBeNull()
+
+    // Coming back to the parent does not bring the mark back.
+    act(() => result.current.openConversation('parent'))
+    expect(result.current.mergeArrival).toBeNull()
+  })
+
+  it('closing the conversation drops the arrival', () => {
+    const { result } = renderUiState()
+    act(() => result.current.openConversation('child'))
+    act(() => {
+      result.current.resumeAfterMerge(request, everyNode)
+    })
+
+    act(() => result.current.closeConversation())
+
+    expect(result.current.mergeArrival).toBeNull()
+  })
+
+  it('stays put when the branch is no longer the open node (review M3)', () => {
+    for (const elsewhere of ['parent', 'other', null]) {
+      const { result, store, unmount } = renderUiState()
+      act(() => result.current.openConversation('child'))
+      act(() => {
+        store.dispatch(setOpenNodeId(elsewhere))
+      })
+
+      let outcome: string | null = null
+      act(() => {
+        outcome = result.current.resumeAfterMerge(request, everyNode)
+      })
+
+      expect(outcome).toBe('stayed')
+      expect(store.getState().appShell.openNodeId).toBe(elsewhere)
+      expect(result.current.mergeArrival).toBeNull()
+      expect(result.current.panelFocusRequestNodeId).toBeNull()
+      unmount()
+    }
+  })
+
+  it('stays on the branch when its parent is not in the tree, or not known', () => {
+    for (const parentNodeId of ['parent', null]) {
+      const { result, store, unmount } = renderUiState()
+      act(() => result.current.openConversation('child'))
+
+      let outcome: string | null = null
+      act(() => {
+        outcome = result.current.resumeAfterMerge({ ...request, parentNodeId }, (nodeId) => nodeId !== 'parent')
+      })
+
+      expect(outcome).toBe('no-parent')
+      expect(store.getState().appShell.openNodeId).toBe('child')
+      expect(result.current.mergeArrival).toBeNull()
+      expect(result.current.panelFocusRequestNodeId).toBeNull()
+      unmount()
+    }
+  })
+
+  it('a tree announcement is written on the next frame, emptied first so a repeat is spoken again', () => {
+    jest.useFakeTimers()
+    try {
+      const { result } = renderUiState()
+      act(() => result.current.announceInTree('Brought back into Pricing strategy'))
+      expect(result.current.treeAnnouncement).toBe('')
+      act(() => {
+        jest.advanceTimersByTime(20)
+      })
+      expect(result.current.treeAnnouncement).toBe('Brought back into Pricing strategy')
+
+      act(() => result.current.announceInTree('Brought back into Pricing strategy'))
+      expect(result.current.treeAnnouncement).toBe('')
+      act(() => {
+        jest.advanceTimersByTime(20)
+      })
+      expect(result.current.treeAnnouncement).toBe('Brought back into Pricing strategy')
+    } finally {
+      jest.useRealTimers()
+    }
+  })
+})

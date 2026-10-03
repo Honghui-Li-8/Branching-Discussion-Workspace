@@ -172,6 +172,16 @@ const MATRIX: Array<[string, Partial<MergeFlowInput>, MergeFlow]> = [
     { merge: absent, cancel: absent, card: noCard, status: polite(T.alreadyMerged), send: blocked(T.sendBlockedMerged) },
   ],
   [
+    'S17 fallback: approved with no parent to open (before the node list refreshes)',
+    { proposal: 'approved', lastOutcome: 'parent_missing' },
+    { merge: absent, cancel: absent, card: noCard, status: polite(T.parentMissing), send: blocked(T.sendBlockedMerged) },
+  ],
+  [
+    'S17 fallback: approved with no parent to open (after it refreshes)',
+    { isMerged: true, proposal: 'approved', lastOutcome: 'parent_missing' },
+    { merge: absent, cancel: absent, card: noCard, status: polite(T.parentMissing), send: blocked(T.sendBlockedMerged) },
+  ],
+  [
     'S18 merged',
     { isMerged: true, proposal: 'approved' },
     { merge: absent, cancel: absent, card: noCard, status: null, send: blocked(T.sendBlockedMerged) },

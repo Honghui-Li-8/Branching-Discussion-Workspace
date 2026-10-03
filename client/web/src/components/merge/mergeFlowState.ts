@@ -21,6 +21,8 @@ export type MergeOutcome =
   | 'cancel_failed'
   | 'already_merged'
   | 'proposal_changed'
+  /** S17's fallback: approved, but the parent is not in the tree, so the branch stays open. */
+  | 'parent_missing'
 
 export type MergeFlowInput = {
   isRoot: boolean
@@ -111,6 +113,8 @@ export const MERGE_FLOW_TEXT = {
   emptyRevision: 'Write what should be changed first.',
   approveFailed: "Couldn't approve. Try again.",
   reviseFailed: "Couldn't revise. Try again.",
+  // A11b: resume (S17).
+  parentMissing: "Merged. The parent couldn't be opened from here.",
 } as const
 
 /** What the panel shows and announces (politely) for each outcome. */
@@ -121,13 +125,20 @@ export const MERGE_OUTCOME_TEXT: Record<MergeOutcome, string> = {
   cancel_failed: MERGE_FLOW_TEXT.cancelFailed,
   already_merged: MERGE_FLOW_TEXT.alreadyMerged,
   proposal_changed: MERGE_FLOW_TEXT.proposalChanged,
+  parent_missing: MERGE_FLOW_TEXT.parentMissing,
 }
 
 const ABSENT: MergeControl = { state: 'absent' }
 const ENABLED: MergeControl = { state: 'enabled' }
 
-/** Merged as far as this panel knows: by the node list, or by a `NODE_IS_MERGED` the node list has not caught up with (S16). */
-const isReadOnly = (input: MergeFlowInput) => input.isMerged || input.lastOutcome === 'already_merged'
+/**
+ * Merged as far as this panel knows: by the node list, or by an outcome the
+ * node list has not caught up with — `NODE_IS_MERGED` (S16) or this panel's
+ * own approval with no parent to open (S17's fallback).
+ */
+export const isMergedOutcome = (outcome: MergeOutcome | null) =>
+  outcome === 'already_merged' || outcome === 'parent_missing'
+const isReadOnly = (input: MergeFlowInput) => input.isMerged || isMergedOutcome(input.lastOutcome)
 
 const deriveMergeControl = (input: MergeFlowInput): MergeControl => {
   // S1: a control that can never act is noise.

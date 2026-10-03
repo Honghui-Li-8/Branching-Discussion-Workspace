@@ -220,6 +220,9 @@ describe('branch provenance bar', () => {
           requestPanelFocus,
           panelFocusRequestNodeId: null,
           panelFocusRequestConsumed: () => {},
+          resumeAfterMerge: () => 'no-parent',
+          mergeArrival: null,
+          announceInTree: () => {},
         }}
       >
         <BranchProvenanceBar parentId={PARENT_ID} parentTitle={PARENT_TITLE} sourceLabel={SOURCE_LABEL} />
