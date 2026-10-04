@@ -77,17 +77,6 @@ import {
   toTree,
 } from './support/reflow'
 
-// ---------------------------------------------------------------------------
-// Known-failure markers (spec §1): each names its record row in
-// docs/mvp-1.5/A12-responsive-sweep-record.md and the sizes where it fails.
-// ---------------------------------------------------------------------------
-
-const M1_MARKERS = {
-  containment: () => test.fail(true, 'A12 record R-05: the follow-up menu runs past the panel under the keyboard'),
-  click: () => test.fail(true, 'A12 record R-06: Branch is off screen in the follow-up menu under the keyboard'),
-  keyboard: () => test.fail(true, 'A12 record R-06: Branch is off screen in the follow-up menu under the keyboard'),
-}
-
 const FOLLOWUP_PLACEHOLDER = 'Ask a follow-up question to explore this further…'
 const M1_FOLLOWUP = 'What would usage tiers look like?'
 
@@ -472,6 +461,7 @@ const openTreeMenu = async (page: Page, tree: Locator, menu: TreeMenu, card: Tre
 const closeTreeMenu = async (page: Page, open: Locator) => {
   await page.keyboard.press('Escape')
   await expect(open).toHaveCount(0)
+  await expectFocusNotOnBody(page, 'tree menu closed by Escape')
 }
 
 /**
@@ -849,7 +839,6 @@ test.describe('responsive sweep — follow-up menu under the soft keyboard (A12a
   test('844 × 390 → 844 × 200: the open menu stays inside the panel’s visible part', async ({ page }) => {
     const { panel } = await openFollowupUnderKeyboard(page)
     const menu = await followupMenuOf(page)
-    M1_MARKERS.containment()
     await expectOverlayInViewport(menu, 'follow-up menu, keyboard open', panel, { timeout: 1500 })
   })
 
@@ -861,8 +850,6 @@ test.describe('responsive sweep — follow-up menu under the soft keyboard (A12a
         await page.keyboard.press('Tab')
         await expect(branch).toBeFocused()
       }
-      // Declared once the state is reached (A12 review M2): a broken setup fails unexpectedly.
-      M1_MARKERS[by]()
       await expect(branch, 'Branch is wholly in the viewport').toBeInViewport({ ratio: 1, timeout: 1500 })
       expect(await isHitAtCentre(branch), 'Branch is the control at its centre').toBe(true)
       if (by === 'click') await branch.click({ timeout: 2000 })

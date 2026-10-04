@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties, MouseEvent, RefObject } from 'react'
 import { ICONS } from '../../lib/icons'
+import { boxHeight, visibleBox } from '../../lib/visibleBox'
 
 // ── Hardcoded suggestions (placeholder — replace with computed suggestions) ──
 const BRANCH_SUGGESTIONS = [
@@ -206,10 +207,22 @@ const POPUP_SHIFT_PADDING_PX = 10
 
 /**
  * The tallest the menu may be and still show whole: the height of the box that
- * clips it (the scrolling message list, within the viewport) less the popup's
- * shift padding. A menu taller than the box less both paddings is shifted to
- * the top padding, so one padding is what it gives up. `null` (no clamp) when
- * there is no space to measure.
+ * clips the popup, less the popup's shift padding. A menu taller than the box
+ * less both paddings is shifted to the top padding, so one padding is what it
+ * gives up. `null` (no clamp) when there is no space to measure.
+ *
+ * The box is the one floating-ui's `shift` clamps against (`getClippingRect`
+ * with `boundary: 'clippingAncestors'`, `rootBoundary: 'viewport'`): every
+ * clipping ancestor of the popup (`.r6o-popup`, the menu's parent) within the
+ * viewport — measured by `visibleBox`, not the library, which this package does
+ * not depend on directly. The copy that runs is the annotator's nested
+ * `@floating-ui/core` 1.7.5 (`shift({ padding: 10 })`); an upgrade that dedupes
+ * to the root copy (1.8.0) clamps the same way. A12c (R-05/R-06, A12a review
+ * M1): in A12a's one-column fallback the message list grows to its content, so
+ * its own height overstates the room; the visible part of the panel is the box.
+ * That box moves as the panel scrolls and as the keyboard opens, so it is
+ * re-measured on any scroll, on visual-viewport scroll and resize, and when a
+ * clipping ancestor resizes.
  */
 const useFitHeight = (ref: RefObject<HTMLElement | null>): number | null => {
   const [fitHeight, setFitHeight] = useState<number | null>(null)
@@ -217,22 +230,28 @@ const useFitHeight = (ref: RefObject<HTMLElement | null>): number | null => {
   useLayoutEffect(() => {
     const menu = ref.current
     if (!menu) return
-    let clip = menu.parentElement
-    while (clip && !/^(auto|scroll)$/.test(getComputedStyle(clip).overflowY)) clip = clip.parentElement
+    const popup = menu.parentElement ?? menu
     const measure = () => {
-      const viewport = window.visualViewport?.height ?? window.innerHeight
-      const space = Math.min(clip ? clip.clientHeight : viewport, viewport) - POPUP_SHIFT_PADDING_PX
+      const space = boxHeight(visibleBox(popup)) - POPUP_SHIFT_PADDING_PX
       setFitHeight(space > 0 ? space : null)
     }
     measure()
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
-    if (clip) observer?.observe(clip)
+    for (let el = popup.parentElement; el && el !== document.body; el = el.parentElement) {
+      const style = getComputedStyle(el)
+      if (/auto|scroll|hidden|clip/.test(`${style.overflow} ${style.overflowX} ${style.overflowY}`)) observer?.observe(el)
+    }
     window.visualViewport?.addEventListener('resize', measure)
+    window.visualViewport?.addEventListener('scroll', measure)
     window.addEventListener('resize', measure)
+    // Capture: element scrolls do not bubble.
+    window.addEventListener('scroll', measure, true)
     return () => {
       observer?.disconnect()
       window.visualViewport?.removeEventListener('resize', measure)
+      window.visualViewport?.removeEventListener('scroll', measure)
       window.removeEventListener('resize', measure)
+      window.removeEventListener('scroll', measure, true)
     }
   }, [ref])
 
@@ -335,12 +354,14 @@ export const AssistantSelectionMenu = ({
   // Its height is capped at the space it can show in (`useFitHeight`): in a
   // short list (844 × 390) it scrolls inside, so the follow-up box and Branch
   // are never clipped, and focus scrolls them into view. Where it fits, the cap
-  // is above its height and nothing changes.
+  // is above its height and nothing changes. A scroll inside it stops at its
+  // ends (`overscroll-contain`, A12a review L2): it does not chain to the list
+  // or panel behind it, which would move the reply the popup is placed over.
   return (
     <div
       data-followup-menu=""
       ref={menuRef}
-      className="relative w-[calc(100cqi-1.25rem)] min-w-0 max-w-prose overflow-x-hidden overflow-y-auto rounded-lg border border-border-strong bg-bg-default shadow-overlay"
+      className="relative w-[calc(100cqi-1.25rem)] min-w-0 max-w-prose overflow-x-hidden overflow-y-auto overscroll-contain rounded-lg border border-border-strong bg-bg-default shadow-overlay"
       style={fitHeight === null ? undefined : { maxHeight: `${fitHeight}px` }}
     >
       {/* × — dismiss only, no deletion (deletion is 5 s long-press on Branch) */}
