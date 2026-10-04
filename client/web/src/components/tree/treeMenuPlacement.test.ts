@@ -1,4 +1,4 @@
-import { placeTreeMenu, type Box } from './treeMenuPlacement'
+import { isMenuDisplacedBy, placeTreeMenu, type Box } from './treeMenuPlacement'
 
 // Geometry as the tree lays it out at the default root size (16px): a card is
 // 15rem (240px) wide at x = 3rem (48px) for the root. The Options trigger sits
@@ -103,7 +103,35 @@ describe('placeTreeMenu', () => {
     expect(placement).toEqual({ side: 'below', left: bounds.left + GAP, top: chip.bottom + GAP, maxHeight: 200 - GAP - (chip.bottom + GAP) })
   })
 
+  test('a menu wider than the region (large text at 360) is capped to the room and placed inside it (A12c review L6)', () => {
+    const bounds = box(0, 56, 360, 744)
+    // w-64 at a 24px root font: 384px, wider than the 352px between the region's insets.
+    const placement = placeTreeMenu({ trigger: rootFoldedChip, menu: { width: 384, height: 264 }, bounds, gap: GAP, align: 'center' })
+    expect(placement).toEqual({ side: 'below', left: bounds.left + GAP, top: rootFoldedChip.bottom + GAP, maxWidth: 360 - 2 * GAP })
+    expect(placement!.left + placement!.maxWidth!).toBeLessThanOrEqual(bounds.right)
+  })
+
   test('no measurable region (no layout, as in jsdom): no placement, the menu keeps its default side', () => {
     expect(placeTreeMenu({ trigger: box(0, 0, 0, 0), menu: { width: 0, height: 0 }, bounds: box(0, 0, 0, 0), gap: GAP, align: 'start' })).toBeNull()
+  })
+})
+
+describe('isMenuDisplacedBy (A12c review M1)', () => {
+  // A menu is placed once, at open, inside the box it measured then.
+  test.each([
+    ['a phone rotated, landscape to portrait', { width: 844, height: 390 }, { width: 390, height: 844 }],
+    ['a window narrowed beside the docked panel', { width: 1440, height: 900 }, { width: 1024, height: 900 }],
+    ['a window widened', { width: 1024, height: 900 }, { width: 1440, height: 900 }],
+    ['a window made shorter (the soft keyboard opening)', { width: 390, height: 844 }, { width: 390, height: 400 }],
+  ])('%s: displaced', (_change, before, after) => {
+    expect(isMenuDisplacedBy(before, after)).toBe(true)
+  })
+
+  test.each([
+    ['no change (the observer’s first report)', { width: 390, height: 844 }, { width: 390, height: 844 }],
+    ['a sub-pixel change', { width: 390, height: 844 }, { width: 390.4, height: 843.6 }],
+    ['taller only (the soft keyboard leaving as focus moves into the menu)', { width: 390, height: 400 }, { width: 390, height: 844 }],
+  ])('%s: not displaced', (_change, before, after) => {
+    expect(isMenuDisplacedBy(before, after)).toBe(false)
   })
 })

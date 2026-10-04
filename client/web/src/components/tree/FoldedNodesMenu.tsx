@@ -24,7 +24,8 @@ type FoldedNodesMenuProps = {
  * It is the only way back to folded Closed and Deferred nodes, so it opens
  * where the tree region shows it whole (A12c, `useTreeMenuPlacement`): beside
  * the chip on the side with room, else below or above it, centred on the chip
- * and shifted inside, with its height capped on a short region.
+ * and shifted inside, with its height capped on a short region. It is placed
+ * once, at open: a resize that would leave it misplaced closes it as Escape does.
  */
 export const FoldedNodesMenu = ({
   isOpen,
@@ -35,7 +36,20 @@ export const FoldedNodesMenu = ({
 }: FoldedNodesMenuProps) => {
   const menuRef = useRef<HTMLDivElement | null>(null)
   const firstItemRef = useRef<HTMLButtonElement | null>(null)
-  const placement = useTreeMenuPlacement({ isOpen, menuRef, triggerRef, align: 'center' })
+  // A resize that displaces the open menu closes it as Escape does (A12c review M1).
+  const placement = useTreeMenuPlacement({
+    isOpen,
+    menuRef,
+    triggerRef,
+    align: 'center',
+    onDisplaced: () => {
+      const focused = document.activeElement
+      onClose()
+      if (!focused || focused === document.body || focused === triggerRef.current || menuRef.current?.contains(focused)) {
+        triggerRef.current?.focus()
+      }
+    },
+  })
 
   useEffect(() => {
     if (!isOpen) {

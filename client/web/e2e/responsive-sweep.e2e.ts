@@ -759,6 +759,127 @@ test.describe('responsive sweep — signed-in states', () => {
 })
 
 // ---------------------------------------------------------------------------
+// A12c review M1: a tree menu open across a resize. The menus are placed once,
+// at open, so a size change that keeps the layout mode closes them, focus back
+// on the trigger as Escape does; a taller viewport alone (the soft keyboard
+// leaving) only enlarges the box the menu was placed in, and leaves it open.
+// ---------------------------------------------------------------------------
+
+/** The card a resize case opens each menu on: the "N+" on the root (the review's case), Options where Fold takes focus. */
+const RESIZE_CARD: Record<TreeMenu['row'], TreeMenu['cards'][number]> = {
+  S8: { which: 'edge', title: LONG_NODE_TITLE },
+  S9: { which: 'root', title: 'Pricing strategy' },
+}
+
+const RESIZES = [
+  { label: 'a phone rotated, landscape to portrait', from: { width: 844, height: 390 }, to: { width: 390, height: 844 } },
+  { label: 'a window narrowed beside the docked panel', from: { width: 1440, height: 900 }, to: { width: 1024, height: 900 } },
+] as const
+
+test.describe('responsive sweep — tree menus across a resize (A12c review M1)', () => {
+  for (const menu of TREE_MENUS) {
+    const card = RESIZE_CARD[menu.row]
+    for (const { label, from, to } of RESIZES) {
+      test(`${menu.name}: ${label} (${from.width} × ${from.height} → ${to.width} × ${to.height}) closes it, focus on its trigger (${menu.row})`, async ({ page }) => {
+        const tree = await openTreeForMenus(page, from)
+        const open = await openTreeMenu(page, tree, menu, card)
+        await expect(menu.shown(open), 'the menu’s first item took focus on open').toBeFocused()
+        await atSize(page, to)
+        await expect(open, `the menu placed for ${from.width} × ${from.height} is gone at ${to.width} × ${to.height}`).toHaveCount(0)
+        await expect(menu.trigger(tree.getByRole('treeitem', { name: card.title, exact: true }))).toBeFocused()
+        await expectNoShellOverflow(page, `${menu.row} after ${label}`)
+      })
+    }
+  }
+
+  test('"N+" folded-nodes menu: a taller viewport alone (the soft keyboard leaving, 390 × 500 → 390 × 844) leaves it open and inside the region (S9)', async ({ page }) => {
+    const menu = TREE_MENUS.find((candidate) => candidate.row === 'S9')!
+    const tree = await openTreeForMenus(page, { width: 390, height: 500 })
+    const open = await openTreeMenu(page, tree, menu, RESIZE_CARD.S9)
+    await expect(menu.shown(open)).toBeFocused()
+    await atSize(page, { width: 390, height: 844 })
+    // Long enough for a resize observer and a re-render to have closed it.
+    await page.waitForTimeout(300)
+    await expect(menu.shown(open), 'still open, its item still focused').toBeFocused()
+    await expectOverlayInViewport(open, '"N+" menu after the viewport grew', page.locator(CANVAS))
+  })
+})
+
+// ---------------------------------------------------------------------------
+// A12c review M2: A11a's keyboard and focus contract on the placed path. jsdom
+// never lays a menu out, so the unit suites take the unplaced fallback; only a
+// browser shows that focus waits for the placement and so never pans the canvas.
+// ---------------------------------------------------------------------------
+
+/** The canvas's scroll offsets once they stop moving (the tree's auto-follow can still be easing). */
+const settledCanvasScroll = async (page: Page) => {
+  const read = () => page.locator(CANVAS).evaluate((el) => ({ left: el.scrollLeft, top: el.scrollTop }))
+  let last = await read()
+  await expect
+    .poll(
+      async () => {
+        const now = await read()
+        const still = now.left === last.left && now.top === last.top
+        last = now
+        return still
+      },
+      { message: 'the canvas stops scrolling', intervals: [150] },
+    )
+    .toBe(true)
+  return last
+}
+
+const KEYBOARD_SIZES = [
+  { name: 'xs-360', width: 360, height: 800 },
+  { name: 'desktop', width: 1440, height: 900 },
+] as const
+
+test.describe('responsive sweep — tree menus by keyboard (A12c review M2)', () => {
+  for (const { name, width, height } of KEYBOARD_SIZES) {
+    const size = { width, height }
+    const at = `${name} (${width} × ${height})`
+    for (const menu of TREE_MENUS) {
+      for (const card of menu.cards) {
+        test(`${menu.name}, ${card.which} card: Enter opens it with focus inside and no pan, arrows stay in it, Escape returns to the trigger (${menu.row}) at ${at}`, async ({ page }) => {
+          const tree = await openTreeForMenus(page, size)
+          const trigger = menu.trigger(tree.getByRole('treeitem', { name: card.title, exact: true }))
+          // Focus first (the tree follows the focused card), then place the card as the spec names it.
+          await trigger.focus()
+          await settledCanvasScroll(page)
+          if (card.which === 'root') await panToOrigin(page)
+          else await panTriggerToRightEdge(page, trigger)
+          await expect(trigger).toBeFocused()
+          const before = await settledCanvasScroll(page)
+
+          await page.keyboard.press('Enter')
+          const open = await menu.menu(page, card.title)
+          const first = menu.shown(open)
+          await expect(first).toBeVisible()
+          // The root cannot fold: its Options menu's one item is disabled, so focus stays on the trigger (A11a).
+          const inside = menu.row === 'S8' && card.which === 'root' ? trigger : first
+          await expect(inside, 'focus on the menu’s first item once it is placed').toBeFocused()
+          expect(await settledCanvasScroll(page), 'opening by keyboard does not pan the canvas').toEqual(before)
+
+          // Each menu has one item here, and neither moves by arrow of its own (A11a: they keep their own
+          // focus handling; the tree's arrows act only on a focused card): an arrow keeps focus where it
+          // is, and neither moves tree focus nor pans the canvas.
+          for (const key of ['ArrowDown', 'ArrowUp', 'ArrowRight', 'ArrowLeft']) {
+            await page.keyboard.press(key)
+            await expect(inside, `${key}: focus stays in the menu`).toBeFocused()
+            await expect(first, `${key}: the menu stays open`).toBeVisible()
+            expect(await settledCanvasScroll(page), `${key} does not pan the canvas`).toEqual(before)
+          }
+
+          await page.keyboard.press('Escape')
+          await expect(open).toHaveCount(0)
+          await expect(trigger, 'Escape returns focus to the trigger').toBeFocused()
+        })
+      }
+    }
+  }
+})
+
+// ---------------------------------------------------------------------------
 // A12/5: the follow-up menu under the soft keyboard (A12a integration review M1).
 // ---------------------------------------------------------------------------
 
