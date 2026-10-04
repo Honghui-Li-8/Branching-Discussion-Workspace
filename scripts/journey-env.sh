@@ -11,13 +11,17 @@
 #      and merge models, so a dev server here never writes to bdw and never
 #      reaches a paid provider. server/.env.local loads before server/.env and
 #      the first value wins (server/src/env.ts); process env wins over both.
+#      Skipped with JOURNEY_ENV_FILES=skip: A09b's journey run (journey.prepare.ts)
+#      passes every setting as process env, so it needs only steps 1 and 2 and
+#      must leave the worktree's env files, or their absence, as they are.
 #
 # Guards, all checked before anything is created or written:
 #   - The only database this script creates, migrates or writes is
 #     bdw_a09_e2e. A JOURNEY_DATABASE_URL that names any other database is
 #     refused (exit 2), so bdw and bdw_dev are impossible.
 #   - An existing .env.local is replaced only when it carries the marker line
-#     below; an unmarked file, or a symlink, is refused (exit 3).
+#     below; an unmarked file, or a symlink, is refused (exit 3). Not checked
+#     with JOURNEY_ENV_FILES=skip, which reads and writes no env file.
 #   - Postgres must answer (exit 4 otherwise).
 #
 # Usage, from any directory:  bash scripts/journey-env.sh
@@ -25,9 +29,10 @@
 # Environment (all optional):
 #   PGHOST, PGPORT, PGUSER, PGPASSWORD  where Postgres is (127.0.0.1, 5432, postgres, none);
 #                                       a password must be URL-safe, since it goes into the URL
-#   JOURNEY_DATABASE_URL                the whole URL instead; must end in /bdw_a09_e2e
+#   JOURNEY_DATABASE_URL                the whole URL instead; must end in /bdw_a09_e2e, no ? or #
 #   JOURNEY_SERVER_PORT                 the lane's API port (3109)
 #   JOURNEY_WEB_PORT                    the lane's Vite port (5109)
+#   JOURNEY_ENV_FILES                   write (default) or skip: database only, no env file
 
 set -euo pipefail
 
@@ -47,6 +52,11 @@ fail() {
   exit "$code"
 }
 
+env_files=${JOURNEY_ENV_FILES:-write}
+[[ "$env_files" == write || "$env_files" == skip ]] ||
+  fail 2 "refusing: JOURNEY_ENV_FILES must be 'write' or 'skip' (got '$env_files')."
+readonly env_files
+
 # --- Which database ----------------------------------------------------------
 
 if [[ -n "${JOURNEY_DATABASE_URL:-}" ]]; then
@@ -59,8 +69,10 @@ fi
 
 # The name guard. Everything below uses this URL or its server's maintenance
 # database, never a name from anywhere else.
-if [[ "$database_url" != */"$JOURNEY_DB" ]]; then
-  fail 2 "refusing: JOURNEY_DATABASE_URL must name the database $JOURNEY_DB (end in /$JOURNEY_DB)." \
+# A query string or fragment is refused outright: "/bdw?x=/bdw_a09_e2e" would
+# pass the suffix match below and name bdw.
+if [[ "$database_url" == *[?#]* || "$database_url" != */"$JOURNEY_DB" ]]; then
+  fail 2 "refusing: JOURNEY_DATABASE_URL must name the database $JOURNEY_DB (end in /$JOURNEY_DB, no query string or fragment)." \
     "This script never creates, migrates or writes any other database, bdw and bdw_dev included."
 fi
 readonly database_url
@@ -90,8 +102,10 @@ refuse_unless_ours() {
       "Move it aside (for example to $file.bak), then run again."
   fi
 }
-refuse_unless_ours "$SERVER_ENV"
-refuse_unless_ours "$CLIENT_ENV"
+if [[ "$env_files" == write ]]; then
+  refuse_unless_ours "$SERVER_ENV"
+  refuse_unless_ours "$CLIENT_ENV"
+fi
 
 # --- Postgres ----------------------------------------------------------------
 
@@ -112,6 +126,11 @@ say "migrating $(redact "$database_url")"
 (cd "$ROOT" && DATABASE_URL="$database_url" yarn workspace server db:migrate)
 
 # --- Env files -----------------------------------------------------------------
+
+if [[ "$env_files" == skip ]]; then
+  say "env files: skipped (JOURNEY_ENV_FILES=skip); database $JOURNEY_DB ready"
+  exit 0
+fi
 
 existing_token() {
   [[ -f "$SERVER_ENV" ]] || return 0
