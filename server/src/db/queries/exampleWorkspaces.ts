@@ -34,6 +34,44 @@ const loadExample = (key: ExampleWorkspaceKey): Promise<WorkspaceExportPayload> 
   return cache.get(key)!
 }
 
+const toEpochMs = (timestamp: string): number => {
+  const epochMs = Date.parse(timestamp)
+  if (Number.isNaN(epochMs)) {
+    throw new Error(`Example seed has an unreadable timestamp: ${timestamp}`)
+  }
+  return epochMs
+}
+
+/**
+ * Dates a copy of an example as created `now` (A09 walk, finding 5). The seed's
+ * own dates are authoring dates: carried over, every copy read "Updated
+ * <seed date>" and all copies tied on `created_at`, which orders the
+ * workspace list. The workspace is stamped `now`; its nodes and messages keep
+ * the seed's spacing and order, shifted so the newest of them lands on `now`.
+ * Returns a new payload: the cached seed is never changed.
+ */
+export const stampExampleCopy = (data: WorkspaceExportPayload, now: Date): WorkspaceExportPayload => {
+  const nowMs = now.getTime()
+  const contentTimes = [
+    ...data.nodes.flatMap((node) => [node.createdAt, node.updatedAt]),
+    ...data.messages.map((message) => message.createdAt),
+  ].map(toEpochMs)
+  const shiftMs = contentTimes.length > 0 ? nowMs - Math.max(...contentTimes) : 0
+  const shifted = (timestamp: string): string => new Date(toEpochMs(timestamp) + shiftMs).toISOString()
+  const stampedNow = now.toISOString()
+
+  return {
+    ...data,
+    workspace: { ...data.workspace, createdAt: stampedNow, updatedAt: stampedNow },
+    nodes: data.nodes.map((node) => ({
+      ...node,
+      createdAt: shifted(node.createdAt),
+      updatedAt: shifted(node.updatedAt),
+    })),
+    messages: data.messages.map((message) => ({ ...message, createdAt: shifted(message.createdAt) })),
+  }
+}
+
 const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 /**
@@ -91,7 +129,7 @@ export const createWorkspaceFromExample = async (
     const data = await loadExample(key)
     const existingTitles = await listWorkspaceTitlesForAuthor(userId)
     const { workspace } = await createWorkspaceFromRestoredData({
-      restoredData: data,
+      restoredData: stampExampleCopy(data, new Date()),
       targetAuthorUserId: userId,
       workspaceTitle: nextExampleTitle(data.workspace.title, existingTitles),
     })

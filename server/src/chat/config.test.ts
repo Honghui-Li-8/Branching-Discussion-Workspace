@@ -6,12 +6,16 @@ import {
   isRagAllowedForTarget,
   parseAllowedChatModels,
   parseRagRetriever,
+  resolveChatProviderModel,
   validateAllowedModelOrThrow,
+  validateChatTurnModelOrThrow,
   validateProviderRuntimeConfigOrThrow,
 } from './config'
+import { selectProvider } from './providers/selectProvider'
 
 const originalAllowedModels = process.env.CHAT_ALLOWED_MODELS
 const originalOpenAiKey = process.env.OPENAI_API_KEY
+const originalChatModel = process.env.CHAT_MODEL
 const originalRagEnabled = process.env.RAG_ENABLED
 const originalRagRetriever = process.env.RAG_RETRIEVER
 const originalRagEmbeddingModel = process.env.RAG_EMBEDDING_MODEL
@@ -25,6 +29,7 @@ describe('chat config guardrails', () => {
   beforeEach(() => {
     delete process.env.CHAT_ALLOWED_MODELS
     delete process.env.OPENAI_API_KEY
+    delete process.env.CHAT_MODEL
     delete process.env.RAG_ENABLED
     delete process.env.RAG_RETRIEVER
     delete process.env.RAG_EMBEDDING_MODEL
@@ -46,6 +51,12 @@ describe('chat config guardrails', () => {
       delete process.env.OPENAI_API_KEY
     } else {
       process.env.OPENAI_API_KEY = originalOpenAiKey
+    }
+
+    if (originalChatModel === undefined) {
+      delete process.env.CHAT_MODEL
+    } else {
+      process.env.CHAT_MODEL = originalChatModel
     }
 
     if (originalRagEnabled === undefined) {
@@ -202,5 +213,42 @@ describe('chat config guardrails', () => {
     expect(() => validateProviderRuntimeConfigOrThrow('local-model')).not.toThrow()
     process.env.OPENAI_API_KEY = 'test-key'
     expect(() => validateProviderRuntimeConfigOrThrow('gpt-5')).not.toThrow()
+  })
+
+  test('resolveChatProviderModel passes the requested model through when CHAT_MODEL is unset', () => {
+    expect(resolveChatProviderModel('gpt-5')).toBe('gpt-5')
+    process.env.CHAT_MODEL = '  '
+    expect(resolveChatProviderModel('gpt-5')).toBe('gpt-5')
+    process.env.CHAT_MODEL = 'gpt-4o'
+    expect(resolveChatProviderModel('gpt-5')).toBe('gpt-5')
+  })
+
+  test('CHAT_MODEL=placeholder resolves every chat model to the placeholder and passes the no-key check', () => {
+    process.env.CHAT_MODEL = 'placeholder'
+    expect(resolveChatProviderModel('gpt-5')).toBe('placeholder')
+    expect(() => validateProviderRuntimeConfigOrThrow(resolveChatProviderModel('gpt-5'))).not.toThrow()
+  })
+
+  test('CHAT_MODEL=placeholder selects the placeholder provider, even with a key configured', () => {
+    process.env.CHAT_MODEL = 'placeholder'
+    expect(selectProvider({ model: resolveChatProviderModel('gpt-5'), apiKey: 'key' }).id).toBe('placeholder')
+  })
+
+  test('without CHAT_MODEL a configured gpt-* model still selects the real provider', () => {
+    expect(selectProvider({ model: resolveChatProviderModel('gpt-5'), apiKey: 'key' }).id).toBe('openai')
+  })
+
+  test('validateChatTurnModelOrThrow rejects an unsupported model and a no-key gpt-* model', () => {
+    expect(() => validateChatTurnModelOrThrow('custom-model')).toThrow('Unsupported model "custom-model"')
+    expect(() => validateChatTurnModelOrThrow('gpt-5')).toThrow(
+      'OPENAI_API_KEY is required for model "gpt-5".',
+    )
+  })
+
+  test('validateChatTurnModelOrThrow accepts a no-key gpt-* model under CHAT_MODEL=placeholder', () => {
+    process.env.CHAT_MODEL = 'placeholder'
+    expect(() => validateChatTurnModelOrThrow('gpt-5')).not.toThrow()
+    // The allow-list still applies to what the client sends.
+    expect(() => validateChatTurnModelOrThrow('custom-model')).toThrow(TRPCError)
   })
 })
