@@ -17,9 +17,12 @@ import { renderWithProviders } from '../testing/renderWithProviders'
 import { trpcFetch } from '../testing/trpcFetch'
 import { seriousViolations } from '../testing/axe'
 import { tabStops } from '../testing/tabStops'
+import { installMatchMedia, type MatchMediaControl } from '../testing/matchMedia'
+import { useLayoutMode } from './shell/useLayoutMode'
+import { useIsNarrow } from './shell/useRegionVisibility'
 import { WorkspaceOutline } from './WorkspaceOutline'
 import { BRANCH_PENDING_TIMEOUT_MS } from './discussion-tree/hooks/useDiscussionTreeUiState'
-import { setOpenNodeId } from '../store/slices/appShellSlice'
+import { setLayoutMode, setOpenNodeId, showRegion } from '../store/slices/appShellSlice'
 import {
   DEEP,
   EMPTY,
@@ -53,8 +56,10 @@ afterEach(() => {
 // panel's does — the same hook, the same programmatic focus target — so the
 // focus request is tested end to end here (A11a review, finding 1).
 const mockPanelProps = jest.fn()
+/** Called once per stub mount, so a case can tell a remount from a re-render (A12a). */
+const mockPanelMounts = jest.fn()
 jest.mock('./NodeConversationPanel', () => {
-  const { useRef } = jest.requireActual<typeof import('react')>('react')
+  const { useEffect, useRef } = jest.requireActual<typeof import('react')>('react')
   const { useBranchRequest, usePanelFocusRequest } = jest.requireActual<
     typeof import('./discussion-tree/branchRequestContext')
   >('./discussion-tree/branchRequestContext')
@@ -68,6 +73,9 @@ jest.mock('./NodeConversationPanel', () => {
       parentNode?: { id: string; title: string } | null
     }) => {
       mockPanelProps(props)
+      useEffect(() => {
+        mockPanelMounts()
+      }, [])
       const { branchRequestStarted, branchRequestFailed } = useBranchRequest()
       const requestTokenRef = useRef<number | null>(null)
       const panelRef = useRef<HTMLElement | null>(null)
@@ -181,6 +189,7 @@ describe('discussion tree seam (A11a)', () => {
 
   beforeEach(() => {
     mockPanelProps.mockClear()
+    mockPanelMounts.mockClear()
     ;(Element.prototype.scrollIntoView as jest.Mock).mockClear()
   })
 
@@ -1064,30 +1073,18 @@ describe('discussion tree seam (A11a)', () => {
       fireEvent.click(within(card(title)).getByRole('menuitem', { name: 'Fold' }))
     }
 
-    /** jsdom has no matchMedia; each case says which motion preference the user has. */
-    const prefersReducedMotion = (reduce: boolean) => {
-      Object.defineProperty(window, 'matchMedia', {
-        configurable: true,
-        writable: true,
-        value: (query: string) => ({
-          matches: reduce && query === '(prefers-reduced-motion: reduce)',
-          media: query,
-          onchange: null,
-          addListener() {},
-          removeListener() {},
-          addEventListener() {},
-          removeEventListener() {},
-          dispatchEvent: () => false,
-        }),
-      })
-    }
+    // jsdom has no matchMedia. The shared stub answers wide, so every case here
+    // keeps the desktop shell (A12a review, M1); each case says which motion
+    // preference the user has.
+    let media: MatchMediaControl
+    const prefersReducedMotion = (reduce: boolean) => media.setReducedMotion(reduce)
 
     beforeEach(() => {
-      prefersReducedMotion(false)
+      media = installMatchMedia({ wide: true, reducedMotion: false })
     })
 
     afterEach(() => {
-      Reflect.deleteProperty(window, 'matchMedia')
+      media.restore()
       jest.restoreAllMocks()
     })
 
@@ -1345,6 +1342,558 @@ describe('discussion tree seam (A11a)', () => {
       expect(await findCard('Wide child 12')).toBeTruthy()
       await waitFor(() => expect(scrollRequests()).toEqual([{ title: 'Wide child 12', options: INSTANT }]))
       expect(await seriousViolations(container)).toHaveLength(0)
+    })
+  })
+
+  describe('narrow: one region at a time (A12a)', () => {
+    // The shell mirrors the layout mode into the store; this seam has no shell,
+    // so each case writes it. jsdom does not apply `inert`, and role queries
+    // ignore it, so hiding is read from the attribute: what axe and Tab honour.
+    const isHidden = (element: Element) => element.closest('[inert]') !== null
+    const panelStub = () => screen.getByRole('complementary', { name: 'Conversation (stub)' })
+    const statusRegion = () => screen.getByRole('status', { name: 'Workspace updates' })
+    const recenterButton = () => within(treeRegion()).getByRole('button', { name: 'Recenter on open node' })
+    const tabStopsInTree = () => tabStops(document.body).filter((element) => treeRegion().contains(element))
+    /** Renders populated, waits for the canvas, then goes narrow: landing with a workspace is the tree. */
+    const renderNarrow = async () => {
+      const rendered = renderTree(POPULATED)
+      await findCard('Intro root')
+      act(() => {
+        rendered.store.dispatch(setLayoutMode({ mode: 'narrow' }))
+      })
+      return rendered
+    }
+    const openIntroRoot = () => fireEvent.click(within(card('Intro root')).getByRole('button', { name: 'Open Intro root' }))
+
+    it('opening a node shows the conversation; the tree region is inert, the tree view and status are not', async () => {
+      const { container, store } = await renderNarrow()
+      expect(isHidden(card('Intro root'))).toBe(false)
+      expect(store.getState().appShell.region).toBe('tree')
+
+      openIntroRoot()
+
+      expect(await screen.findByRole('complementary', { name: 'Conversation (stub)' })).toBeTruthy()
+      expect(isHidden(panelStub())).toBe(false)
+      expect(isHidden(card('Intro root'))).toBe(true)
+      expect(isHidden(treeRegion())).toBe(false)
+      expect(isHidden(statusRegion())).toBe(false)
+      // Tab reaches the conversation and nothing in the hidden tree region.
+      expect(tabStopsInTree().filter((element) => element.closest('[role="tree"]'))).toEqual([])
+      expect(tabStopsInTree()).toContain(within(screen.getByRole('group', { name: 'Conversation stub controls' })).getByRole('button', { name: 'Stub: confirm branch' }))
+      expect(await seriousViolations(container)).toHaveLength(0)
+    })
+
+    it('back to the tree keeps the node selected and Recenter in the tree region; the panel is never remounted', async () => {
+      const { container, store } = await renderNarrow()
+      openIntroRoot()
+      await screen.findByRole('complementary', { name: 'Conversation (stub)' })
+      expect(mockPanelMounts).toHaveBeenCalledTimes(1)
+
+      act(() => {
+        store.dispatch(showRegion('tree'))
+      })
+      expect(card('Intro root').getAttribute('aria-selected')).toBe('true')
+      expect(isHidden(card('Intro root'))).toBe(false)
+      expect(isHidden(recenterButton())).toBe(false)
+      expect(isHidden(panelStub())).toBe(true)
+      expect(await seriousViolations(container)).toHaveLength(0)
+
+      // Back into the conversation, out to wide and narrow again: still the first mount.
+      act(() => {
+        store.dispatch(showRegion('conversation'))
+      })
+      act(() => {
+        store.dispatch(setLayoutMode({ mode: 'wide' }))
+      })
+      expect(isHidden(panelStub())).toBe(false)
+      expect(isHidden(card('Intro root'))).toBe(false)
+      act(() => {
+        store.dispatch(setLayoutMode({ mode: 'narrow' }))
+      })
+      expect(isHidden(card('Intro root'))).toBe(true)
+      expect(mockPanelMounts).toHaveBeenCalledTimes(1)
+    })
+
+    it('the tree-level status region and the tree view are never under inert, in any region', async () => {
+      const { store } = await renderNarrow()
+      openIntroRoot()
+      await screen.findByRole('complementary', { name: 'Conversation (stub)' })
+
+      for (const region of ['workspaces', 'tree', 'conversation'] as const) {
+        act(() => {
+          store.dispatch(showRegion(region))
+        })
+        expect(store.getState().appShell.region).toBe(region)
+        expect(isHidden(statusRegion())).toBe(false)
+        expect(isHidden(treeRegion())).toBe(false)
+      }
+      // While the list is on screen, both of the view's own regions are hidden.
+      act(() => {
+        store.dispatch(showRegion('workspaces'))
+      })
+      expect(isHidden(card('Intro root'))).toBe(true)
+      expect(isHidden(panelStub())).toBe(true)
+      expect(tabStopsInTree()).toEqual([])
+    })
+
+    it('a conversation the tree does not have shows a way back instead of a blank region', async () => {
+      const { container, store } = await renderNarrow()
+
+      act(() => {
+        store.dispatch(setOpenNodeId('not-in-this-tree'))
+      })
+
+      const body = await screen.findByText('This conversation isn’t available.')
+      expect(isHidden(body)).toBe(false)
+      expect(isHidden(card('Intro root'))).toBe(true)
+      expect(await seriousViolations(container)).toHaveLength(0)
+
+      fireEvent.click(within(body.parentElement as HTMLElement).getByRole('button', { name: 'Tree' }))
+      expect(store.getState().appShell.region).toBe('tree')
+      expect(isHidden(card('Intro root'))).toBe(false)
+      expect(isHidden(body)).toBe(true)
+    })
+
+    it('at wide the same missing conversation renders nothing in its place', async () => {
+      const { store } = renderTree(POPULATED)
+      await findCard('Intro root')
+      act(() => {
+        store.dispatch(setOpenNodeId('not-in-this-tree'))
+      })
+      expect(screen.queryByText('This conversation isn’t available.')).toBeNull()
+    })
+
+    it('the tree view’s own h1 is the workspace name at wide only', async () => {
+      const { store } = renderTree(POPULATED)
+      await findCard('Intro root')
+      expect(within(treeRegion()).getByRole('heading', { level: 1, name: WORKSPACE.title })).toBeTruthy()
+      act(() => {
+        store.dispatch(setLayoutMode({ mode: 'narrow' }))
+      })
+      // The region bar holds it at narrow (WorkspaceLayout's suite).
+      expect(within(treeRegion()).queryByRole('heading', { level: 1 })).toBeNull()
+    })
+
+    it('with no workspaces the welcome is the tree region, hidden while the list is on screen', async () => {
+      const { container, store } = renderWithProviders(<DiscussionTreeView />, {
+        authStatus: 'authenticated',
+        fetchImpl: trpcFetch({ workspacesList: () => [] }),
+      })
+      const heading = await screen.findByRole('heading', { level: 1 })
+      // Landing while the list loads is the list (its skeleton); once it is empty, the welcome.
+      await waitFor(() => expect(store.getState().appShell.isWorkspacesLoading).toBe(false))
+      act(() => {
+        store.dispatch(setLayoutMode({ mode: 'narrow' }))
+      })
+      expect(isHidden(heading)).toBe(false)
+      expect(await seriousViolations(container)).toHaveLength(0)
+
+      act(() => {
+        store.dispatch(showRegion('workspaces'))
+      })
+      expect(isHidden(heading)).toBe(true)
+      expect(tabStops(container)).toEqual([])
+    })
+  })
+
+  describe('narrow: focus after every region move (A12a/3)', () => {
+    // jsdom does not refuse focus inside `inert` (review M6), so each case also
+    // checks the focused element is outside every inert container; Playwright
+    // proves the browser's ordering against `inert`.
+    const panelStub = () => screen.getByRole('complementary', { name: 'Conversation (stub)' })
+    const scrollIntoView = () => Element.prototype.scrollIntoView as jest.Mock
+    const scrolledTitles = () => scrollIntoView().mock.contexts.map((element) => titleOf(element as Element))
+    const expectFocusOn = (element: Element) => {
+      expect(document.activeElement).toBe(element)
+      expect(element.closest('[inert]')).toBeNull()
+    }
+    const goNarrow = (store: { dispatch: (action: ReturnType<typeof setLayoutMode>) => unknown }) =>
+      act(() => {
+        store.dispatch(setLayoutMode({ mode: 'narrow' }))
+      })
+    const show = (store: { dispatch: (action: ReturnType<typeof showRegion>) => unknown }, region: 'workspaces' | 'tree' | 'conversation') =>
+      act(() => {
+        store.dispatch(showRegion(region))
+      })
+    const renderNarrowWithOutline = async () => {
+      const rendered = renderWithProviders(
+        <>
+          <nav aria-label="Outline">
+            <WorkspaceOutline />
+          </nav>
+          <DiscussionTreeView />
+        </>,
+        {
+          authStatus: 'authenticated',
+          fetchImpl: trpcFetch({ workspacesList: () => [WORKSPACE], nodesByWorkspace: () => POPULATED }),
+        },
+      )
+      await findCard('Intro root')
+      goNarrow(rendered.store)
+      return rendered
+    }
+    const outlineRow = (title: string) =>
+      within(screen.getByRole('navigation', { name: 'Outline' })).findByRole('button', {
+        name: new RegExp(`^${title}\\b`),
+      })
+
+    it('an open from the tree focuses the conversation; ‹ Tree focuses the open card and follows it', async () => {
+      const { container, store } = renderTree(POPULATED)
+      await findCard('Intro node 2')
+      goNarrow(store)
+      const open = within(card('Intro node 2')).getByRole('button', { name: 'Open Intro node 2' })
+      act(() => open.focus())
+
+      fireEvent.click(open)
+
+      await waitFor(() => expectFocusOn(panelStub()))
+      expect(await seriousViolations(container)).toHaveLength(0)
+
+      scrollIntoView().mockClear()
+      show(store, 'tree')
+
+      expectFocusOn(card('Intro node 2'))
+      expect(card('Intro node 2').getAttribute('aria-selected')).toBe('true')
+      await waitFor(() => expect(scrolledTitles()).toEqual(['Intro node 2']))
+      expect(await seriousViolations(container)).toHaveLength(0)
+    })
+
+    it('Conversation › for the node already open moves focus back into it (M2)', async () => {
+      const { store } = renderTree(POPULATED)
+      await findCard('Intro root')
+      goNarrow(store)
+      fireEvent.click(within(card('Intro root')).getByRole('button', { name: 'Open Intro root' }))
+      await waitFor(() => expectFocusOn(panelStub()))
+      show(store, 'tree')
+      expectFocusOn(card('Intro root'))
+
+      show(store, 'conversation')
+
+      await waitFor(() => expectFocusOn(panelStub()))
+      expect(mockPanelMounts).toHaveBeenCalledTimes(1)
+    })
+
+    it('an Outline re-open of the node already open moves focus into its conversation (M2)', async () => {
+      const { container, store } = await renderNarrowWithOutline()
+      const row = await outlineRow('Intro node 6')
+      act(() => row.focus())
+      fireEvent.click(row)
+      await waitFor(() => expectFocusOn(panelStub()))
+
+      // The user goes to the list, where the Outline is, and opens the same node again.
+      show(store, 'workspaces')
+      act(() => row.focus())
+      fireEvent.click(row)
+
+      expect(store.getState().appShell.openNodeId).toBe('p6')
+      expect(store.getState().appShell.region).toBe('conversation')
+      await waitFor(() => expectFocusOn(panelStub()))
+      expect(await seriousViolations(container)).toHaveLength(0)
+    })
+
+    it('Close returns focus to the tree’s tab stop', async () => {
+      const { store } = renderTree(POPULATED)
+      await findCard('Intro node 3')
+      goNarrow(store)
+      fireEvent.click(within(card('Intro node 3')).getByRole('button', { name: 'Open Intro node 3' }))
+      await waitFor(() => expectFocusOn(panelStub()))
+
+      // The header's Close: the panel goes, and with it the control that had focus.
+      act(() => {
+        store.dispatch(setOpenNodeId(null))
+      })
+
+      expect(store.getState().appShell.region).toBe('tree')
+      expectFocusOn(card('Intro node 3'))
+      expect(card('Intro node 3').tabIndex).toBe(0)
+    })
+
+    it('a conversation the tree does not have focuses its way back', async () => {
+      const { store } = renderTree(POPULATED)
+      await findCard('Intro root')
+      goNarrow(store)
+
+      act(() => {
+        store.dispatch(setOpenNodeId('not-in-this-tree'))
+      })
+
+      const body = await screen.findByText('This conversation isn’t available.')
+      expectFocusOn(within(body.parentElement as HTMLElement).getByRole('button', { name: 'Tree' }))
+    })
+
+    it('a resize below lg that hides the focused control moves focus into the region on screen', async () => {
+      const { store } = renderTree(POPULATED)
+      await findCard('Intro node 1')
+      fireEvent.click(within(card('Intro node 1')).getByRole('button', { name: 'Open Intro node 1' }))
+      await screen.findByRole('complementary', { name: 'Conversation (stub)' })
+      // At wide an open from the tree leaves focus where it was (A11a).
+      const open = within(card('Intro node 1')).getByRole('button', { name: 'Open Intro node 1' })
+      act(() => open.focus())
+
+      goNarrow(store)
+
+      // A button is not a text entry, so the stored region (the conversation) stands.
+      expect(store.getState().appShell.region).toBe('conversation')
+      await waitFor(() => expectFocusOn(panelStub()))
+    })
+
+    it('a resize below lg leaves focus alone when it is still on screen', async () => {
+      const { store } = renderTree(POPULATED)
+      await findCard('Intro node 1')
+      fireEvent.click(within(card('Intro node 1')).getByRole('button', { name: 'Open Intro node 1' }))
+      const control = within(await screen.findByRole('group', { name: 'Conversation stub controls' })).getByRole('button', {
+        name: 'Stub: confirm branch',
+      })
+      act(() => control.focus())
+
+      goNarrow(store)
+
+      expect(store.getState().appShell.region).toBe('conversation')
+      expectFocusOn(control)
+    })
+
+    it('a move into the conversation from the guide strip leaves focus with the guide (C12)', async () => {
+      // The shell's two rows: the strip (A09's guide) and the region row, as WorkspaceLayout mounts them.
+      const rendered = renderWithProviders(
+        <main aria-label="Workspace">
+          <section aria-label="Guide">
+            <button type="button" onClick={() => rendered.store.dispatch(setOpenNodeId('p2'))}>
+              Open main topic
+            </button>
+          </section>
+          <div data-region-row="">
+            <DiscussionTreeView />
+          </div>
+        </main>,
+        {
+          authStatus: 'authenticated',
+          fetchImpl: trpcFetch({ workspacesList: () => [WORKSPACE], nodesByWorkspace: () => POPULATED }),
+        },
+      )
+      await findCard('Intro node 2')
+      goNarrow(rendered.store)
+      const guideAction = screen.getByRole('button', { name: 'Open main topic' })
+      act(() => guideAction.focus())
+
+      fireEvent.click(guideAction)
+
+      expect(rendered.store.getState().appShell.region).toBe('conversation')
+      await screen.findByRole('complementary', { name: 'Conversation (stub)' })
+      // The panel's request would land on the next commit; give it the chance.
+      await act(async () => {})
+      expectFocusOn(guideAction)
+    })
+
+    it('a resize below lg that removes the focused control moves focus into the conversation (slice 6 defect)', async () => {
+      // Through the real layout-mode hook and its query, as the shell mounts it. The
+      // control stands in for the panel's resize separator and C1's fullscreen
+      // toggle: rendered at wide only, so the change into narrow removes it and focus
+      // falls to `body` without ever being inside an `inert` region.
+      const media = installMatchMedia({ wide: true })
+      const WideOnlyControl = () => (useIsNarrow() ? null : <button type="button">Resize conversation panel</button>)
+      const Shell = () => {
+        useLayoutMode()
+        return (
+          <>
+            <WideOnlyControl />
+            <DiscussionTreeView />
+          </>
+        )
+      }
+      try {
+        const { store } = renderWithProviders(<Shell />, {
+          authStatus: 'authenticated',
+          fetchImpl: trpcFetch({ workspacesList: () => [WORKSPACE], nodesByWorkspace: () => POPULATED }),
+        })
+        await findCard('Intro node 1')
+        fireEvent.click(within(card('Intro node 1')).getByRole('button', { name: 'Open Intro node 1' }))
+        await screen.findByRole('complementary', { name: 'Conversation (stub)' })
+        const control = screen.getByRole('button', { name: 'Resize conversation panel' })
+        act(() => control.focus())
+
+        act(() => media.setWide(false))
+
+        expect(screen.queryByRole('button', { name: 'Resize conversation panel' })).toBeNull()
+        expect(store.getState().appShell.region).toBe('conversation')
+        await waitFor(() => expectFocusOn(panelStub()))
+      } finally {
+        media.restore()
+      }
+    })
+
+    it('a resize below lg from a page with nothing focused leaves focus on body', async () => {
+      const media = installMatchMedia({ wide: true })
+      const Shell = () => {
+        useLayoutMode()
+        return <DiscussionTreeView />
+      }
+      try {
+        const { store } = renderWithProviders(<Shell />, {
+          authStatus: 'authenticated',
+          fetchImpl: trpcFetch({ workspacesList: () => [WORKSPACE], nodesByWorkspace: () => POPULATED }),
+        })
+        await findCard('Intro node 1')
+        fireEvent.click(within(card('Intro node 1')).getByRole('button', { name: 'Open Intro node 1' }))
+        await screen.findByRole('complementary', { name: 'Conversation (stub)' })
+        act(() => (document.activeElement as HTMLElement | null)?.blur())
+        expect(document.activeElement).toBe(document.body)
+
+        act(() => media.setWide(false))
+
+        expect(store.getState().appShell.region).toBe('conversation')
+        await act(async () => {})
+        expect(document.activeElement).toBe(document.body)
+      } finally {
+        media.restore()
+      }
+    })
+
+    it('a change of layout mode closes the tree’s menus', async () => {
+      const { store } = renderTree(POPULATED)
+      const root = await findCard('Intro root')
+      const trigger = within(root).getByRole('button', { name: 'Options for Intro root' })
+      fireEvent.click(trigger)
+      expect(within(root).getByRole('menu', { name: 'Options for Intro root' })).toBeTruthy()
+
+      goNarrow(store)
+
+      expect(within(card('Intro root')).queryByRole('menu')).toBeNull()
+      expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    })
+  })
+
+  describe('narrow: a branch that lands after the user left (A12a/3, H1)', () => {
+    const UNAVAILABLE = 'This conversation isn’t available.'
+    afterEach(() => {
+      jest.useRealTimers()
+    })
+    const marks = () => within(treeRegion()).queryAllByText(CREATING_BRANCH)
+    const panelStub = () => screen.getByRole('complementary', { name: 'Conversation (stub)' })
+    const withChild = [...WIDE, nodeRow({ id: NEW_CHILD_ID, parent: 'w3', depth: 2, title: 'New branch', at: 99 })]
+    /** Renders WIDE, goes narrow, opens Wide child 3 and confirms a branch from it. */
+    const confirmFromChild3 = async () => {
+      let rows = WIDE
+      const rendered = renderTree(WIDE, trpcFetch({ workspacesList: () => [WORKSPACE], nodesByWorkspace: () => rows }))
+      await findCard('Wide child 3')
+      act(() => {
+        rendered.store.dispatch(setLayoutMode({ mode: 'narrow' }))
+      })
+      fireEvent.click(within(card('Wide child 3')).getByRole('button', { name: 'Open Wide child 3' }))
+      await waitFor(() => expect(document.activeElement).toBe(panelStub()))
+      fireEvent.click(screen.getByRole('button', { name: 'Stub: confirm branch' }))
+      expect(marks()).toHaveLength(1)
+      const childArrives = () => {
+        rows = withChild
+        return act(() => rendered.queryClient.invalidateQueries({ queryKey: [['nodesByWorkspace']] }))
+      }
+      return { ...rendered, childArrives }
+    }
+
+    it('back in the tree: the branch does not open or take focus, and the mark clears when the child arrives', async () => {
+      const { container, store, childArrives } = await confirmFromChild3()
+      act(() => {
+        store.dispatch(showRegion('tree'))
+      })
+      const focused = card('Wide child 3')
+      expect(document.activeElement).toBe(focused)
+
+      // The success lands, through the hidden panel's callback (R2-14).
+      fireEvent.click(screen.getByRole('button', { name: 'Stub: branch created' }))
+
+      expect(store.getState().appShell.openNodeId).toBe('w3')
+      expect(store.getState().appShell.region).toBe('tree')
+      expect(document.activeElement).toBe(focused)
+      expect(within(card('Wide child 3')).getByText(CREATING_BRANCH)).toBeTruthy()
+
+      await childArrives()
+
+      await findCard('New branch')
+      expect(marks()).toHaveLength(0)
+      expect(card('New branch').getAttribute('aria-selected')).toBe('false')
+      expect(store.getState().appShell.openNodeId).toBe('w3')
+      expect(document.activeElement).toBe(focused)
+      expect(await seriousViolations(container)).toHaveLength(0)
+
+      // Opened later, the child shows its persisted conversation, not the turn's bootstrap overlay.
+      fireEvent.click(within(card('New branch')).getByRole('button', { name: 'Open New branch' }))
+      expect(mockPanelProps).toHaveBeenLastCalledWith(
+        expect.objectContaining({ node: expect.objectContaining({ id: NEW_CHILD_ID }), branchFollowupBootstrap: null }),
+      )
+    })
+
+    it('in another node’s conversation: the branch does not open', async () => {
+      const { store, childArrives } = await confirmFromChild3()
+      // The parent's panel callback, as the request captured it.
+      const parentProps = mockPanelProps.mock.calls[mockPanelProps.mock.calls.length - 1][0] as {
+        onOpenBranchConversation: (nodeId: string, bootstrap: unknown) => void
+      }
+      act(() => {
+        store.dispatch(setOpenNodeId('w5'))
+      })
+      await waitFor(() => expect(panelStub().textContent).toBe('Wide child 5'))
+
+      act(() =>
+        parentProps.onOpenBranchConversation(NEW_CHILD_ID, { turnId: 'turn-1', userFollowupMessageId: null, text: 'Why?', status: 'pending' }),
+      )
+
+      expect(store.getState().appShell.openNodeId).toBe('w5')
+      expect(store.getState().appShell.region).toBe('conversation')
+      await childArrives()
+      await findCard('New branch')
+      expect(marks()).toHaveLength(0)
+      expect(store.getState().appShell.openNodeId).toBe('w5')
+    })
+
+    // The branch opens before the refetch brings the child into the tree (A11a). The
+    // child is on its way, not missing: no §9 body for those seconds (commit-6 finding).
+    it('still in the parent’s conversation: no “isn’t available” body while the child is on its way', async () => {
+      const { queryClient, store, childArrives } = await confirmFromChild3()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Stub: branch created' }))
+
+      expect(store.getState().appShell.openNodeId).toBe(NEW_CHILD_ID)
+      expect(store.getState().appShell.region).toBe('conversation')
+      expect(screen.queryByText(UNAVAILABLE)).toBeNull()
+      // A refetch that still lacks the child: the tree is loaded, the child is still awaited.
+      await act(() => queryClient.invalidateQueries({ queryKey: [['nodesByWorkspace']] }))
+      expect(screen.queryByText(UNAVAILABLE)).toBeNull()
+
+      await childArrives()
+      await waitFor(() => expect(panelStub().textContent).toBe('New branch'))
+      expect(screen.queryByText(UNAVAILABLE)).toBeNull()
+    })
+
+    it(`a branch child that never arrives gets the body once the mark gives up (${BRANCH_PENDING_TIMEOUT_MS / 1000} s)`, async () => {
+      const { store } = renderTree(WIDE)
+      await findCard('Wide child 3')
+      act(() => {
+        store.dispatch(setLayoutMode({ mode: 'narrow' }))
+      })
+      jest.useFakeTimers()
+
+      fireEvent.click(within(card('Wide child 3')).getByRole('button', { name: 'Open Wide child 3' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Stub: confirm branch' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Stub: branch created' }))
+      expect(store.getState().appShell.openNodeId).toBe(NEW_CHILD_ID)
+      expect(screen.queryByText(UNAVAILABLE)).toBeNull()
+
+      act(() => {
+        jest.advanceTimersByTime(BRANCH_PENDING_TIMEOUT_MS)
+      })
+      expect(screen.getByText(UNAVAILABLE)).toBeTruthy()
+    })
+
+    it('still in the parent’s conversation: the branch opens and takes focus, as at wide', async () => {
+      const { store, childArrives } = await confirmFromChild3()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Stub: branch created' }))
+
+      expect(store.getState().appShell.openNodeId).toBe(NEW_CHILD_ID)
+      expect(store.getState().appShell.region).toBe('conversation')
+      await childArrives()
+      await waitFor(() => expect(panelStub().textContent).toBe('New branch'))
+      expect(document.activeElement).toBe(panelStub())
+      expect(marks()).toHaveLength(0)
     })
   })
 

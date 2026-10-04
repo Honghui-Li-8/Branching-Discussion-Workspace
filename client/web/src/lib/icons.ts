@@ -3,6 +3,8 @@ import {
   PlusCircle,
   GitBranch,
   ArrowLeftCircle,
+  ChevronLeft,
+  ChevronRight,
   GitPullRequestArrow,
   CheckCircle2,
   XCircle,
@@ -83,6 +85,15 @@ export const PANEL_TOGGLE_ICONS = {
   top: { close: PanelTopClose, open: PanelTopOpen },
   bottom: { close: PanelBottomClose, open: PanelBottomOpen },
 } satisfies Record<string, { close: LucideIcon; open: LucideIcon }>;
+
+/**
+ * A05b's navigation pair: back and forward between places (A12a's narrow
+ * region bar; `ui/navigation.tsx`'s breadcrumb separator is the forward half).
+ */
+export const NAV_CHEVRON_ICONS = {
+  back: ChevronLeft,
+  forward: ChevronRight,
+} satisfies Record<string, LucideIcon>;
 
 /**
  * Fullscreen/expand toggle. Expand/Shrink is the default pair; Maximize2/

@@ -1,5 +1,5 @@
-import { useEffect, useId, useRef, useState } from 'react'
-import type { CSSProperties, MouseEvent } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import type { CSSProperties, MouseEvent, RefObject } from 'react'
 import { ICONS } from '../../lib/icons'
 
 // ── Hardcoded suggestions (placeholder — replace with computed suggestions) ──
@@ -200,6 +200,45 @@ const getLongPressButtonStyle = (progress: number): CSSProperties => {
   return { backgroundColor: '#ef4444', borderColor: '#dc2626', color: '#fff' }
 }
 
+// ── useFitHeight ──────────────────────────────────────────────────────────────
+// The popup's shift padding (floating-ui `shift({ padding: 10 })` in the annotator).
+const POPUP_SHIFT_PADDING_PX = 10
+
+/**
+ * The tallest the menu may be and still show whole: the height of the box that
+ * clips it (the scrolling message list, within the viewport) less the popup's
+ * shift padding. A menu taller than the box less both paddings is shifted to
+ * the top padding, so one padding is what it gives up. `null` (no clamp) when
+ * there is no space to measure.
+ */
+const useFitHeight = (ref: RefObject<HTMLElement | null>): number | null => {
+  const [fitHeight, setFitHeight] = useState<number | null>(null)
+
+  useLayoutEffect(() => {
+    const menu = ref.current
+    if (!menu) return
+    let clip = menu.parentElement
+    while (clip && !/^(auto|scroll)$/.test(getComputedStyle(clip).overflowY)) clip = clip.parentElement
+    const measure = () => {
+      const viewport = window.visualViewport?.height ?? window.innerHeight
+      const space = Math.min(clip ? clip.clientHeight : viewport, viewport) - POPUP_SHIFT_PADDING_PX
+      setFitHeight(space > 0 ? space : null)
+    }
+    measure()
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
+    if (clip) observer?.observe(clip)
+    window.visualViewport?.addEventListener('resize', measure)
+    window.addEventListener('resize', measure)
+    return () => {
+      observer?.disconnect()
+      window.visualViewport?.removeEventListener('resize', measure)
+      window.removeEventListener('resize', measure)
+    }
+  }, [ref])
+
+  return fitHeight
+}
+
 // ── AssistantSelectionMenu ────────────────────────────────────────────────────
 /** Branch's reason while the follow-up is empty (A11d, P5.5, M1; draft copy, R1-4). */
 const EMPTY_FOLLOWUP_REASON = 'Type a follow-up first.'
@@ -234,6 +273,8 @@ export const AssistantSelectionMenu = ({
   // const displayedHint = useTypewriter(hintText)
   const emptyReasonId = useId()
   const conflictId = useId()
+  const menuRef = useRef<HTMLDivElement | null>(null)
+  const fitHeight = useFitHeight(menuRef)
   // A11d (P5.5, M1): Branch needs a follow-up. While the input is empty it stays
   // focusable with `aria-disabled` and says why; a short press does nothing. The
   // long press (Suggest, Delete) needs no text and is unchanged (A11e's).
@@ -290,10 +331,17 @@ export const AssistantSelectionMenu = ({
   // no floor. No user-resize handle. The popup renders inside the annotator
   // (`asPortal={false}`), so `cqi` resolves against the list; outside one it
   // falls back to the viewport.
+  //
+  // Its height is capped at the space it can show in (`useFitHeight`): in a
+  // short list (844 × 390) it scrolls inside, so the follow-up box and Branch
+  // are never clipped, and focus scrolls them into view. Where it fits, the cap
+  // is above its height and nothing changes.
   return (
     <div
       data-followup-menu=""
-      className="relative w-[calc(100cqi-1.25rem)] min-w-0 max-w-prose overflow-hidden rounded-lg border border-border-strong bg-bg-default shadow-overlay"
+      ref={menuRef}
+      className="relative w-[calc(100cqi-1.25rem)] min-w-0 max-w-prose overflow-x-hidden overflow-y-auto rounded-lg border border-border-strong bg-bg-default shadow-overlay"
+      style={fitHeight === null ? undefined : { maxHeight: `${fitHeight}px` }}
     >
       {/* × — dismiss only, no deletion (deletion is 5 s long-press on Branch) */}
       <button
