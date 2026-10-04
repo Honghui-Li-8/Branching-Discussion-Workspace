@@ -18,6 +18,8 @@ import { trpcFetch } from '../testing/trpcFetch'
 import { seriousViolations } from '../testing/axe'
 import { tabStops } from '../testing/tabStops'
 import { installMatchMedia, type MatchMediaControl } from '../testing/matchMedia'
+import { useLayoutMode } from './shell/useLayoutMode'
+import { useIsNarrow } from './shell/useRegionVisibility'
 import { WorkspaceOutline } from './WorkspaceOutline'
 import { BRANCH_PENDING_TIMEOUT_MS } from './discussion-tree/hooks/useDiscussionTreeUiState'
 import { setLayoutMode, setOpenNodeId, showRegion } from '../store/slices/appShellSlice'
@@ -1648,6 +1650,102 @@ describe('discussion tree seam (A11a)', () => {
 
       expect(store.getState().appShell.region).toBe('conversation')
       expectFocusOn(control)
+    })
+
+    it('a move into the conversation from the guide strip leaves focus with the guide (C12)', async () => {
+      // The shell's two rows: the strip (A09's guide) and the region row, as WorkspaceLayout mounts them.
+      const rendered = renderWithProviders(
+        <main aria-label="Workspace">
+          <section aria-label="Guide">
+            <button type="button" onClick={() => rendered.store.dispatch(setOpenNodeId('p2'))}>
+              Open main topic
+            </button>
+          </section>
+          <div data-region-row="">
+            <DiscussionTreeView />
+          </div>
+        </main>,
+        {
+          authStatus: 'authenticated',
+          fetchImpl: trpcFetch({ workspacesList: () => [WORKSPACE], nodesByWorkspace: () => POPULATED }),
+        },
+      )
+      await findCard('Intro node 2')
+      goNarrow(rendered.store)
+      const guideAction = screen.getByRole('button', { name: 'Open main topic' })
+      act(() => guideAction.focus())
+
+      fireEvent.click(guideAction)
+
+      expect(rendered.store.getState().appShell.region).toBe('conversation')
+      await screen.findByRole('complementary', { name: 'Conversation (stub)' })
+      // The panel's request would land on the next commit; give it the chance.
+      await act(async () => {})
+      expectFocusOn(guideAction)
+    })
+
+    it('a resize below lg that removes the focused control moves focus into the conversation (slice 6 defect)', async () => {
+      // Through the real layout-mode hook and its query, as the shell mounts it. The
+      // control stands in for the panel's resize separator and C1's fullscreen
+      // toggle: rendered at wide only, so the change into narrow removes it and focus
+      // falls to `body` without ever being inside an `inert` region.
+      const media = installMatchMedia({ wide: true })
+      const WideOnlyControl = () => (useIsNarrow() ? null : <button type="button">Resize conversation panel</button>)
+      const Shell = () => {
+        useLayoutMode()
+        return (
+          <>
+            <WideOnlyControl />
+            <DiscussionTreeView />
+          </>
+        )
+      }
+      try {
+        const { store } = renderWithProviders(<Shell />, {
+          authStatus: 'authenticated',
+          fetchImpl: trpcFetch({ workspacesList: () => [WORKSPACE], nodesByWorkspace: () => POPULATED }),
+        })
+        await findCard('Intro node 1')
+        fireEvent.click(within(card('Intro node 1')).getByRole('button', { name: 'Open Intro node 1' }))
+        await screen.findByRole('complementary', { name: 'Conversation (stub)' })
+        const control = screen.getByRole('button', { name: 'Resize conversation panel' })
+        act(() => control.focus())
+
+        act(() => media.setWide(false))
+
+        expect(screen.queryByRole('button', { name: 'Resize conversation panel' })).toBeNull()
+        expect(store.getState().appShell.region).toBe('conversation')
+        await waitFor(() => expectFocusOn(panelStub()))
+      } finally {
+        media.restore()
+      }
+    })
+
+    it('a resize below lg from a page with nothing focused leaves focus on body', async () => {
+      const media = installMatchMedia({ wide: true })
+      const Shell = () => {
+        useLayoutMode()
+        return <DiscussionTreeView />
+      }
+      try {
+        const { store } = renderWithProviders(<Shell />, {
+          authStatus: 'authenticated',
+          fetchImpl: trpcFetch({ workspacesList: () => [WORKSPACE], nodesByWorkspace: () => POPULATED }),
+        })
+        await findCard('Intro node 1')
+        fireEvent.click(within(card('Intro node 1')).getByRole('button', { name: 'Open Intro node 1' }))
+        await screen.findByRole('complementary', { name: 'Conversation (stub)' })
+        act(() => (document.activeElement as HTMLElement | null)?.blur())
+        expect(document.activeElement).toBe(document.body)
+
+        act(() => media.setWide(false))
+
+        expect(store.getState().appShell.region).toBe('conversation')
+        await act(async () => {})
+        expect(document.activeElement).toBe(document.body)
+      } finally {
+        media.restore()
+      }
     })
 
     it('a change of layout mode closes the tree’s menus', async () => {

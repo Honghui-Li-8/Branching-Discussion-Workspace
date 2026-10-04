@@ -48,6 +48,17 @@ const regionHint = (): ShellRegion | undefined => {
 }
 
 /**
+ * The element that had focus just before the last change into narrow, read
+ * before the dispatch (as the hint is). A control the narrow composition does
+ * not render — the panel's resize separator, C1's fullscreen toggle — is
+ * removed in the commit that applies the change, and focus falls to `body`
+ * without ever being in an `inert` region; this is how the region move tells
+ * that case from a page that never had focus (A12a spec §6).
+ */
+let focusBeforeNarrow: Element | null = null
+export const focusedBeforeNarrow = () => focusBeforeNarrow
+
+/**
  * Mirrors the layout mode into the store (A12a spec §1–2), once, from the
  * shell. Wide where `matchMedia` is absent (jsdom without the stub). The mode
  * is written before the first paint, and on every crossing of `lg` from the
@@ -62,16 +73,19 @@ export const useLayoutMode = () => {
 
     const apply = () => {
       const mode = query.matches ? 'wide' : 'narrow'
+      focusBeforeNarrow = mode === 'narrow' ? document.activeElement : null
       dispatch(setLayoutMode({ mode, hint: mode === 'narrow' ? regionHint() : undefined }))
     }
     apply()
 
     // Safari before 14 has only the legacy listener pair.
-    if (typeof query.addEventListener === 'function') {
-      query.addEventListener('change', apply)
-      return () => query.removeEventListener('change', apply)
+    const legacy = typeof query.addEventListener !== 'function'
+    if (legacy) query.addListener(apply)
+    else query.addEventListener('change', apply)
+    return () => {
+      focusBeforeNarrow = null
+      if (legacy) query.removeListener(apply)
+      else query.removeEventListener('change', apply)
     }
-    query.addListener(apply)
-    return () => query.removeListener(apply)
   }, [dispatch])
 }

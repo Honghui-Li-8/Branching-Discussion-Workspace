@@ -47,6 +47,12 @@ const revealFocused = (column: HTMLElement) => {
  * `trailingChrome` is for the caller's `scroll-padding-bottom`: in one scrolling
  * column, the list's own "keep the latest in view" scroll (a `scrollIntoView` on
  * its bottom anchor) would otherwise push the composer below the fold.
+ *
+ * While `overflows`, the column is the thread's scroller, not the flexible
+ * child: the caller's follow, its "the reader scrolled up" test and its arrival
+ * scroll must read and move the column (review M3). The focus is brought back
+ * when the switch happens and when the column itself resizes, never because a
+ * child grew.
  */
 export const useChromeOverflow = (
   columnRef: RefObject<HTMLElement | null>,
@@ -69,6 +75,12 @@ export const useChromeOverflow = (
     if (!enabled || !column || typeof ResizeObserver === 'undefined') {
       return
     }
+
+    // The column's own size when last measured: only a change to it (the keyboard
+    // opening further, a rotation) brings the focus back. A child growing — the
+    // thread as a reply streams in — must not, or every chunk would scroll the
+    // reader back to the composer (review M3).
+    let columnSize = { width: column.clientWidth, height: column.clientHeight }
 
     const measure = () => {
       let chrome = 0
@@ -95,7 +107,9 @@ export const useChromeOverflow = (
           : { overflows, trailingChrome },
       )
       // Already one column and resized again (the keyboard opening further, a rotation).
-      if (overflows && isScrollingRef.current) revealFocused(column)
+      const resized = column.clientWidth !== columnSize.width || column.clientHeight !== columnSize.height
+      columnSize = { width: column.clientWidth, height: column.clientHeight }
+      if (overflows && isScrollingRef.current && resized) revealFocused(column)
     }
 
     // Observing an element reports its size once, so re-observing measures too.

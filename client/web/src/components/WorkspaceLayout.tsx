@@ -2,6 +2,7 @@ import { DiscussionTreeView } from './DiscussionTreeView'
 import { AppSidebar } from './AppSidebar'
 import { GuideRegion } from './guidance/GuideRegion'
 import { RegionBar } from './shell/RegionBar'
+import { REGION_ROW_ATTRIBUTE } from './shell/useRegionMove'
 import { useLayoutMode } from './shell/useLayoutMode'
 import { useIsNarrow } from './shell/useRegionVisibility'
 import { cn } from '../lib/utils'
@@ -41,14 +42,20 @@ export const WorkspaceLayout = () => {
         aria-label="Workspace"
         className={cn(
           'flex min-h-0 min-w-0 flex-col overflow-y-auto',
-          isNarrow && 'col-start-1 row-span-2 row-start-1 grid grid-rows-subgrid',
+          // One `minmax(0, 1fr)` column: a wide child (the guide strip's text included)
+          // overflows inside its own box instead of widening `main`.
+          isNarrow && 'col-start-1 row-span-2 row-start-1 grid grid-cols-1 grid-rows-subgrid',
         )}
       >
         {/* A09's guide strip, before the region bar: the top row at narrow,
             shown in every region and never inside one that hides (A12a spec
-            §3, R2-17). Above the tree at lg, as A09 placed it. */}
+            §3, R2-17). Above the tree at lg, as A09 placed it. A move the
+            guide starts leaves focus to the guide (§7, C12). */}
         <GuideRegion />
-        <div className={isNarrow ? 'row-start-2 flex min-h-0 min-w-0 flex-col overflow-y-auto' : 'contents'}>
+        <div
+          {...{ [REGION_ROW_ATTRIBUTE]: '' }}
+          className={isNarrow ? 'row-start-2 flex min-h-0 min-w-0 flex-col overflow-y-auto' : 'contents'}
+        >
           <RegionBar />
           <DiscussionTreeView />
         </div>

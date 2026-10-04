@@ -19,7 +19,7 @@ import { ICONS, NAV_CHEVRON_ICONS } from '../lib/icons'
 import { zIndex } from '../theme/zIndex'
 import { cn } from '../lib/utils'
 import { REGION_HIDDEN_CLASS, useIsNarrow, useRegionVisibility } from './shell/useRegionVisibility'
-import { isFocusStranded, useRegionMove } from './shell/useRegionMove'
+import { isFocusInStrip, isFocusStranded, useRegionMove } from './shell/useRegionMove'
 
 /**
  * A12a spec §9 (the cheap half of L8): at narrow the conversation region is on
@@ -142,9 +142,12 @@ const WorkspaceTreeCanvas = ({ activeWorkspace }: WorkspaceTreeCanvasProps) => {
   //   or the tree's tab stop with nothing open, and auto-follow brings the open card
   //   into view from any route in.
   // - A resize into either region focuses it only when focus was left in a hidden one.
+  // - A move into the conversation from the guide strip leaves focus with the guide
+  //   (spec §7, C12): its step text, focused by A09 in the same commit or the next.
   useRegionMove(({ from, to }) => {
     if (to === 'conversation') {
       if (from === 'wide' && !isFocusStranded()) return
+      if (isFocusInStrip()) return
       if (conversationNode) ui.requestPanelFocus(conversationNode.id)
       else unavailableBackRef.current?.focus()
       return

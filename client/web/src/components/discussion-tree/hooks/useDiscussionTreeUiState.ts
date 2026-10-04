@@ -380,6 +380,12 @@ export const useDiscussionTreeUiState = ({
     // open, or the conversation is off screen (a narrow user back in the tree
     // or the list; a closed panel). Then only the mark is resolved: no open,
     // no bootstrap overlay, no focus request.
+    // The parent is never another one's (A12a R2-26): this runs from the branch
+    // mutation's per-call `onSuccess` (`AssistantMessageAnnotations.tsx`), which
+    // TanStack Query skips once its observer unmounts, and the panel is keyed
+    // per node, so a second parent's branch cannot start while the first's
+    // callback is live. Moving the success to a hook-level `onSuccess` would
+    // break that; record the parent per request token first.
     const state = store.getState()
     const parentNodeId = branchPendingRef.current?.parentNodeId ?? openNodeId
     if (selectOpenNodeId(state) !== parentNodeId || !selectIsConversationVisible(state)) {

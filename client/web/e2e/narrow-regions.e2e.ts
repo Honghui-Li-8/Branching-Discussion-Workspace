@@ -21,13 +21,17 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 
 import { PATHS } from '../src/routePaths'
 import {
+  BRANCH_REPLY_PARAGRAPH,
   LONG_NODE_TITLE,
   POPULATED,
+  ROOT_MESSAGES,
   TREE_FIXTURES,
   TREE_NODES,
   TREE_WORKSPACE_ID,
   createMergeFixtures,
+  messageRow,
   mockAuthenticated,
+  nodeIdOf,
   nodeRow,
   trpcError,
   type MockWorkspace,
@@ -468,6 +472,8 @@ test.describe('rotation mid-flow (A12a spec item 9)', () => {
  * mergeable one, so one fixture carries Branch → Explore → Approve → Resume.
  */
 const BRANCH_FOLLOWUP = 'What would usage tiers look like?'
+/** The root's first reply, which "Branch from this reply" branches from. */
+const BRANCHED_REPLY_ID = ROOT_MESSAGES[1].id
 const ARRIVAL_MARK = 'Just brought back'
 const BRANCH_SUBTREE: ReadonlySet<string> = new Set(['n-branch', 'n-long', 'n-deferred'])
 
@@ -514,6 +520,68 @@ const keyTo = async (page: Page, target: Locator, key: 'Tab' | 'Shift+Tab' = 'Ta
   await expect(target).toBeFocused()
   await pauseBodyProbe(page, false)
 }
+
+/**
+ * Arms a wait for the reply's `messageAnnotationsByMessage` answer. Armed before
+ * the conversation opens, so the answer cannot land first and be missed.
+ *
+ * Review M1 (2026-10-03): when that answer lands just after "Branch from this
+ * reply" is pressed, the annotation hydration replaces the reply's annotations
+ * and drops the whole-reply selection, so the follow-up menu never opens or
+ * flashes (`AssistantMessageAnnotations.tsx`, `AssistantAnnotationHydration`).
+ * That is a product race in `conversation/`, routed to A11d/A11e; it made item 7
+ * fail about 8% of runs. Until it is fixed there, the keyboard proof presses only
+ * once the answer is applied, as a reader on a settled conversation would.
+ */
+const armAnnotationsAnswer = (page: Page, messageId: string) => {
+  const answered = page.waitForResponse((response) => {
+    const url = decodeURIComponent(response.url())
+    return url.includes('/trpc/') && url.includes('messageAnnotationsByMessage') && url.includes(messageId)
+  })
+  // A step that fails before the wait is awaited reports its own error, not this one's.
+  answered.catch(() => {})
+  return async () => {
+    await (await answered).finished()
+    // TanStack Query notifies on a timer; React then commits and runs the
+    // hydration effect. A task and two frames cover both.
+    await page.evaluate(
+      () => new Promise((done) => setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(done)), 0)),
+    )
+  }
+}
+
+/**
+ * Logs the selection popup's mounts and every focus move from the key press on,
+ * and a failure carries that log (kept from the flake hunt, `e7d6e45`): if the
+ * follow-up menu goes missing again, the log says whether it never opened or
+ * opened and closed.
+ */
+const watchFollowupMenu = (page: Page) =>
+  page.evaluate(() => {
+    const start = performance.now()
+    const log: string[] = []
+    const at = () => `${Math.round(performance.now() - start)}ms`
+    const describe = (el: Element | null) =>
+      !el || el === document.body
+        ? 'body'
+        : `${el.tagName.toLowerCase()}[${el.getAttribute('aria-label') ?? el.getAttribute('placeholder') ?? el.textContent?.trim().slice(0, 30) ?? ''}]`
+    const popups = (nodes: NodeList) =>
+      [...nodes].filter((node) => node instanceof Element && (node.matches('.r6o-popup') || node.querySelector('.r6o-popup'))).length
+    new MutationObserver((records) => {
+      for (const record of records) {
+        if (popups(record.addedNodes)) log.push(`${at()} popup mounted`)
+        if (popups(record.removedNodes)) log.push(`${at()} popup removed`)
+      }
+    }).observe(document.body, { childList: true, subtree: true })
+    document.addEventListener('focusin', (event) => log.push(`${at()} focus → ${describe(event.target as Element)}`), true)
+    document.addEventListener('focusout', (event) => {
+      if (!event.relatedTarget) log.push(`${at()} focus left ${describe(event.target as Element)} for nothing`)
+    }, true)
+    ;(window as unknown as { __followupMenuLog: string[] }).__followupMenuLog = log
+  })
+
+const followupMenuLog = (page: Page) =>
+  page.evaluate(() => (window as unknown as { __followupMenuLog?: string[] }).__followupMenuLog ?? [])
 
 /** The bar's controls, by name; they sit in `main` outside every region container. */
 const BAR_CONTROL_NAME = /^(Workspaces|Tree|Open conversation: .+)$/
@@ -615,6 +683,7 @@ test.describe('keyboard only through the region model (A12a spec item 7)', () =>
 
       // Open the root from the tree's one tab stop: the conversation, focus in the panel.
       await keyTo(page, rootCard)
+      const annotationsApplied = armAnnotationsAnswer(page, BRANCHED_REPLY_ID)
       await page.keyboard.press('Enter')
       await expectRegionModel(page, 'conversation', `${at}, root conversation`)
       await expect(panel.getByRole('heading', { name: 'Pricing strategy' })).toBeVisible()
@@ -623,11 +692,18 @@ test.describe('keyboard only through the region model (A12a spec item 7)', () =>
       await expectTabConfinedTo(page, 'conversation', `${at}, root conversation`)
 
       // Branch: from the root's first reply, through the follow-up menu. The child
-      // opens in place, still in the conversation region (matrix row 10).
+      // opens in place, still in the conversation region (matrix row 10). Pressed
+      // once the reply's annotations are in (review M1).
+      await annotationsApplied()
       await keyTo(page, panel.getByRole('button', { name: 'Branch from this reply', exact: true }).first())
+      await watchFollowupMenu(page)
       await page.keyboard.press('Enter')
       const followup = page.getByPlaceholder('Ask a follow-up question to explore this further…')
-      await expect(followup).toBeFocused()
+      try {
+        await expect(followup).toBeFocused()
+      } catch (error) {
+        throw new Error(`${(error as Error).message}\nfollow-up menu log: ${(await followupMenuLog(page)).join(' | ')}`)
+      }
       await page.keyboard.type(BRANCH_FOLLOWUP)
       await page.keyboard.press('Tab')
       const confirmBranch = page.getByRole('button', { name: 'Branch', exact: true })
@@ -705,6 +781,293 @@ test.describe('keyboard only through the region model (A12a spec item 7)', () =>
       await expectFocusPlaced(page, `${at}, after ‹ Workspaces`)
 
       expect(await framesOnBody(page), 'frames with focus on <body> from the new branch to the list').toBe(0)
+    })
+  }
+})
+
+// Slice 6's defect (A12a spec §6–7): a control the narrow composition does not
+// render — the panel's resize separator, C1's fullscreen toggle — had focus at
+// 1440. The change into narrow removes it, so focus falls to `body` without
+// ever being inside an `inert` region; the conversation, the region on screen,
+// takes it at its §7 target, the panel root.
+test.describe('focus after a resize that removes the focused control (A12a spec §6)', () => {
+  const removedAtNarrow = [
+    { control: 'the resize separator', locate: (page: Page) => page.getByRole('separator', { name: 'Resize conversation panel' }) },
+    {
+      control: 'the fullscreen toggle',
+      locate: (page: Page) => page.getByRole('button', { name: 'Toggle fullscreen conversation panel', exact: true }),
+    },
+  ]
+
+  for (const { control, locate } of removedAtNarrow) {
+    test(`1440 → 390 with ${control} focused: focus lands on the conversation, not on body`, async ({ page }) => {
+      await mockAuthenticated(page, { workspaces: POPULATED, fixtures: TREE_FIXTURES })
+      await page.setViewportSize(DESKTOP)
+      await page.goto(PATHS.root)
+      await page.waitForLoadState('networkidle')
+      await page.getByRole('tree', TREE_LOCATOR).getByRole('button', { name: 'Open Pricing branch', exact: true }).click()
+      const panel = page.getByRole('complementary', PANEL_LOCATOR)
+      await expect(panel.getByRole('group', { name: 'Branch provenance' })).toBeVisible()
+      const removed = locate(page)
+      await removed.focus()
+      await expect(removed).toBeFocused()
+
+      await resizeTo(page, PORTRAIT_390)
+
+      await expectRegionModel(page, 'conversation', `390 after 1440, ${control} focused`)
+      await expect(removed).toHaveCount(0)
+      await expect(panel).toBeFocused()
+      await expectFocusPlaced(page, `390 after 1440, ${control} focused`)
+    })
+  }
+})
+
+// ---------------------------------------------------------------------------
+// Review M3: the one-column fallback (spec §8, R2-28) keeps A11b's scroll rules.
+// When it is on, the panel scrolls rather than the message list, so following
+// the latest reply, letting go of it and the arrival scroll all act on the
+// panel. Each case also runs where the fallback is off, as the regression check.
+// ---------------------------------------------------------------------------
+
+/** A11b: how close to the bottom still counts as following (`AUTO_SCROLL_BOTTOM_THRESHOLD_PX`). */
+const FOLLOW_THRESHOLD_PX = 48
+
+/**
+ * The thread's scroller as the reader meets it: the panel while it is one
+ * scrolling column (`data-compact`), else the message list.
+ */
+const readThreadScroll = (panel: Locator) =>
+  panel.evaluate((aside) => {
+    const compact = aside.hasAttribute('data-compact')
+    const list = [...aside.querySelectorAll<HTMLElement>('*')].find((el) => getComputedStyle(el).overflowY === 'auto')
+    const scroller = compact ? aside : list
+    if (!scroller) throw new Error('the conversation has no scroller')
+    const range = scroller.scrollHeight - scroller.clientHeight
+    return { compact, top: Math.round(scroller.scrollTop), range: Math.round(range) }
+  })
+
+const STREAMED_PARAGRAPH = (index: number) => `Streamed part ${index + 1}. ${BRANCH_REPLY_PARAGRAPH}\n\n`
+
+/**
+ * A reply that streams one part per `push`. A route cannot hold a response open
+ * and keep writing, so each connection to the turn's event stream answers with
+ * the next part and a short `retry`, and the browser's EventSource reconnects
+ * for the one after. Sends are answered as accepted, with the turn streaming.
+ */
+const routeStreamingReplies = async (page: Page, base: TrpcFixtures) => {
+  const parts: string[] = []
+  const waiting: Array<() => void> = []
+  const sent: Array<ReturnType<typeof messageRow>> = []
+  let seq = 0
+  const currentTurnId = () => `e2e-turn-stream-${sent.length}`
+  const wakeStreams = () => {
+    for (const resolve of waiting.splice(0)) resolve()
+  }
+
+  await page.route('**/chat/turns/*/stream', async (route) => {
+    const turnId = decodeURIComponent(route.request().url().split('/chat/turns/')[1]!.split('/')[0]!)
+    while (turnId === currentTurnId() && parts.length === 0) {
+      await new Promise<void>((resolve) => waiting.push(resolve))
+    }
+    const origin = route.request().headers()['origin'] ?? new URL(route.request().url()).origin
+    const headers = {
+      'access-control-allow-origin': origin,
+      'access-control-allow-credentials': 'true',
+      'content-type': 'text/event-stream',
+    }
+    // A turn the app has moved on from (a later send closed its stream) takes no part;
+    // 204 tells an EventSource not to reconnect.
+    if (turnId !== currentTurnId()) return route.fulfill({ status: 204, headers })
+    const delta = parts.shift()!
+    seq += 1
+    const event = { type: 'token.delta', turnId, seq, ts: new Date().toISOString(), payload: { delta } }
+    await route.fulfill({
+      status: 200,
+      headers,
+      body: `retry: 20\nevent: token.delta\ndata: ${JSON.stringify(event)}\n\n`,
+    })
+  })
+
+  const fixtures: TrpcFixtures = {
+    ...base,
+    messagesByNode: (input) => [...((base.messagesByNode?.(input) as unknown[] | undefined) ?? []), ...sent.filter((row) => row.nodeId === nodeIdOf(input))],
+    conversationSend: (input) => {
+      const { nodeId, text } = input as { nodeId: string; text: string }
+      const userMessage = messageRow(
+        `a1b2c3d4-0000-4000-8000-${String(300 + sent.length).padStart(12, '0')}`,
+        nodeId,
+        'user',
+        text,
+        40 + sent.length,
+      )
+      sent.push(userMessage)
+      wakeStreams()
+      return { turnId: `e2e-turn-stream-${sent.length}`, status: 'processing', userMessage, assistantMessage: null, error: null }
+    },
+  }
+
+  return {
+    fixtures,
+    push: (delta: string) => {
+      parts.push(delta)
+      wakeStreams()
+    },
+  }
+}
+
+/** Signs in at `size` on `fixtures`, chooses the populated workspace from the list landing and opens `nodeTitle`. */
+const openConversationAt = async (
+  page: Page,
+  size: { width: number; height: number },
+  fixtures: TrpcFixtures,
+  nodeTitle: string,
+) => {
+  await mockAuthenticated(page, { workspaces: POPULATED, fixtures })
+  await page.setViewportSize(size)
+  await page.goto(PATHS.root)
+  await page.waitForLoadState('networkidle')
+  await page.getByRole('button', POPULATED_ROW).click()
+  await page.getByRole('tree', TREE_LOCATOR).getByRole('button', { name: `Open ${nodeTitle}`, exact: true }).click()
+  const panel = page.getByRole('complementary', PANEL_LOCATOR)
+  await expect(panel.getByText(nodeTitle, { exact: true }).first()).toBeVisible()
+  return { panel, message: panel.getByRole('textbox', { name: 'Message' }) }
+}
+
+/** A11b's tall conclusion (`a11y-reflow.e2e.ts`): ~6,000 characters, taller than the parent's thread at any size. */
+const TALL_CONCLUSION = Array.from({ length: 24 }, (_, i) => `${i + 1}. ${BRANCH_REPLY_PARAGRAPH}`).join(' ')
+
+/**
+ * A11b's tall-conclusion case: proposes the merge, edits the conclusion to
+ * `TALL_CONCLUSION`, then reaches Approve by Tab and presses it.
+ */
+const approveTallConclusion = async (page: Page, panel: Locator) => {
+  await panel.getByRole('button', { name: 'Merge branch back to parent', exact: true }).click()
+  const card = panel.getByRole('group', { name: 'Merge proposal', exact: true })
+  await expect(card).toBeFocused()
+  await card.getByRole('button', { name: 'Edit', exact: true }).click()
+  await card.getByRole('textbox', { name: 'Edit conclusion' }).fill(TALL_CONCLUSION)
+  await card.getByRole('button', { name: 'Confirm edit', exact: true }).click()
+  await expect(card).toBeFocused()
+  await expect(card).toContainText(TALL_CONCLUSION.slice(0, 80))
+  await page.keyboard.press('Tab')
+  const approve = card.getByRole('button', { name: 'Approve and bring back', exact: true })
+  await expect(approve).toBeFocused()
+  await page.keyboard.press('Enter')
+}
+
+/** S17 in the parent: its panel focused, and the arrival mark on screen once every late scroll has run. */
+const expectArrivalMarkInView = async (page: Page, panel: Locator, compact: boolean) => {
+  await expect(panel.getByRole('heading', { name: 'Pricing strategy' })).toBeVisible()
+  await expect(panel).toBeFocused()
+  const mark = panel.getByText(ARRIVAL_MARK, { exact: true })
+  await expect(mark).toBeAttached()
+  // Long enough for any late re-pin, and for the fallback's switch on the fresh panel.
+  await page.waitForTimeout(2000)
+  const thread = await readThreadScroll(panel)
+  expect(thread.compact, `the one-column fallback is ${compact ? 'on' : 'off'}`).toBe(compact)
+  const box = await mark.evaluate((el) => {
+    const { top, bottom } = el.getBoundingClientRect()
+    return { markTop: Math.round(top), markBottom: Math.round(bottom), viewport: window.innerHeight }
+  })
+  await expect(mark, `the arrival mark is on screen (${JSON.stringify({ ...box, ...thread })})`).toBeInViewport()
+}
+
+/**
+ * Where the fallback is on and off. As in item 8, each case opens the
+ * conversation at the device's full height and then shrinks the viewport, as an
+ * open soft keyboard does (at 844 × 200 the list landing itself has no room to
+ * be used). At 844 × 200 the long-titled node's chrome leaves the list under its
+ * floor, and so does the root's after a merge. At 390 × 400 Pricing branch and
+ * the root keep the list scrolling (review M3's measurements).
+ */
+const FALLBACK_CASES = [
+  { device: LANDSCAPE_844, size: { width: 844, height: 200 }, streamNode: LONG_NODE_TITLE, compact: true },
+  { device: PORTRAIT_390, size: { width: 390, height: 400 }, streamNode: 'Pricing strategy', compact: false },
+] as const
+
+test.describe('the one-column fallback scrolls as the list did (review M3, A11b S17 and L4)', () => {
+  for (const { device, size, streamNode, compact } of FALLBACK_CASES) {
+    const at = `${size.width} × ${size.height}, fallback ${compact ? 'on' : 'off'}`
+
+    test(`${at}: a reader scrolled up stays put while the reply streams; their own send follows again`, async ({
+      page,
+    }) => {
+      const stream = await routeStreamingReplies(page, TREE_FIXTURES)
+      const { panel, message } = await openConversationAt(page, device, stream.fixtures, streamNode)
+      // The keyboard opens for the message box.
+      await message.focus()
+      await resizeTo(page, size)
+      await message.fill('How would the tiers be priced?')
+      await message.press('Enter')
+
+      // Following: each part lands at the bottom.
+      for (let part = 0; part < 6; part += 1) {
+        stream.push(STREAMED_PARAGRAPH(part))
+        await expect(panel.getByText(`Streamed part ${part + 1}.`).first()).toBeAttached()
+      }
+      await expect
+        .poll(async () => {
+          const thread = await readThreadScroll(panel)
+          return thread.range - thread.top <= FOLLOW_THRESHOLD_PX
+        }, { message: 'following the reply at the bottom' })
+        .toBe(true)
+      const following = await readThreadScroll(panel)
+      expect(following.compact, `the one-column fallback is ${compact ? 'on' : 'off'}`).toBe(compact)
+      expect(following.range, 'the thread scrolls').toBeGreaterThan(size.height)
+
+      // The reader scrolls back to the top, with the wheel over the thread.
+      const box = (await panel.boundingBox())!
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+      await page.mouse.wheel(0, -(following.range + 1000))
+      await expect.poll(async () => (await readThreadScroll(panel)).top, { message: 'scrolled to the top' }).toBe(0)
+
+      // Another part lands: the reader is not pulled down.
+      stream.push(STREAMED_PARAGRAPH(6))
+      await expect(panel.getByText('Streamed part 7.').first()).toBeAttached()
+      // Long enough for any re-pin (a frame, the resize observers) to have run.
+      await page.waitForTimeout(500)
+      const held = await readThreadScroll(panel)
+      expect(held.range, 'the part made the thread longer').toBeGreaterThan(following.range)
+      expect(held.top, 'the reader stays where they scrolled to').toBe(0)
+
+      // Their own send follows again, and keeps following the next reply.
+      await message.fill('And for nonprofits?')
+      await message.press('Enter')
+      for (let part = 7; part < 10; part += 1) {
+        stream.push(STREAMED_PARAGRAPH(part))
+        await expect(panel.getByText(`Streamed part ${part + 1}.`).first()).toBeAttached()
+      }
+      await expect
+        .poll(async () => {
+          const thread = await readThreadScroll(panel)
+          return thread.range > 0 && thread.range - thread.top <= FOLLOW_THRESHOLD_PX
+        }, { message: 'following again after the send' })
+        .toBe(true)
+
+      await page.unrouteAll({ behavior: 'ignoreErrors' })
+    })
+
+    test(`${at}: a conclusion taller than the thread, approved at this size, arrives with its mark in view (A11b S17)`, async ({
+      page,
+    }) => {
+      const merge = createMergeFixtures()
+      const { panel } = await openConversationAt(page, device, merge.fixtures, 'Pricing branch')
+      await resizeTo(page, size)
+      await approveTallConclusion(page, panel)
+      await expectArrivalMarkInView(page, panel, compact)
+      expect(merge.calls.approveMerge).toBe(1)
+    })
+
+    // The parent arrives at full height with its list scrolled to the mark; the
+    // window then shortens (split screen, the browser's own toolbars) with focus
+    // still on the panel. The switch must carry the held arrival over.
+    test(`${at}: the held arrival mark stays in view when the window shortens after arriving`, async ({ page }) => {
+      const merge = createMergeFixtures()
+      const { panel } = await openConversationAt(page, device, merge.fixtures, 'Pricing branch')
+      await approveTallConclusion(page, panel)
+      await expectArrivalMarkInView(page, panel, false)
+      await resizeTo(page, size)
+      await expectArrivalMarkInView(page, panel, compact)
     })
   }
 })

@@ -188,6 +188,11 @@ const expectNoShellOverflow = async (page: Page, label: string) => {
  */
 const POPULATED_INTRO: MockWorkspace[] = [{ ...POPULATED[0], title: INTRO_WORKSPACE_TITLE }]
 
+/** The intro workspace's list row, as `POPULATED_ROW` is the populated one's (its title has parentheses). */
+const INTRO_ROW = {
+  name: new RegExp(`^${INTRO_WORKSPACE_TITLE.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`),
+} as const
+
 /** Cards visible on first render: the root, Pricing branch, the long title and Merged (Closed and Deferred fold). */
 const VISIBLE_CARD_COUNT = 4
 
@@ -251,12 +256,13 @@ const assertConversationRegion = async (page: Page) => {
 
 /**
  * Brings the tree on screen. At narrow: from the list landing, taps the
- * workspace row; then, if a conversation is open, taps ‹ Tree.
+ * workspace row (`row`, the populated one by default); then, if a
+ * conversation is open, taps ‹ Tree.
  */
-const toTree = async (page: Page, width: number) => {
+const toTree = async (page: Page, width: number, row: { name: RegExp } = POPULATED_ROW) => {
   if (!isNarrow(width)) return
   if (await page.getByRole('heading', LIST_HEADING).isVisible()) {
-    await page.getByRole('button', POPULATED_ROW).click()
+    await page.getByRole('button', row).click()
   }
   const back = page.getByRole('button', BAR_TO_TREE)
   if (await back.isVisible()) await back.click()
@@ -1638,6 +1644,9 @@ const measureOffPathThenReturn = async (
 
   await guideRegionOf(page).getByRole('button', { name: GUIDE_ACTION_LABELS[wayBack], exact: true }).click()
   await expect(guideStepTextOf(page)).toBeFocused()
+  // A12a: at narrow the way back lands in the conversation region, the strip still
+  // above it, and the guide keeps the focus its action asked for (A12a spec §7, C12).
+  if (isNarrow(width)) await assertConversationRegion(page)
 }
 
 // A09: the welcome's new hierarchy, the first-run offer and the guide strip
@@ -2207,6 +2216,8 @@ test.describe('reflow contract (ADR-0004) — guided first run (A09)', () => {
         GUIDE_ACTION_LABELS['not-now'],
       ])
       // The workspace under the offer is the populated intro tree, not the welcome.
+      // At narrow the landing is the list, under the strip; the tree is one tap away.
+      await toTree(page, width, INTRO_ROW)
       await expect(page.getByRole('tree', { name: 'Discussion tree' }).getByRole('treeitem')).toHaveCount(
         VISIBLE_CARD_COUNT,
       )
@@ -2224,7 +2235,9 @@ test.describe('reflow contract (ADR-0004) — guided first run (A09)', () => {
       await expectGuideAtStep(page, 1)
       await expect(guideStepTextOf(page)).toContainText(PRODUCT_LABELS.BRANCH_FROM_REPLY)
       await expect(guideButtons(page)).toHaveText([GUIDE_ACTION_LABELS['hide-guide']])
-      await expect(tree.getByRole('treeitem', { name: GUIDED_ROOT_TITLE })).toHaveAttribute('aria-selected', 'true')
+      await readInTree(page, width, () =>
+        expect(tree.getByRole('treeitem', { name: GUIDED_ROOT_TITLE })).toHaveAttribute('aria-selected', 'true'),
+      )
       await expect(panel.getByRole('heading', { name: GUIDED_ROOT_TITLE })).toBeVisible()
       await expect(
         panel.getByRole('button', { name: PRODUCT_LABELS.BRANCH_FROM_REPLY, exact: true }).last(),
@@ -2241,7 +2254,9 @@ test.describe('reflow contract (ADR-0004) — guided first run (A09)', () => {
 
       await expectGuideAtStep(page, 2)
       await expect(guideStepTextOf(page)).toContainText(PRODUCT_LABELS.MERGE)
-      await expect(tree.getByRole('treeitem', { name: GUIDED_BRANCH_TITLE })).toHaveAttribute('aria-selected', 'true')
+      await readInTree(page, width, () =>
+        expect(tree.getByRole('treeitem', { name: GUIDED_BRANCH_TITLE })).toHaveAttribute('aria-selected', 'true'),
+      )
       await expect(panel.getByRole('group', { name: 'Branch provenance' })).toBeVisible()
       await expect(panel.getByRole('button', MERGE_BUTTON)).toBeVisible()
 
@@ -2256,8 +2271,8 @@ test.describe('reflow contract (ADR-0004) — guided first run (A09)', () => {
 
       await expectGuideAtStep(page, 3)
       await expect(guideStepTextOf(page)).toContainText(PRODUCT_LABELS.APPROVE)
-      await expect(tree.getByRole('treeitem', { name: GUIDED_BRANCH_TITLE })).toHaveAccessibleDescription(
-        /Needs Approval/,
+      await readInTree(page, width, () =>
+        expect(tree.getByRole('treeitem', { name: GUIDED_BRANCH_TITLE })).toHaveAccessibleDescription(/Needs Approval/),
       )
       await expect(panel.getByRole('group', PROPOSAL_CARD).getByRole('button', APPROVE_BUTTON)).toBeVisible()
 
@@ -2280,7 +2295,9 @@ test.describe('reflow contract (ADR-0004) — guided first run (A09)', () => {
         GUIDE_ACTION_LABELS['continue-on-your-own'],
         GUIDE_ACTION_LABELS['start-fresh-example'],
       ])
-      await expect(tree.getByRole('treeitem', { name: GUIDED_BRANCH_TITLE })).toHaveAccessibleDescription(/Merged/)
+      await readInTree(page, width, () =>
+        expect(tree.getByRole('treeitem', { name: GUIDED_BRANCH_TITLE })).toHaveAccessibleDescription(/Merged/),
+      )
       await expect(panel.getByRole('heading', { name: GUIDED_ROOT_TITLE })).toBeVisible()
       await expect.poll(async () => (await readStoredGuidance(page))?.status).toBe('completed')
 

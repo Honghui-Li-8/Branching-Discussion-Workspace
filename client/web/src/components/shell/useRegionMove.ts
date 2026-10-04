@@ -6,6 +6,7 @@ import {
   selectRegion,
   type ShellRegion,
 } from '../../store/slices/appShellSlice'
+import { focusedBeforeNarrow } from './useLayoutMode'
 
 /**
  * A move between regions at narrow (A12a spec §7). `from` is the region on
@@ -20,12 +21,39 @@ export type RegionMove = {
 }
 
 /**
- * Whether focus was left behind in a region that has just been hidden (A12a
- * spec §6). Read in a layout effect, after the commit applied `inert` and
- * before the browser's focus fixup could move focus to `body`. Focus on `body`
- * itself (a fresh page) is not stranded: nothing to recover.
+ * Whether focus was left behind by the move into narrow (A12a spec §6): in a
+ * region that has just been hidden, or lost to `body` because the control that
+ * had it is not rendered at narrow (the panel's resize separator, C1's
+ * fullscreen toggle). Read in a layout effect, after the commit applied
+ * `inert` and removed those controls, and before the browser's focus fixup
+ * could move focus to `body`. Focus on `body` that was already there before
+ * the change (a fresh page) is not stranded: nothing to recover.
  */
-export const isFocusStranded = () => document.activeElement?.closest('[inert]') != null
+export const isFocusStranded = () => {
+  const active = document.activeElement
+  if (active?.closest('[inert]') != null) return true
+  const before = focusedBeforeNarrow()
+  const onBody = active === null || active === document.body
+  return onBody && before !== null && before !== document.body && before !== active
+}
+
+/**
+ * Marks `main`'s region row (the region bar and the tree view). Everything else
+ * in `main` is the persistent strip above the regions (A12a spec §3, R2-17):
+ * A09's guide, shown in every region and never hidden.
+ */
+export const REGION_ROW_ATTRIBUTE = 'data-region-row' as const
+
+/**
+ * Whether focus is in the persistent strip. A region move the guide started
+ * (its Open main topic or Open branch, or a guided create) leaves focus to the
+ * guide's own rule, its step text (A12a spec §7, C12): the strip stays on
+ * screen, so that focus is never lost or stranded.
+ */
+export const isFocusInStrip = () => {
+  const active = document.activeElement
+  return active?.closest('main') != null && active.closest(`[${REGION_ROW_ATTRIBUTE}]`) === null
+}
 
 /**
  * Calls `onMove` once per region move at narrow, after the commit that applied

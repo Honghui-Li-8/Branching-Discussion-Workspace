@@ -125,7 +125,7 @@ const getNodeConclusion = (messages: TreeMessage[] | undefined, loadError: strin
 
 const AUTO_SCROLL_BOTTOM_THRESHOLD_PX = 48
 
-const isNearBottom = (element: HTMLDivElement): boolean =>
+const isNearBottom = (element: HTMLElement): boolean =>
   element.scrollHeight - (element.scrollTop + element.clientHeight) <=
   AUTO_SCROLL_BOTTOM_THRESHOLD_PX
 
@@ -564,6 +564,10 @@ export const NodeConversationPanel = ({
   // While it holds, nothing re-pins the thread to the bottom; the user's own
   // scroll gesture or send releases it.
   const isArrivalHeldRef = useRef(false)
+  // A12a spec §8 (review M3): true while the panel scrolls as one column. The
+  // thread's scroller is then the panel, not the message list, so the follow,
+  // the "scrolled up" test and the arrival scroll act on the panel.
+  const isColumnScrollingRef = useRef(false)
   const arrivedMessageIdRef = useRef<string | null>(null)
   const currentTimedStageRef = useRef<TurnStage | null>(null)
   const currentStageStartedAtMsRef = useRef<number | null>(null)
@@ -736,29 +740,47 @@ export const NodeConversationPanel = ({
       scrollConversationToBottom()
     }
 
+    const panel = panelRef.current
     const handleScroll = () => {
       if (isArrivalHeldRef.current) {
         return
       }
-      isPinnedToBottomRef.current = isNearBottom(scrollContainer)
+      const threadScroller = isColumnScrollingRef.current ? panel : scrollContainer
+      if (threadScroller) {
+        isPinnedToBottomRef.current = isNearBottom(threadScroller)
+      }
     }
     // The user's own gesture, which comes before the scroll it causes.
     const releaseArrivalHold = () => {
       isArrivalHeldRef.current = false
     }
-    const panel = panelRef.current
+    // In one scrolling column (A12a, review M3) a gesture anywhere on the panel
+    // scrolls the thread, and the panel's own scrollbar is the panel itself.
+    const releaseOnColumnGesture = (event: Event) => {
+      if (isColumnScrollingRef.current && (event.type !== 'pointerdown' || event.target === panel)) {
+        releaseArrivalHold()
+      }
+    }
 
     scrollContainer.addEventListener('scroll', handleScroll, { passive: true })
     scrollContainer.addEventListener('wheel', releaseArrivalHold, { passive: true })
     scrollContainer.addEventListener('touchstart', releaseArrivalHold, { passive: true })
     scrollContainer.addEventListener('pointerdown', releaseArrivalHold)
     panel?.addEventListener('keydown', releaseArrivalHold)
+    panel?.addEventListener('scroll', handleScroll, { passive: true })
+    panel?.addEventListener('wheel', releaseOnColumnGesture, { passive: true })
+    panel?.addEventListener('touchstart', releaseOnColumnGesture, { passive: true })
+    panel?.addEventListener('pointerdown', releaseOnColumnGesture)
     return () => {
       scrollContainer.removeEventListener('scroll', handleScroll)
       scrollContainer.removeEventListener('wheel', releaseArrivalHold)
       scrollContainer.removeEventListener('touchstart', releaseArrivalHold)
       scrollContainer.removeEventListener('pointerdown', releaseArrivalHold)
       panel?.removeEventListener('keydown', releaseArrivalHold)
+      panel?.removeEventListener('scroll', handleScroll)
+      panel?.removeEventListener('wheel', releaseOnColumnGesture)
+      panel?.removeEventListener('touchstart', releaseOnColumnGesture)
+      panel?.removeEventListener('pointerdown', releaseOnColumnGesture)
     }
   }, [node.id])
 
@@ -1096,6 +1118,31 @@ export const NodeConversationPanel = ({
   // following the latest reply never scrolls the composer away. Above the
   // threshold nothing changes.
   const compact = useChromeOverflow(panelRef, conversationScrollRef, isNarrow)
+
+  // Review M3: the switch moves the thread to the other scroller, and the old
+  // one's offset does not carry over (the list's collapses to 0 as it grows to
+  // its content). Re-apply what the reader had: the held arrival (A11b S17), or
+  // the bottom while following. A control the user focused inside the panel
+  // (the composer as the keyboard opens) was already brought into view by
+  // `useChromeOverflow`, and wins.
+  useLayoutEffect(() => {
+    if (isColumnScrollingRef.current === compact.overflows) {
+      return
+    }
+    isColumnScrollingRef.current = compact.overflows
+    const panel = panelRef.current
+    const focused = document.activeElement
+    if (!panel || (focused !== panel && panel.contains(focused))) {
+      return
+    }
+    if (isArrivalHeldRef.current) {
+      conversationScrollRef.current
+        ?.querySelector<HTMLElement>('[data-merge-arrival]')
+        ?.scrollIntoView({ block: 'start', behavior: 'auto' })
+    } else if (isPinnedToBottomRef.current) {
+      scrollConversationToBottom()
+    }
+  }, [compact.overflows])
 
   return (
     <aside
