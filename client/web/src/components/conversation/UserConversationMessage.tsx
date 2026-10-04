@@ -13,6 +13,8 @@ type UserConversationMessageProps = {
 
 // A11d (P4.9): a message on its way carries nothing of its own; the status
 // line carries the stage. Only a message that was not sent says so here.
+// A11d (P1.1, R1-1): the user's own words are a tinted bubble on the right,
+// with no shadow, so they read apart from the flat, full-width replies.
 export const UserConversationMessage = ({
   message,
   isFailed,
@@ -22,12 +24,12 @@ export const UserConversationMessage = ({
 }: UserConversationMessageProps) => {
   return (
     <div className="flex justify-end">
-      <div className="max-w-[82%]">
+      <div className="min-w-0 max-w-[85%]">
         <div
-          className={`rounded-xl px-3 py-2 text-sm leading-relaxed shadow-sm ${
+          className={`rounded-lg border px-3 py-2 text-body ${
             isFailed
-              ? 'border border-error-wash bg-error-tint text-error-strong'
-              : 'bg-slate-950 text-white'
+              ? 'border-error-wash bg-error-tint text-error-strong'
+              : 'border-accent-wash bg-accent-tint text-text-default'
           }`}
           style={{ overflowWrap: 'anywhere' }}
         >

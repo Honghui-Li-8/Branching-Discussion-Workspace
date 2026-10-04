@@ -1,6 +1,8 @@
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import rehypeHighlight from 'rehype-highlight'
+import type { ReactNode } from 'react'
+import { TOP_REPLY_HEADING_LEVEL, markdownHeadingLevels, type HeadingLevel } from './markdownHeadingLevels'
 
 type ModelMarkdownProps = {
   content: string
@@ -23,7 +25,20 @@ const toSafeHref = (href: string): string | null => {
   return /^https?:\/\//i.test(trimmed) || /^mailto:/i.test(trimmed) ? trimmed : null
 }
 
+// A11d (P3.1): the type scale by rank under the panel title, not by level.
+const HEADING_SIZE_BY_RANK = ['text-heading', 'text-body', 'text-label', 'text-label'] as const
+
+const ModelHeading = ({ level, children }: { level: HeadingLevel; children: ReactNode }) => {
+  const Tag = `h${level}` as const
+  const size = HEADING_SIZE_BY_RANK[level - TOP_REPLY_HEADING_LEVEL] ?? 'text-label'
+  return <Tag className={`m-0 ${size} font-semibold leading-tight text-text-default`}>{children}</Tag>
+}
+
+const LINK_CLASS = 'text-text-link underline underline-offset-2'
+
 export const ModelMarkdown = ({ content }: ModelMarkdownProps) => {
+  // A reply's own heading levels, demoted under the panel's title (A11d, P3.1).
+  const headingLevels = markdownHeadingLevels(content)
   return (
     <div className="model-markdown flex flex-col gap-2.5" style={{ overflowWrap: 'anywhere' }}>
       <ReactMarkdown
@@ -31,24 +46,24 @@ export const ModelMarkdown = ({ content }: ModelMarkdownProps) => {
         rehypePlugins={[rehypeHighlight]}
         urlTransform={markdownUrlTransform}
         components={{
-          h1: ({ children }) => <h1 className="m-0 text-[1.1rem] font-semibold leading-tight">{children}</h1>,
-          h2: ({ children }) => <h2 className="m-0 text-[1.02rem] font-semibold leading-tight">{children}</h2>,
-          h3: ({ children }) => <h3 className="m-0 text-[0.98rem] font-semibold leading-tight">{children}</h3>,
-          h4: ({ children }) => <h4 className="m-0 text-[0.94rem] font-semibold leading-tight">{children}</h4>,
-          h5: ({ children }) => <h5 className="m-0 text-[0.9rem] font-semibold leading-tight">{children}</h5>,
-          h6: ({ children }) => <h6 className="m-0 text-[0.88rem] font-semibold leading-tight">{children}</h6>,
+          h1: ({ children }) => <ModelHeading level={headingLevels[1]}>{children}</ModelHeading>,
+          h2: ({ children }) => <ModelHeading level={headingLevels[2]}>{children}</ModelHeading>,
+          h3: ({ children }) => <ModelHeading level={headingLevels[3]}>{children}</ModelHeading>,
+          h4: ({ children }) => <ModelHeading level={headingLevels[4]}>{children}</ModelHeading>,
+          h5: ({ children }) => <ModelHeading level={headingLevels[5]}>{children}</ModelHeading>,
+          h6: ({ children }) => <ModelHeading level={headingLevels[6]}>{children}</ModelHeading>,
           p: ({ children }) => <p className="m-0 whitespace-pre-wrap">{children}</p>,
           ul: ({ children, ...props }) => <ul {...props} className="m-0 list-disc pl-5">{children}</ul>,
           ol: ({ children, ...props }) => <ol {...props} className="m-0 list-decimal pl-5">{children}</ol>,
           li: ({ children, ...props }) => <li {...props} className="my-1">{children}</li>,
           blockquote: ({ children }) => (
-            <blockquote className="m-0 border-l-2 border-[#abd0e5] pl-3 text-[#2d617f]">{children}</blockquote>
+            <blockquote className="m-0 border-l-2 border-border-strong pl-3 text-text-secondary">{children}</blockquote>
           ),
 
           // pre wraps all fenced code blocks (both highlighted and plain).
           // Provides overflow containment; the inner code element handles font and color.
           pre: ({ children }) => (
-            <pre className="m-0 overflow-x-auto rounded-md border border-[#d0e5f2] bg-[#f4fafe] p-2.5">
+            <pre className="m-0 overflow-x-auto rounded-md border border-border-default bg-bg-subtle p-2.5">
               {children}
             </pre>
           ),
@@ -64,7 +79,7 @@ export const ModelMarkdown = ({ content }: ModelMarkdownProps) => {
 
             if (isFenced) {
               return (
-                <code className={`font-mono text-[0.78rem] ${className}`}>
+                <code className={`font-mono text-label ${className}`}>
                   {children}
                 </code>
               )
@@ -72,14 +87,14 @@ export const ModelMarkdown = ({ content }: ModelMarkdownProps) => {
 
             if (String(children).includes('\n')) {
               return (
-                <code className="font-mono text-[0.78rem] text-[#1b4f6c]">
+                <code className="font-mono text-label text-text-default">
                   {children}
                 </code>
               )
             }
 
             return (
-              <code className="rounded bg-[#eef6fb] px-1 py-0.5 font-mono text-[0.8rem] text-[#1d4f68]">
+              <code className="rounded-sm bg-bg-subtle px-1 py-0.5 font-mono text-label text-text-default">
                 {children}
               </code>
             )
@@ -97,7 +112,7 @@ export const ModelMarkdown = ({ content }: ModelMarkdownProps) => {
                 href={safeHref}
                 target="_blank"
                 rel="noreferrer noopener"
-                className="text-[#1d5f83] underline decoration-[#6fa6c4] underline-offset-2"
+                className={LINK_CLASS}
               >
                 {children}
               </a>
@@ -123,7 +138,7 @@ export const ModelMarkdown = ({ content }: ModelMarkdownProps) => {
                   href={safeHref}
                   target="_blank"
                   rel="noreferrer noopener"
-                  className="text-[#1d5f83] underline decoration-[#6fa6c4] underline-offset-2"
+                  className={LINK_CLASS}
                 >
                   {label}
                 </a>
@@ -139,11 +154,13 @@ export const ModelMarkdown = ({ content }: ModelMarkdownProps) => {
 
           table: ({ children }) => (
             <div className="overflow-x-auto">
-              <table className="w-full border-collapse text-xs">{children}</table>
+              <table className="w-full border-collapse text-label">{children}</table>
             </div>
           ),
-          th: ({ children }) => <th className="border border-[#c6deec] bg-[#f1f9ff] px-2 py-1 text-left">{children}</th>,
-          td: ({ children }) => <td className="border border-[#c6deec] px-2 py-1 align-top">{children}</td>,
+          th: ({ children }) => (
+            <th className="border border-border-default bg-bg-subtle px-2 py-1 text-left font-semibold">{children}</th>
+          ),
+          td: ({ children }) => <td className="border border-border-default px-2 py-1 align-top">{children}</td>,
         }}
       >
         {content}

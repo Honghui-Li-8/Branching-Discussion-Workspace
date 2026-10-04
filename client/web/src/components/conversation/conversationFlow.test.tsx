@@ -867,6 +867,32 @@ describe('conversation-flow seam (A11d)', () => {
       expect(await seriousViolations(container)).toHaveLength(0)
     })
 
+    it('C1 → C3: Retry on the failed load loads the messages again and frees Send (P1.6)', async () => {
+      const { container, backend, calls, settled } = renderFlow()
+      backend.failNext('messagesByNode', 'Network down.')
+      const card = await within(await screen.findByRole('region', { name: 'Discussion tree view' })).findByRole(
+        'treeitem',
+        { name: ROOT_TITLE },
+      )
+      fireEvent.click(within(card).getByRole('button', { name: `Open ${ROOT_TITLE}` }))
+      await waitFor(() => expectSend({ reason: COPY.loadFailed }))
+      await settled()
+      expect(inThread(/^Failed to load messages: /)).toHaveLength(1)
+      expect(inThread(ROOT_REPLY_TEXT)).toHaveLength(0)
+      const loadsBefore = callsTo(calls, 'messagesByNode')
+      expect(await seriousViolations(container)).toHaveLength(0)
+
+      fireEvent.click(within(panel()).getByRole('button', { name: 'Retry' }))
+
+      await waitFor(() => expect(inThread(ROOT_REPLY_TEXT)).toHaveLength(1))
+      await settled()
+      expect(callsTo(calls, 'messagesByNode')).toBe(loadsBefore + 1)
+      expect(inThread(/^Failed to load messages: /)).toHaveLength(0)
+      typeMessage(QUESTION)
+      expectSend('enabled')
+      expect(await seriousViolations(container)).toHaveLength(0)
+    })
+
     it('C11: while a merge proposal is generated, Send runs A11c\'s refusal like Enter; the conversation regions carry no merge text', async () => {
       const { container, backend, calls, openBranch, settled } = renderFlow()
       await openBranch()

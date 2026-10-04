@@ -7,6 +7,8 @@ import { AssistantConversationMessage } from './AssistantConversationMessage'
 import { getBranchSummaryLabelForMessage } from './branchConversationView'
 import { MergeProposalCard } from '../merge/MergeProposalCard'
 import { MergeEventMessage } from '../merge/MergeEventMessage'
+import { Button } from '../ui/button'
+import { ICONS } from '../../lib/icons'
 
 type ConversationMessageListProps = {
   nodeId: string
@@ -18,6 +20,8 @@ type ConversationMessageListProps = {
   isLoading: boolean
   errorMessage: string | null
   inheritedErrorMessage: string | null
+  /** A11d (P1.6, C1): loads the messages again after a failed load. */
+  onRetryLoad?: () => void
   failedMessageIds: Set<string>
   /** A11d (C7, C9): the note for the saved message whose reply failed, this session only. */
   replyFailedNote?: { messageId: string; text: string } | null
@@ -72,7 +76,7 @@ const renderMessageRow = ({
 }: MessageRowProps) => {
   const branchSummaryLabel = getBranchSummaryLabelForMessage(message)
   if (branchSummaryLabel) {
-    return <BranchEventRow key={message.id} label={branchSummaryLabel} />
+    return <BranchPointRow key={message.id} label={branchSummaryLabel} />
   }
 
   if (message.metadata?.eventType === STRUCTURAL_MESSAGE_TYPES.mergeProposal) {
@@ -117,23 +121,25 @@ const renderMessageRow = ({
   )
 }
 
-const BranchDividerRow = ({ label }: { label: string | null }) => (
-  <div className="my-2 flex items-center gap-3 px-1" aria-label="Branch divider">
-    <div className="h-px flex-1 bg-slate-200" />
-    <p className="m-0 max-w-[70%] text-center text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">
-      {label ? `Branch from ${label}` : 'Branch point'}
+/**
+ * A11d (P1.3, P1.4, R1-2): one structural row where the branch starts, in
+ * place of a divider plus a pill. Caption scale, centred, an icon plus text
+ * (never colour alone), plain text with no label on a generic element.
+ */
+const BranchPointRow = ({ label }: { label: string | null }) => (
+  <div className="my-2 flex items-center gap-3">
+    <div className="h-px min-w-4 flex-1 bg-border-default" aria-hidden="true" />
+    <p className="m-0 flex min-w-0 max-w-prose items-start gap-1.5 text-center text-caption text-text-muted">
+      <ICONS.branch className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+      <span className="min-w-0 [overflow-wrap:anywhere]">
+        {label ? `Branched from “${label}”` : 'Branch point'}
+      </span>
     </p>
-    <div className="h-px flex-1 bg-slate-200" />
+    <div className="h-px min-w-4 flex-1 bg-border-default" aria-hidden="true" />
   </div>
 )
 
-const BranchEventRow = ({ label }: { label: string | null }) => (
-  <div className="flex justify-center">
-    <div className="max-w-[88%] rounded-full border border-slate-200 bg-slate-50 px-4 py-2 text-center text-[12px] text-slate-600">
-      {label ? `Branched from: ${label}` : 'Branched from selected context'}
-    </div>
-  </div>
-)
+const LOAD_ERROR_CLASS = 'm-0 rounded-md border border-error-wash bg-error-tint p-3 text-label text-error-strong'
 
 const InheritedHistorySection = ({
   nodeId,
@@ -162,10 +168,8 @@ const InheritedHistorySection = ({
   if (messages.length === 0) {
     if (errorMessage) {
       return (
-        <section className="mb-3 rounded-xl border border-slate-200 bg-white p-3 text-slate-600">
-          <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
-            Failed to load inherited history: {errorMessage}
-          </div>
+        <section className="mb-3 rounded-lg bg-bg-subtle p-3">
+          <p className={LOAD_ERROR_CLASS}>Failed to load inherited history: {errorMessage}</p>
         </section>
       )
     }
@@ -173,11 +177,16 @@ const InheritedHistorySection = ({
     return null
   }
 
+  // A11d (P2.1, P2.2, R1-3): context, not this branch's own thread. It reads as
+  // secondary through its surface, the toggle's caption style and spacing; its
+  // text keeps full contrast (no opacity). A11b's S19 pins the markup: an
+  // unnamed section, the toggle its only button, whose text is exactly
+  // "Inherited history" then "Hide"/"Show", expanded by default, no heading.
   return (
-    <section className="mb-3 rounded-xl border border-slate-200 bg-white p-3 text-slate-600">
+    <section className="mb-3 rounded-lg bg-bg-subtle px-3 pt-2 pb-3">
       <button
         type="button"
-        className="flex w-full items-center justify-between rounded-md border border-transparent bg-transparent px-1 py-0 text-left text-[12px] font-semibold uppercase tracking-[0.08em] text-slate-500 transition-colors duration-150 hover:border-slate-200 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40"
+        className="flex min-h-6 w-full items-center justify-between gap-3 rounded-md px-1 text-left text-caption font-semibold uppercase tracking-wide text-text-muted transition-colors duration-150 hover:bg-bg-muted hover:text-text-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-bg-subtle"
         onClick={() => setIsExpanded((current) => !current)}
         aria-expanded={isExpanded}
       >
@@ -186,12 +195,8 @@ const InheritedHistorySection = ({
       </button>
 
       {isExpanded ? (
-        <div className="mt-3 flex flex-col gap-2 opacity-75">
-          {errorMessage ? (
-            <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700 opacity-100">
-              Failed to load inherited history: {errorMessage}
-            </div>
-          ) : null}
+        <div className="mt-3 flex flex-col gap-2">
+          {errorMessage ? <p className={LOAD_ERROR_CLASS}>Failed to load inherited history: {errorMessage}</p> : null}
 
           {messages.map((message) =>
             renderMessageRow({
@@ -221,6 +226,7 @@ export const ConversationMessageList = ({
   isLoading,
   errorMessage,
   inheritedErrorMessage,
+  onRetryLoad,
   failedMessageIds,
   replyFailedNote = null,
   onRetryFailedMessage,
@@ -236,18 +242,33 @@ export const ConversationMessageList = ({
   return (
     <div
       ref={conversationScrollRef}
-      className="min-h-0 flex-1 overflow-y-auto bg-slate-50 px-4 py-3"
+      className="min-h-0 flex-1 overflow-y-auto bg-bg-default px-4 py-3"
       style={{ minHeight: 0 }}
     >
       <div className="flex min-h-full flex-col justify-end gap-2">
         {isLoading ? (
-          <p className="m-0 self-stretch rounded-lg border border-dashed border-slate-300 bg-white p-3 text-sm text-slate-500">
+          <p className="m-0 self-stretch rounded-md border border-dashed border-border-strong p-3 text-label text-text-muted">
             Loading messages...
           </p>
         ) : errorMessage ? (
-          <p className="m-0 self-stretch rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
-            Failed to load messages: {errorMessage}
-          </p>
+          // A11d (P1.6, C1): the failure says what failed and offers Retry in place.
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 self-stretch rounded-md border border-error-wash bg-error-tint p-3">
+            <p className="m-0 min-w-0 flex-1 text-label text-error-strong [overflow-wrap:anywhere]">
+              Failed to load messages: {errorMessage}
+            </p>
+            {onRetryLoad ? (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                className="focus-visible:ring-focus"
+                onClick={onRetryLoad}
+              >
+                <ICONS.retry className="h-4 w-4" aria-hidden="true" />
+                Retry
+              </Button>
+            ) : null}
+          </div>
         ) : messages.length || inheritedMessages.length || branchEventMessage ? (
           <>
             <InheritedHistorySection
@@ -262,10 +283,8 @@ export const ConversationMessageList = ({
             />
 
             {branchEventMessage || inheritedMessages.length > 0 ? (
-              <BranchDividerRow label={branchSummaryLabel} />
+              <BranchPointRow label={branchSummaryLabel} />
             ) : null}
-
-            {branchEventMessage ? <BranchEventRow label={branchSummaryLabel} /> : null}
 
             {messages.map((message) =>
               renderMessageRow({
@@ -286,8 +305,8 @@ export const ConversationMessageList = ({
           </>
         ) : (
           <div className="flex flex-col items-center justify-center gap-3 py-12 text-center">
-            <span className="text-3xl opacity-30" aria-hidden="true">✦</span>
-            <p className="m-0 text-sm text-slate-500">What would you like to explore?</p>
+            <span className="text-3xl text-text-disabled" aria-hidden="true">✦</span>
+            <p className="m-0 text-label text-text-muted">What would you like to explore?</p>
           </div>
         )}
         <div ref={bottomAnchorRef} className="h-px w-full shrink-0" aria-hidden="true" />

@@ -15,6 +15,8 @@ import {
   MD_DIVIDER,
   MD_EMPHASIS,
   MD_HEADINGS,
+  MD_HEADINGS_FROM_H2,
+  MD_HEADINGS_SKIPPED,
   MD_IMAGE,
   MD_INLINE_CODE,
   MD_LINKS,
@@ -92,6 +94,14 @@ export const MarkdownE2EHarness = () => {
 
         <Section testId="fixture-headings" label="Headings h1–h6">
           <ModelMarkdown content={MD_HEADINGS} />
+        </Section>
+
+        <Section testId="fixture-headings-from-h2" label="Headings starting at ##">
+          <ModelMarkdown content={MD_HEADINGS_FROM_H2} />
+        </Section>
+
+        <Section testId="fixture-headings-skipped" label="Headings ## then ####">
+          <ModelMarkdown content={MD_HEADINGS_SKIPPED} />
         </Section>
 
         <Section testId="fixture-emphasis" label="Emphasis / strikethrough">

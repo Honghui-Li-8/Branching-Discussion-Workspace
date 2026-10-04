@@ -1102,6 +1102,7 @@ export const NodeConversationPanel = ({
           isLoading={conversation.isLoadingMessages}
           errorMessage={conversation.messagesLoadError}
           inheritedErrorMessage={conversationView.inheritedMessagesLoadError}
+          onRetryLoad={conversation.refetchMessages}
           failedMessageIds={conversation.failedMessageIds}
           replyFailedNote={
             replyFailedMessage ? { messageId: replyFailedMessage.id, text: COMPOSER_TEXT.replyFailed } : null

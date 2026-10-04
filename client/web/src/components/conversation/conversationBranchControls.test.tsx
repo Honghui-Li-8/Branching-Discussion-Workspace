@@ -11,8 +11,16 @@
  * e2e/assistant-markdown-annotation.e2e.ts. The branch provenance bar is
  * tested here too: what it names, and that "Back to parent" opens the parent
  * through the store.
+ *
+ * A11d adds the message roles as assistive technology meets them: the one
+ * branch-point row, the inherited-history section within the markup A11b's
+ * S19 pins (`merge/mergeFlow.test.tsx`), a description that tells two
+ * "Branch from this reply" buttons apart, and Retry on a failed load. The
+ * look itself (tints, no opacity) is not observable here; it is checked in
+ * the browser.
  */
 import { createRef, type ReactNode, type Ref } from 'react'
+import { STRUCTURAL_MESSAGE_TYPES } from '@branching/shared'
 import { cleanup, fireEvent, screen, within } from '@testing-library/react'
 
 import { ConversationMessageList } from './ConversationMessageList'
@@ -71,6 +79,20 @@ const INHERITED_REPLY: TreeMessage = {
   role: 'assistant',
   content: 'An inherited reply.',
 }
+const SOURCE_TEXT = 'Annual plans convert better than monthly ones.'
+/** The structural message an app-created branch starts with. */
+const BRANCH_EVENT: TreeMessage = {
+  id: '55555555-5555-4555-8555-555555555555',
+  role: 'user',
+  content: `Branched from: ${SOURCE_TEXT}`,
+  metadata: {
+    eventType: STRUCTURAL_MESSAGE_TYPES.branchEvent,
+    sourceNodeId: 'parent-node-1',
+    sourceMessageId: INHERITED_REPLY.id,
+    sourceContext: SOURCE_TEXT,
+    branchNodeId: 'node-1',
+  },
+}
 // Streaming and optimistic replies carry client ids until the server persists them.
 const STREAMING_REPLY: TreeMessage = {
   id: 'streaming-assistant-1',
@@ -81,21 +103,30 @@ const STREAMING_REPLY: TreeMessage = {
 const renderMessages = ({
   messages,
   inheritedMessages = [],
+  branchEventMessage = null,
+  branchSummaryLabel = null,
+  errorMessage = null,
+  onRetryLoad,
 }: {
   messages: TreeMessage[]
   inheritedMessages?: TreeMessage[]
+  branchEventMessage?: TreeMessage | null
+  branchSummaryLabel?: string | null
+  errorMessage?: string | null
+  onRetryLoad?: () => void
 }) =>
   renderWithProviders(
     <ConversationMessageList
       nodeId="node-1"
       messages={messages}
       inheritedMessages={inheritedMessages}
-      branchEventMessage={null}
-      branchSummaryLabel={null}
+      branchEventMessage={branchEventMessage}
+      branchSummaryLabel={branchSummaryLabel}
       conversationModel="gpt-5"
       isLoading={false}
-      errorMessage={null}
+      errorMessage={errorMessage}
       inheritedErrorMessage={null}
+      onRetryLoad={onRetryLoad}
       failedMessageIds={new Set()}
       onRetryFailedMessage={() => {}}
       onDismissFailedMessage={() => {}}
@@ -167,6 +198,122 @@ describe('"Branch from this reply"', () => {
 
     expect(mockSelectWholeReply).toHaveBeenCalledTimes(1)
     expect(document.activeElement).toBe(button)
+  })
+})
+
+describe('"Branch from this reply" descriptions (A11d, P1.9)', () => {
+  test('two buttons keep one visible label and name, and each is described by its own reply', async () => {
+    const { container } = renderMessages({ messages: [USER_MESSAGE, OWN_REPLY_A, OWN_REPLY_B] })
+
+    const [first, second] = branchButtons()
+    expect(first.textContent).toBe(BRANCH_FROM_REPLY)
+    expect(second.textContent).toBe(BRANCH_FROM_REPLY)
+    expect(screen.getByRole('button', { name: BRANCH_FROM_REPLY, description: `Reply: ${OWN_REPLY_A.content}` })).toBe(
+      first,
+    )
+    expect(screen.getByRole('button', { name: BRANCH_FROM_REPLY, description: `Reply: ${OWN_REPLY_B.content}` })).toBe(
+      second,
+    )
+    expect(await seriousViolations(container)).toEqual([])
+  })
+
+  test('a long reply is described by its opening words, without Markdown markers', () => {
+    const longReply: TreeMessage = {
+      id: '66666666-6666-4666-8666-666666666666',
+      role: 'assistant',
+      content: '## Pricing\n\n**Annual plans** convert better because customers commit for a whole year and churn less.',
+    }
+    renderMessages({ messages: [longReply] })
+
+    expect(
+      screen.getByRole('button', {
+        name: BRANCH_FROM_REPLY,
+        description: 'Reply: Pricing Annual plans convert better because customers commit…',
+      }),
+    ).toBeTruthy()
+  })
+})
+
+describe('branch point and inherited history (A11d, P1.3, P2.1)', () => {
+  const branchPointRows = () => screen.queryAllByText(/^Branched from|^Branch point$/)
+
+  test('a branch shows its starting point once, as plain text between the inherited history and its own thread', async () => {
+    const { container } = renderMessages({
+      messages: [USER_MESSAGE, OWN_REPLY_A],
+      inheritedMessages: [INHERITED_REPLY],
+      branchEventMessage: BRANCH_EVENT,
+      branchSummaryLabel: SOURCE_TEXT,
+    })
+
+    expect(branchPointRows().map((row) => row.textContent)).toEqual([`Branched from “${SOURCE_TEXT}”`])
+    // Plain text: nothing names a generic element, and the row is not a control or a landmark.
+    expect(container.querySelector('[aria-label="Branch divider"]')).toBeNull()
+    const row = branchPointRows()[0]
+    expect(row.closest('button, [role], section')).toBeNull()
+    // Between the context and the branch's own messages, in reading order.
+    const order = (element: Element) => Array.from(container.querySelectorAll('*')).indexOf(element)
+    expect(order(screen.getByText(INHERITED_REPLY.content))).toBeLessThan(order(row))
+    expect(order(row)).toBeLessThan(order(screen.getByText(USER_MESSAGE.content)))
+    expect(await seriousViolations(container)).toEqual([])
+  })
+
+  test('without a source summary the row says "Branch point"', () => {
+    renderMessages({ messages: [OWN_REPLY_A], inheritedMessages: [INHERITED_REPLY] })
+
+    expect(branchPointRows().map((row) => row.textContent)).toEqual(['Branch point'])
+  })
+
+  test('a node that is not a branch has no branch-point row', () => {
+    renderMessages({ messages: [USER_MESSAGE, OWN_REPLY_A] })
+
+    expect(branchPointRows()).toHaveLength(0)
+  })
+
+  test('inherited history is an unnamed section, expanded by default, whose only button is its toggle', async () => {
+    const { container } = renderMessages({
+      messages: [OWN_REPLY_A],
+      inheritedMessages: [USER_MESSAGE, INHERITED_REPLY],
+      branchEventMessage: BRANCH_EVENT,
+      branchSummaryLabel: SOURCE_TEXT,
+    })
+
+    const toggle = screen.getByRole('button', { name: /Inherited history/ })
+    const section = toggle.closest('section') as HTMLElement
+    expect(section).not.toBeNull()
+    // Unnamed: a named section would become a region landmark.
+    expect(screen.queryByRole('region')).toBeNull()
+    expect(within(section).queryByRole('heading')).toBeNull()
+    expect(within(section).getAllByRole('button')).toEqual([toggle])
+    expect(toggle.textContent).toBe('Inherited historyHide')
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(within(section).getByText(INHERITED_REPLY.content)).toBeTruthy()
+    expect(await seriousViolations(container)).toEqual([])
+
+    fireEvent.click(toggle)
+
+    expect(toggle.textContent).toBe('Inherited historyShow')
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(within(section).queryByText(INHERITED_REPLY.content)).toBeNull()
+    // Collapsing the context leaves the branch point and the branch's own thread.
+    expect(branchPointRows()).toHaveLength(1)
+    expect(screen.getByText(OWN_REPLY_A.content)).toBeTruthy()
+    expect(await seriousViolations(container)).toEqual([])
+  })
+})
+
+describe('message load failure (A11d, P1.6)', () => {
+  test('says what failed and offers Retry, which loads the messages again', async () => {
+    const onRetryLoad = jest.fn()
+    const { container } = renderMessages({ messages: [], errorMessage: 'Network down.', onRetryLoad })
+
+    expect(screen.getByText('Failed to load messages: Network down.')).toBeTruthy()
+    const retry = screen.getByRole('button', { name: 'Retry' })
+    expect(retry.hasAttribute('disabled')).toBe(false)
+    expect(await seriousViolations(container)).toEqual([])
+
+    fireEvent.click(retry)
+
+    expect(onRetryLoad).toHaveBeenCalledTimes(1)
   })
 })
 

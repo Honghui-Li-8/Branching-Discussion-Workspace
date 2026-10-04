@@ -43,7 +43,7 @@ export const ConversationPanelHeader = ({
     : FULLSCREEN_TOGGLE_ICONS.default.expand
 
   return (
-    <header className="relative shrink-0 border-b border-border-default bg-bg-default px-4 py-3">
+    <header className="@container relative shrink-0 border-b border-border-default bg-bg-default px-4 py-3">
       <div className="flex items-start justify-between gap-3">
         {/* The title keeps its natural width first; the conclusion shrinks three
             times as readily, so a long conclusion never squeezes the topic. */}
@@ -69,12 +69,14 @@ export const ConversationPanelHeader = ({
             </h2>
           </div>
         </div>
-        {/* Supplementary: hidden below md so the topic never wraps per character.
-            It is an excerpt of the last assistant message, which the message
-            list below renders in full at every width, so hiding it loses
-            nothing. The title attribute only restores clamped text at md+. */}
+        {/* Supplementary: shown only when the header itself is at least 36rem
+            wide (A11d, R1-7), so a narrow docked panel never squeezes the topic
+            beside the actions, whatever the viewport. It is an excerpt of the
+            last assistant message, which the message list below renders in
+            full at every width, so hiding it loses nothing. The title
+            attribute only restores clamped text when it shows. */}
         <p
-          className="m-0 hidden min-w-0 max-w-narrow shrink-[3] text-right text-caption text-text-muted md:line-clamp-3"
+          className="m-0 hidden min-w-0 max-w-narrow shrink-[3] text-right text-caption text-text-muted @min-[36rem]:line-clamp-3"
           title={conclusion}
         >
           {conclusion}
