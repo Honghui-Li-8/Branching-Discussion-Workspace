@@ -85,32 +85,9 @@ import {
 /** True at the named sizes (`<width>x<height>`). */
 const atAny = (sizes: readonly string[]) => (width: number, height: number) => sizes.includes(`${width}x${height}`)
 
-/** R-01: the Options menu opens past the tree region's right edge — the root card's at these sizes… */
-const R01_ROOT_SIZES = atAny(['360x800', '390x900', '1024x900'])
-/** …and the right-edge card's beside the docked panel (measured alone since the per-card split). */
-const R01_EDGE_SIZES = atAny(['1024x900', '1280x900'])
-/** R-02: the "N+" folded-nodes menu opens past the tree region — the root card's at these sizes… */
-const R02_ROOT_SIZES = atAny(['360x800', '390x900', '1024x900', '1280x900'])
-/** …and the right-edge card's at these. */
-const R02_EDGE_SIZES = atAny(['768x900', '720x900', '720x450', '844x390', '1024x900', '1280x900'])
 /** R-03: the create popover runs past the viewport's bottom at the short heights. */
 const R03_SIZES = atAny(['720x450', '844x390'])
 
-/** One marker per menu and card (A12 review M1): a card that passes is never under another card's marker. */
-const TREE_MENU_MARKERS: Record<'S8' | 'S9', Partial<Record<'root' | 'edge', (width: number, height: number) => void>>> = {
-  S8: {
-    root: (width, height) =>
-      test.fail(R01_ROOT_SIZES(width, height), 'A12 record R-01: the root card’s Options menu opens past the tree region'),
-    edge: (width, height) =>
-      test.fail(R01_EDGE_SIZES(width, height), 'A12 record R-01: the edge card’s Options menu opens past the tree region'),
-  },
-  S9: {
-    root: (width, height) =>
-      test.fail(R02_ROOT_SIZES(width, height), 'A12 record R-02: the root card’s "N+" menu opens past the tree region'),
-    edge: (width, height) =>
-      test.fail(R02_EDGE_SIZES(width, height), 'A12 record R-02: the edge card’s "N+" menu opens past the tree region'),
-  },
-}
 const S5_POPOVER_MARKER = (width: number, height: number) =>
   test.fail(R03_SIZES(width, height), 'A12 record R-03: the create popover runs past the viewport bottom')
 const S5_RENAME_MARKER = () =>
@@ -672,13 +649,11 @@ test.describe('responsive sweep — signed-in states', () => {
         }
       })
 
-      // One case per card (A12 review M1), each marked only where that card fails; the
-      // marker is declared once the menu is open, so a broken setup fails unexpectedly (M2).
+      // One case per card (A12 review M1), so a card that passes is never hidden by another.
       for (const card of menu.cards) {
         test(`${menu.name} inside the tree region, ${card.which} card (${menu.row}) at ${at}`, async ({ page }) => {
           const tree = await openTreeForMenus(page, size)
           const open = await openTreeMenu(page, tree, menu, card)
-          TREE_MENU_MARKERS[menu.row][card.which]?.(width, height)
           await expectOverlayInViewport(open, `${menu.row} ${card.which} card at ${at}`, page.locator(CANVAS), { timeout: 1500 })
         })
       }
