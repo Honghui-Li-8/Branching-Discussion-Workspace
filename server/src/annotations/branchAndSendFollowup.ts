@@ -7,6 +7,7 @@ import {
   listMessagesByTurn,
 } from '../db/queries/message.js'
 import { getConversationTurnByIdempotencyKeyForAuthor } from '../db/index.js'
+import { validateChatTurnModelOrThrow } from '../chat/config.js'
 import { runConversationTurnFlow } from '../chat/runConversationTurnFlow.js'
 import { createLogger } from '../logging/logger.js'
 import {
@@ -113,6 +114,10 @@ export const branchAndSendFollowup = async ({
   if (!source) {
     return null
   }
+
+  // The turn's model checks run before anything is written: a model the turn
+  // preflight would refuse must not leave a branch node and annotation behind.
+  validateChatTurnModelOrThrow(input.model)
 
   // Step 1: Create or recover the branch node + annotation using the ':branch' sub-key.
   const branchResult = await branchMessageFromSelectionInTransaction({

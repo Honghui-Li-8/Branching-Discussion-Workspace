@@ -1,7 +1,7 @@
 import { createLogger } from '../logging/logger.js'
 import { getNodeByIdForAuthor } from '../db/queries/node.js'
 import { createNodeIsMergedError } from '../errors/nodeState.js'
-import { validateAllowedModelOrThrow, validateProviderRuntimeConfigOrThrow } from './config.js'
+import { validateChatTurnModelOrThrow } from './config.js'
 import { enqueuePostprocessJobsForTurn } from './enqueuePostprocessJobsForTurn.js'
 import { scheduleInputClassifier } from './flow/inputClassifier.js'
 import { recoverIdempotentConversationTurnReplay } from './recoverIdempotentConversationTurnReplay.js'
@@ -43,8 +43,7 @@ export const runConversationTurnPreflight = async ({
   idempotentReplay: SendConversationTurnResult | null
 }> => {
   // #region: Validation and Idempotent Replay
-  validateAllowedModelOrThrow(input.model)
-  validateProviderRuntimeConfigOrThrow(input.model)
+  validateChatTurnModelOrThrow(input.model)
 
   const node = await getNodeByIdForAuthor(input.nodeId, currentUserId)
   if (node?.status === 'merged') {

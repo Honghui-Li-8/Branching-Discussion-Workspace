@@ -1,3 +1,4 @@
+import { resolveChatProviderModel } from './config.js'
 import { selectProvider } from './providers/selectProvider.js'
 import { emitTokenDeltas } from './providers/tokenDeltas.js'
 import { summarizePromptSections } from './promptObservability.js'
@@ -108,7 +109,7 @@ export const generateAssistantReplyForTurn = async ({
     })
   }
 
-  const provider = selectProvider({ model: runtime.input.model })
+  const provider = selectProvider({ model: resolveChatProviderModel(runtime.input.model) })
   logger.debug('[llm] provider selected.', {
     turn_id: runtime.turn.id,
     node_id: runtime.input.nodeId,

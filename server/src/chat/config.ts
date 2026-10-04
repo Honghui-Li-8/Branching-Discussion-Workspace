@@ -212,6 +212,22 @@ export const validateAllowedModelOrThrow = (model: string): void => {
 
 const isOpenAIModel = (model: string): boolean => normalizeModel(model).startsWith('gpt-')
 
+// Opt-in dev/test double, mirroring MERGE_CONCLUSION_MODEL=placeholder: keyed on
+// an explicit model name and never on provider.id, so a gpt-* model without an
+// API key still fails visibly. Only "placeholder" is recognised.
+const CHAT_MODEL_ENV = 'CHAT_MODEL'
+const DETERMINISTIC_CHAT_MODEL = 'placeholder'
+
+/**
+ * The model a chat turn's preflight and provider use. CHAT_MODEL=placeholder
+ * sends every turn to the placeholder provider whatever model the client asked
+ * for; unset (or any other value), the requested model passes through as is.
+ */
+export const resolveChatProviderModel = (requestedModel: string): string =>
+  normalizeOptionalString(process.env[CHAT_MODEL_ENV])?.toLowerCase() === DETERMINISTIC_CHAT_MODEL
+    ? DETERMINISTIC_CHAT_MODEL
+    : requestedModel
+
 export const validateProviderRuntimeConfigOrThrow = (model: string): void => {
   if (!isOpenAIModel(model)) {
     return
@@ -226,4 +242,14 @@ export const validateProviderRuntimeConfigOrThrow = (model: string): void => {
     code: 'PRECONDITION_FAILED',
     message: `OPENAI_API_KEY is required for model "${model}".`,
   })
+}
+
+/**
+ * Every model check a chat turn makes before anything is written: the model is
+ * allowed, and the provider it resolves to is configured. Callers that write
+ * before starting a turn (branch-and-send-followup) run it first.
+ */
+export const validateChatTurnModelOrThrow = (model: string): void => {
+  validateAllowedModelOrThrow(model)
+  validateProviderRuntimeConfigOrThrow(resolveChatProviderModel(model))
 }

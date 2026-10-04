@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, jest, test } from '@jest/globals'
+import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals'
 import { getNodeByIdForAuthor } from '../db/queries/node.js'
 import { recoverIdempotentConversationTurnReplay } from './recoverIdempotentConversationTurnReplay.js'
 import { resolveConversationTurnOrThrow } from './resolveConversationTurnOrThrow.js'
@@ -7,10 +7,8 @@ import { runConversationTurnPreflight } from './turnFlowPreflight.js'
 jest.mock('../db/queries/node.js', () => ({
   getNodeByIdForAuthor: jest.fn(),
 }))
-jest.mock('./config.js', () => ({
-  validateAllowedModelOrThrow: jest.fn(),
-  validateProviderRuntimeConfigOrThrow: jest.fn(),
-}))
+// config.js is not mocked: the model checks and the CHAT_MODEL switch run for
+// real, so the tests below exercise the env the A09 journey runs with.
 jest.mock('./enqueuePostprocessJobsForTurn.js', () => ({
   enqueuePostprocessJobsForTurn: jest.fn(),
 }))
@@ -72,9 +70,30 @@ const resolvedTurn = {
   wasCreated: true as const,
 }
 
+const savedEnv = {
+  CHAT_ALLOWED_MODELS: process.env.CHAT_ALLOWED_MODELS,
+  OPENAI_API_KEY: process.env.OPENAI_API_KEY,
+  CHAT_MODEL: process.env.CHAT_MODEL,
+}
+
+const restoreEnv = () => {
+  for (const [key, value] of Object.entries(savedEnv)) {
+    if (value === undefined) {
+      delete process.env[key]
+    } else {
+      process.env[key] = value
+    }
+  }
+}
+
 describe('runConversationTurnPreflight', () => {
+  afterEach(restoreEnv)
+
   beforeEach(() => {
     jest.clearAllMocks()
+    process.env.OPENAI_API_KEY = 'test-key'
+    delete process.env.CHAT_MODEL
+    delete process.env.CHAT_ALLOWED_MODELS
     getNodeByIdForAuthorMock.mockResolvedValue(node)
     resolveConversationTurnOrThrowMock.mockResolvedValue(resolvedTurn)
     recoverIdempotentConversationTurnReplayMock.mockResolvedValue(null)
@@ -116,5 +135,36 @@ describe('runConversationTurnPreflight', () => {
       input,
       currentUserId: 'user-1',
     })
+  })
+
+  test('rejects a gpt-* turn with no API key and CHAT_MODEL unset, before any write', async () => {
+    process.env.OPENAI_API_KEY = ''
+
+    await expect(
+      runConversationTurnPreflight({ input, currentUserId: 'user-1', requestStartedAtMs: 1 }),
+    ).rejects.toMatchObject({
+      code: 'PRECONDITION_FAILED',
+      message: 'OPENAI_API_KEY is required for model "gpt-5".',
+    })
+    expect(resolveConversationTurnOrThrowMock).not.toHaveBeenCalled()
+  })
+
+  test('still rejects a no-key gpt-* turn when CHAT_MODEL names another model', async () => {
+    process.env.OPENAI_API_KEY = ''
+    process.env.CHAT_MODEL = 'gpt-4o'
+
+    await expect(
+      runConversationTurnPreflight({ input, currentUserId: 'user-1', requestStartedAtMs: 1 }),
+    ).rejects.toMatchObject({ code: 'PRECONDITION_FAILED' })
+  })
+
+  test('accepts a no-key gpt-* turn when CHAT_MODEL=placeholder', async () => {
+    process.env.OPENAI_API_KEY = ''
+    process.env.CHAT_MODEL = ' Placeholder '
+
+    await expect(
+      runConversationTurnPreflight({ input, currentUserId: 'user-1', requestStartedAtMs: 1 }),
+    ).resolves.toEqual({ resolvedTurn, idempotentReplay: null })
+    expect(resolveConversationTurnOrThrowMock).toHaveBeenCalledWith({ input, currentUserId: 'user-1' })
   })
 })

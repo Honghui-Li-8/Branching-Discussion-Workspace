@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, jest, test } from '@jest/globals'
+import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals'
 import { STRUCTURAL_MESSAGE_TYPES } from '@branching/shared'
 import {
   getMessageBranchSourceContextForAuthor,
@@ -8,6 +8,7 @@ import {
 } from '../db/queries/message.js'
 import { getConversationTurnByIdempotencyKeyForAuthor } from '../db/index.js'
 import { runConversationTurnFlow } from '../chat/runConversationTurnFlow.js'
+import { validateChatTurnModelOrThrow } from '../chat/config.js'
 import { TRPCError } from '@trpc/server'
 import { branchMessageFromSelectionInTransaction } from './branchMessageFromSelection.js'
 import {
@@ -29,6 +30,9 @@ jest.mock('../db/index.js', () => ({
 }))
 jest.mock('../chat/runConversationTurnFlow.js', () => ({
   runConversationTurnFlow: jest.fn(),
+}))
+jest.mock('../chat/config.js', () => ({
+  validateChatTurnModelOrThrow: jest.fn(),
 }))
 jest.mock('./branchMessageFromSelection.js', () => ({
   branchMessageFromSelectionInTransaction: jest.fn(),
@@ -62,6 +66,10 @@ const getBranchEventMetadataFromRecordMock = getBranchEventMetadataFromRecord as
 const runTurnFlowMock = runConversationTurnFlow as jest.MockedFunction<
   typeof runConversationTurnFlow
 >
+const validateChatTurnModelMock = validateChatTurnModelOrThrow as jest.MockedFunction<
+  typeof validateChatTurnModelOrThrow
+>
+const actualConfig = jest.requireActual<typeof import('../chat/config.js')>('../chat/config.js')
 const getConversationTurnByIdempotencyKeyForAuthorMock =
   getConversationTurnByIdempotencyKeyForAuthor as jest.MockedFunction<
     typeof getConversationTurnByIdempotencyKeyForAuthor
@@ -684,6 +692,84 @@ describe('branchAndSendFollowup — first child turn ordering', () => {
           branchNodeId: branchResult.branchNodeId,
         }),
       }),
+    )
+  })
+})
+
+describe('branchAndSendFollowup — a refused turn model writes nothing', () => {
+  const savedEnv = {
+    CHAT_ALLOWED_MODELS: process.env.CHAT_ALLOWED_MODELS,
+    CHAT_MODEL: process.env.CHAT_MODEL,
+    OPENAI_API_KEY: process.env.OPENAI_API_KEY,
+  }
+
+  beforeEach(() => {
+    jest.resetAllMocks()
+    delete process.env.CHAT_ALLOWED_MODELS
+    delete process.env.CHAT_MODEL
+    process.env.OPENAI_API_KEY = ''
+    // The real check, so the env decides — as it does for the running server.
+    validateChatTurnModelMock.mockImplementation(actualConfig.validateChatTurnModelOrThrow)
+  })
+
+  afterEach(() => {
+    for (const [key, value] of Object.entries(savedEnv)) {
+      if (value === undefined) {
+        delete process.env[key]
+      } else {
+        process.env[key] = value
+      }
+    }
+  })
+
+  test('no-key gpt-5 without CHAT_MODEL fails 412 before the branch node, annotation, event or turn', async () => {
+    getSourceContextMock.mockResolvedValueOnce(sourceContextRecord)
+
+    await expect(
+      branchAndSendFollowup({ input: { ...buildInput(), model: 'gpt-5' }, currentUserId: 'u1' }),
+    ).rejects.toMatchObject({
+      code: 'PRECONDITION_FAILED',
+      message: 'OPENAI_API_KEY is required for model "gpt-5".',
+    })
+    expect(branchInTransactionMock).not.toHaveBeenCalled()
+    expect(createOrGetBranchEventMessageForAuthorMock).not.toHaveBeenCalled()
+    expect(runTurnFlowMock).not.toHaveBeenCalled()
+  })
+
+  test('an unsupported model fails 400 before anything is written', async () => {
+    getSourceContextMock.mockResolvedValueOnce(sourceContextRecord)
+
+    await expect(
+      branchAndSendFollowup({ input: buildInput(), currentUserId: 'u1' }),
+    ).rejects.toMatchObject({ code: 'BAD_REQUEST' })
+    expect(branchInTransactionMock).not.toHaveBeenCalled()
+    expect(createOrGetBranchEventMessageForAuthorMock).not.toHaveBeenCalled()
+    expect(runTurnFlowMock).not.toHaveBeenCalled()
+  })
+
+  test('a missing source message still returns null rather than the model error', async () => {
+    getSourceContextMock.mockResolvedValueOnce(null)
+
+    await expect(
+      branchAndSendFollowup({ input: { ...buildInput(), model: 'gpt-5' }, currentUserId: 'u1' }),
+    ).resolves.toBeNull()
+    expect(branchInTransactionMock).not.toHaveBeenCalled()
+  })
+
+  test('no-key gpt-5 under CHAT_MODEL=placeholder writes branch, event and turn as before', async () => {
+    process.env.CHAT_MODEL = 'placeholder'
+    getSourceContextMock.mockResolvedValueOnce(sourceContextRecord)
+    branchInTransactionMock.mockResolvedValueOnce(branchResult)
+    createOrGetBranchEventMessageForAuthorMock.mockResolvedValueOnce(branchEventMessageRecord)
+    runTurnFlowMock.mockResolvedValueOnce(turnResult)
+
+    await expect(
+      branchAndSendFollowup({ input: { ...buildInput(), model: 'gpt-5' }, currentUserId: 'u1' }),
+    ).resolves.toMatchObject({ branchNodeId: 'n-branch', turnId: 't1' })
+    expect(validateChatTurnModelMock).toHaveBeenCalledWith('gpt-5')
+    expect(branchInTransactionMock).toHaveBeenCalledTimes(1)
+    expect(runTurnFlowMock).toHaveBeenCalledWith(
+      expect.objectContaining({ input: expect.objectContaining({ model: 'gpt-5' }) }),
     )
   })
 })

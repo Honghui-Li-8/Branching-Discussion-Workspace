@@ -162,6 +162,7 @@ export const EXAMPLE_WORKSPACE_KEYS = [
   'database-selection',
   'project-walkthrough',
   'project-walkthrough-script',
+  'guided-example',
 ] as const
 export type ExampleWorkspaceKey = (typeof EXAMPLE_WORKSPACE_KEYS)[number]
 
