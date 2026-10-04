@@ -38,6 +38,9 @@ export type TrpcFixtures = Record<string, (input: unknown) => unknown>
  */
 export const TRPC_ERROR_CODES = {
   INTERNAL_SERVER_ERROR: { jsonRpc: -32603, httpStatus: 500 },
+  // A12/4: an ended session, as the server's auth middleware answers any call
+  // (the client signs out with the "session expired" reason, `trpcAuthHandling.ts`).
+  UNAUTHORIZED: { jsonRpc: -32001, httpStatus: 401 },
 } as const
 
 export type TrpcErrorAnswer = { __trpcError: { message: string; code: keyof typeof TRPC_ERROR_CODES } }
@@ -66,12 +69,15 @@ export const batchInputs = (url: string, postBody: string | null): unknown[] => 
   const raw = postBody ?? new URL(url).searchParams.get('input')
   if (!raw) return []
   const parsed = JSON.parse(raw) as Record<string, unknown>
-  return Object.keys(parsed)
-    .sort((a, b) => Number(a) - Number(b))
-    .map((key) => {
-      const entry = parsed[key]
-      return entry && typeof entry === 'object' && 'json' in entry ? (entry as { json: unknown }).json : entry
-    })
+  // By position, not by order of keys: a call with no input (`workspacesList`)
+  // has no key, so the inputs after it would otherwise shift onto the wrong call
+  // (A12/5: a focus refetch batches it ahead of `nodesByWorkspace`).
+  const inputs: unknown[] = []
+  for (const key of Object.keys(parsed)) {
+    const entry = parsed[key]
+    inputs[Number(key)] = entry && typeof entry === 'object' && 'json' in entry ? (entry as { json: unknown }).json : entry
+  }
+  return inputs
 }
 
 /** The mocked signed-in user's `users.id`. */
@@ -139,6 +145,78 @@ export const mockAuthenticated = async (
   })
 }
 
+/** The credentialed CORS headers an answer on the API origin needs (as `mockAuthenticated` sends them). */
+const corsFor = (request: { headers: () => Record<string, string>; url: () => string }) => ({
+  'access-control-allow-origin': request.headers()['origin'] ?? new URL(request.url()).origin,
+  'access-control-allow-credentials': 'true',
+  'content-type': 'application/json',
+})
+
+/**
+ * A12/4: the visitor before and outside a session, for the public states the
+ * harness never rendered (A12 spec §3, "Mocks").
+ *
+ *   `signed-out` — `GET /auth/me` answers "not signed in" at once: the public
+ *                  shell, signed out, without waiting on a refused port.
+ *   `held`       — `GET /auth/me` never answers: the auth bootstrap screen
+ *                  ("Checking sign-in") stays on screen (P3).
+ */
+export const mockSignedOut = async (page: Page, { auth = 'signed-out' }: { auth?: 'signed-out' | 'held' } = {}) => {
+  await page.route('**/auth/me', async (route) => {
+    if (auth === 'held') return // never fulfilled: the bootstrap holds
+    return route.fulfill({ status: 200, headers: corsFor(route.request()), body: JSON.stringify({ authenticated: false }) })
+  })
+}
+
+/**
+ * A12/4: the OAuth return (`/auth/callback`, `AuthCallback.tsx`) without a
+ * provider. The exchange reads the provider's session through
+ * `src/lib/supabaseClient.ts`, then posts its token to `<api>/auth/login`. The
+ * harness has no Supabase configuration, so the real module throws at once and
+ * the page navigates away before its pending state can be seen. This replaces
+ * that module, as Vite serves it to this page only, with one whose session
+ * carries a token, and answers the post:
+ *
+ *   `held`   — `/auth/login` never answers: "Completing sign-in" stays (P9);
+ *   `failed` — `/auth/login` answers 401 with the server's error: the callback
+ *              lands on `/login` with the "Sign-in failed" alert (P5).
+ *
+ * Product code is untouched: the stub is a network answer to this page's
+ * module request, as every other mock here is an answer to its API request.
+ */
+export const AUTH_CALLBACK_FAILURE = 'Sign-in failed. Please try again.'
+
+export const mockAuthCallback = async (page: Page, exchange: 'held' | 'failed') => {
+  await page.route('**/src/lib/supabaseClient.ts*', (route) =>
+    route.fulfill({
+      status: 200,
+      headers: { 'content-type': 'text/javascript' },
+      body: [
+        'const session = { access_token: "e2e-callback-token" }',
+        'const auth = {',
+        '  getSession: async () => ({ data: { session }, error: null }),',
+        '  signInWithOAuth: async () => ({ error: new Error("e2e: no provider") }),',
+        '}',
+        'export const getSupabaseClient = () => ({ auth })',
+      ].join('\n'),
+    }),
+  )
+  await page.route('**/auth/login', async (route) => {
+    if (route.request().method() === 'OPTIONS') {
+      return route.fulfill({
+        status: 204,
+        headers: { ...corsFor(route.request()), 'access-control-allow-headers': 'content-type', 'access-control-allow-methods': 'POST' },
+      })
+    }
+    if (exchange === 'held') return // never fulfilled: the exchange is pending
+    return route.fulfill({
+      status: 401,
+      headers: corsFor(route.request()),
+      body: JSON.stringify({ authenticated: false, error: AUTH_CALLBACK_FAILURE }),
+    })
+  })
+}
+
 /**
  * A11a: a small tree the populated shell renders through the real hydrator and
  * layout, in the `nodesByWorkspace` row shape (`src/testing/treeFixtures.ts`
@@ -157,6 +235,19 @@ export const TREE_WORKSPACE_ID = 'e2e-w1'
 /** A10's populated sidebar: one workspace, active on load; A11a gives it the tree below. */
 export const POPULATED: MockWorkspace[] = [
   { id: TREE_WORKSPACE_ID, title: 'MVP Branching Decisions', summary: 'Should we branch this?' },
+]
+
+/**
+ * A12/5 (spec S6): a workspace title long enough to test truncation — 120
+ * characters with one unbroken 40-character token — on the populated tree.
+ */
+export const LONG_WORKSPACE_TITLE = (() => {
+  const token = 'TierBoundariesAndSeatPricingForPartners1'
+  const title = `Quarterly pricing review with the platform team ${token} and the notes from every regional office`
+  return title.padEnd(120, ' and more').slice(0, 120)
+})()
+export const LONG_TITLE_WORKSPACES: MockWorkspace[] = [
+  { id: TREE_WORKSPACE_ID, title: LONG_WORKSPACE_TITLE, summary: 'Should we branch this?' },
 ]
 
 export const nodeRow = (
@@ -436,4 +527,76 @@ export const createMergeFixtures = () => {
       return () => release()
     },
   }
+}
+
+/**
+ * Moved here from `narrow-regions.e2e.ts` unchanged (A12/5), so the sweep's
+ * follow-up menu cases wait the same way.
+ *
+ * Arms a wait for the reply's `messageAnnotationsByMessage` answer. Armed before
+ * the conversation opens, so the answer cannot land first and be missed.
+ *
+ * Review M1 (2026-10-03): when that answer lands just after "Branch from this
+ * reply" is pressed, the annotation hydration replaces the reply's annotations
+ * and drops the whole-reply selection, so the follow-up menu never opens or
+ * flashes (`AssistantMessageAnnotations.tsx`, `AssistantAnnotationHydration`).
+ * That is a product race in `conversation/`, routed to A11d/A11e; it made item 7
+ * fail about 8% of runs. Until it is fixed there, the keyboard proof presses only
+ * once the answer is applied, as a reader on a settled conversation would.
+ */
+export const armAnnotationsAnswer = (page: Page, messageId: string) => {
+  const answered = page.waitForResponse((response) => {
+    const url = decodeURIComponent(response.url())
+    return url.includes('/trpc/') && url.includes('messageAnnotationsByMessage') && url.includes(messageId)
+  })
+  // A step that fails before the wait is awaited reports its own error, not this one's.
+  answered.catch(() => {})
+  return async () => {
+    await (await answered).finished()
+    // TanStack Query notifies on a timer; React then commits and runs the
+    // hydration effect. A task and two frames cover both.
+    await page.evaluate(
+      () => new Promise((done) => setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(done)), 0)),
+    )
+  }
+}
+
+/**
+ * Moved here from `narrow-regions.e2e.ts` unchanged (A12/6), so the sweep's
+ * touch loop runs on the same backend as the keyboard loop.
+ *
+ * The merge backend (`createMergeFixtures`), with Pricing branch not yet made:
+ * it and its subtree appear only once the user branches from the root's first
+ * reply, which is the reply its branch event names. The branch is then the
+ * mergeable one, so one fixture carries Branch → Explore → Approve → Resume.
+ */
+export const BRANCH_FOLLOWUP = 'What would usage tiers look like?'
+/** The root's first reply, which "Branch from this reply" branches from. */
+export const BRANCHED_REPLY_ID = ROOT_MESSAGES[1].id
+const BRANCH_SUBTREE: ReadonlySet<string> = new Set(['n-branch', 'n-long', 'n-deferred'])
+
+export const createBranchingBackend = () => {
+  const merge = createMergeFixtures()
+  const state = { branched: false, branchCalls: 0 }
+  const fixtures: TrpcFixtures = {
+    ...merge.fixtures,
+    nodesByWorkspace: (input) => {
+      const nodes = merge.fixtures.nodesByWorkspace(input) as Array<{ id: string }>
+      return state.branched ? nodes : nodes.filter((node) => !BRANCH_SUBTREE.has(node.id))
+    },
+    branchAndSendFollowup: () => {
+      state.branchCalls += 1
+      state.branched = true
+      return {
+        branchNodeId: 'n-branch',
+        annotationId: 'e2e-annotation-branch',
+        branchEventMessageId: null,
+        userFollowupMessageId: null,
+        turnId: 'e2e-turn-branch',
+        status: 'completed',
+      }
+    },
+    branchFollowupStatus: () => ({ turnId: 'e2e-turn-branch', status: 'completed', userFollowupMessageId: null }),
+  }
+  return { merge, state, fixtures }
 }

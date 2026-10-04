@@ -24,7 +24,6 @@ import {
   BRANCH_REPLY_PARAGRAPH,
   LONG_NODE_TITLE,
   POPULATED,
-  ROOT_MESSAGES,
   TREE_FIXTURES,
   TREE_NODES,
   TREE_WORKSPACE_ID,
@@ -36,6 +35,10 @@ import {
   trpcError,
   type MockWorkspace,
   type TrpcFixtures,
+  armAnnotationsAnswer,
+  BRANCH_FOLLOWUP,
+  BRANCHED_REPLY_ID,
+  createBranchingBackend,
 } from './support/shellMocks'
 import {
   BAR_TO_CONVERSATION,
@@ -49,6 +52,7 @@ import {
   expectRegionModel,
   type ShellRegion,
 } from './support/regions'
+import { expectNoShellOverflow, isHitAtCentre } from './support/reflow'
 
 const PANEL = { name: 'Conversation' } as const
 const SEND_FAILED = 'Assistant generation failed.'
@@ -96,14 +100,6 @@ const pageOverflow = (page: Page) =>
     return { x: doc.scrollWidth - doc.clientWidth, y: doc.scrollHeight - doc.clientHeight }
   })
 
-/** The control's centre is the control itself, not something painted over it. */
-const isHitAtCentre = (control: ReturnType<Page['getByRole']>) =>
-  control.evaluate((el) => {
-    const box = el.getBoundingClientRect()
-    const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
-    return hit !== null && (hit === el || el.contains(hit))
-  })
-
 test.describe('keyboard-safe composer (A12a spec §8, item 8)', () => {
   // Desktop Chromium has no soft keyboard, so the cases below shrink the viewport
   // instead; what makes a real Android keyboard do that is this meta (C3).
@@ -140,6 +136,8 @@ test.describe('keyboard-safe composer (A12a spec §8, item 8)', () => {
       await expect(send).toBeEnabled()
       expect(await isHitAtCentre(send), 'Send is not covered').toBe(true)
       expect(await pageOverflow(page), 'no page-level overflow').toEqual({ x: 0, y: 0 })
+      // A12/3 (S15): the region floor, not only the document.
+      await expectNoShellOverflow(page, `keyboard-safe composer, ${name}`)
 
       // Following the latest reply scrolls the list's bottom anchor into view; in
       // one scrolling column it must not take the composer below the fold.
@@ -330,6 +328,8 @@ test.describe('preservation across region moves and resizes (A12a spec item 4)',
       page,
     }) => {
       const { panel, message, branchCard } = await openPricingBranch(page, size)
+      // A12/3 (S15): the region floor in this run's conversation and tree.
+      await expectNoShellOverflow(page, `${at}, conversation`)
       await message.fill(DRAFT)
       await markMessageList(panel)
       const listTop = await scrollListTo(page, 300)
@@ -338,6 +338,7 @@ test.describe('preservation across region moves and resizes (A12a spec item 4)',
       // ‹ Tree: the conversation is hidden, not unmounted.
       await page.getByRole('button', BAR_TO_TREE).tap()
       await expectRegionModel(page, 'tree', `${at}, ‹ Tree`)
+      await expectNoShellOverflow(page, `${at}, tree`)
       await expect(branchCard).toHaveAttribute('aria-selected', 'true')
       await markCanvasScroller(page)
       const followed = await settledPan(page)
@@ -420,6 +421,7 @@ test.describe('rotation mid-flow (A12a spec item 9)', () => {
 
   test('390 × 844 ↔ 844 × 390 keeps the region, the draft and the offsets', async ({ page }) => {
     const { panel, message } = await openPricingBranch(page, PORTRAIT_390)
+    await expectNoShellOverflow(page, 'rotation, portrait 390 × 844, conversation')
     await message.fill(DRAFT)
     await markMessageList(panel)
     const listTop = await scrollListTo(page, 300)
@@ -428,11 +430,13 @@ test.describe('rotation mid-flow (A12a spec item 9)', () => {
     // In the conversation, typing: rotate and back. 844 stays below lg, so the region holds.
     await resizeTo(page, LANDSCAPE_844)
     await expectRegionModel(page, 'conversation', 'landscape, conversation')
+    await expectNoShellOverflow(page, 'rotation, landscape 844 × 390, conversation')
     await expect(message).toHaveValue(DRAFT)
     await expect(message).toBeFocused()
     await evidence(page, 'rotated-conversation')
     await resizeTo(page, PORTRAIT_390)
     await expectRegionModel(page, 'conversation', 'portrait again, conversation')
+    await expectNoShellOverflow(page, 'rotation, portrait 390 × 844 again, conversation')
     await expect(message).toHaveValue(DRAFT)
     await expect(message).toBeFocused()
     // The thread reflows while landscape; back in portrait the reading position is where it was.
@@ -441,6 +445,7 @@ test.describe('rotation mid-flow (A12a spec item 9)', () => {
     // In the tree, panned: rotate and back. Nothing follows on a resize that stays narrow (row 16).
     await page.getByRole('button', BAR_TO_TREE).tap()
     await expectRegionModel(page, 'tree', 'portrait, tree')
+    await expectNoShellOverflow(page, 'rotation, portrait 390 × 844, tree')
     await markCanvasScroller(page)
     await settledPan(page)
     const pan = await panTo(page, { left: 120, top: 60 })
@@ -448,12 +453,14 @@ test.describe('rotation mid-flow (A12a spec item 9)', () => {
 
     await resizeTo(page, LANDSCAPE_844)
     await expectRegionModel(page, 'tree', 'landscape, tree')
+    await expectNoShellOverflow(page, 'rotation, landscape 844 × 390, tree')
     expect(await settledPan(page), 'the pan in landscape').toEqual(pan)
     await expect(page.getByRole('button', BAR_TO_CONVERSATION)).toBeVisible()
     await evidence(page, 'rotated-tree')
 
     await resizeTo(page, PORTRAIT_390)
     await expectRegionModel(page, 'tree', 'portrait again, tree')
+    await expectNoShellOverflow(page, 'rotation, portrait 390 × 844 again, tree')
     expect(await settledPan(page), 'the pan back in portrait').toEqual(pan)
 
     // The draft was kept in the hidden conversation through both rotations.
@@ -467,43 +474,7 @@ test.describe('rotation mid-flow (A12a spec item 9)', () => {
 // Item 7: keyboard only, through the region model.
 // ---------------------------------------------------------------------------
 
-/**
- * The merge backend (`createMergeFixtures`), with Pricing branch not yet made:
- * it and its subtree appear only once the user branches from the root's first
- * reply, which is the reply its branch event names. The branch is then the
- * mergeable one, so one fixture carries Branch → Explore → Approve → Resume.
- */
-const BRANCH_FOLLOWUP = 'What would usage tiers look like?'
-/** The root's first reply, which "Branch from this reply" branches from. */
-const BRANCHED_REPLY_ID = ROOT_MESSAGES[1].id
 const ARRIVAL_MARK = 'Just brought back'
-const BRANCH_SUBTREE: ReadonlySet<string> = new Set(['n-branch', 'n-long', 'n-deferred'])
-
-const createBranchingBackend = () => {
-  const merge = createMergeFixtures()
-  const state = { branched: false, branchCalls: 0 }
-  const fixtures: TrpcFixtures = {
-    ...merge.fixtures,
-    nodesByWorkspace: (input) => {
-      const nodes = merge.fixtures.nodesByWorkspace(input) as Array<{ id: string }>
-      return state.branched ? nodes : nodes.filter((node) => !BRANCH_SUBTREE.has(node.id))
-    },
-    branchAndSendFollowup: () => {
-      state.branchCalls += 1
-      state.branched = true
-      return {
-        branchNodeId: 'n-branch',
-        annotationId: 'e2e-annotation-branch',
-        branchEventMessageId: null,
-        userFollowupMessageId: null,
-        turnId: 'e2e-turn-branch',
-        status: 'completed',
-      }
-    },
-    branchFollowupStatus: () => ({ turnId: 'e2e-turn-branch', status: 'completed', userFollowupMessageId: null }),
-  }
-  return { merge, state, fixtures }
-}
 
 /** Pauses the body-frame probe while Tab walks: the order wraps through `body` at the document's end. */
 const pauseBodyProbe = (page: Page, paused: boolean) =>
@@ -521,35 +492,6 @@ const keyTo = async (page: Page, target: Locator, key: 'Tab' | 'Shift+Tab' = 'Ta
   }
   await expect(target).toBeFocused()
   await pauseBodyProbe(page, false)
-}
-
-/**
- * Arms a wait for the reply's `messageAnnotationsByMessage` answer. Armed before
- * the conversation opens, so the answer cannot land first and be missed.
- *
- * Review M1 (2026-10-03): when that answer lands just after "Branch from this
- * reply" is pressed, the annotation hydration replaces the reply's annotations
- * and drops the whole-reply selection, so the follow-up menu never opens or
- * flashes (`AssistantMessageAnnotations.tsx`, `AssistantAnnotationHydration`).
- * That is a product race in `conversation/`, routed to A11d/A11e; it made item 7
- * fail about 8% of runs. Until it is fixed there, the keyboard proof presses only
- * once the answer is applied, as a reader on a settled conversation would.
- */
-const armAnnotationsAnswer = (page: Page, messageId: string) => {
-  const answered = page.waitForResponse((response) => {
-    const url = decodeURIComponent(response.url())
-    return url.includes('/trpc/') && url.includes('messageAnnotationsByMessage') && url.includes(messageId)
-  })
-  // A step that fails before the wait is awaited reports its own error, not this one's.
-  answered.catch(() => {})
-  return async () => {
-    await (await answered).finished()
-    // TanStack Query notifies on a timer; React then commits and runs the
-    // hydration effect. A task and two frames cover both.
-    await page.evaluate(
-      () => new Promise((done) => setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(done)), 0)),
-    )
-  }
 }
 
 /**
