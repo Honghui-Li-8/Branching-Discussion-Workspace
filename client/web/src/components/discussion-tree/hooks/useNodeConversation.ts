@@ -109,6 +109,14 @@ type PendingMessage = {
  */
 export type ConversationTurnOutcome = 'send_failed' | 'reply_failed' | 'stream_lost'
 
+/**
+ * The branch bootstrap's follow-up as the thread shows it: `live` while its
+ * reply is written (C8), `failed` while it stands as "Not sent" (C10),
+ * `saved` when it failed after the server saved the follow-up (C9); null when
+ * there is none, it completed, or the user dismissed or retried it.
+ */
+export type BranchBootstrapState = 'live' | 'failed' | 'saved' | null
+
 type UseNodeConversationResult = {
   messages: TreeMessage[]
   pendingMessageIds: Set<string>
@@ -133,6 +141,7 @@ type UseNodeConversationResult = {
   /** Refetches the node's messages (a failed load's Retry, A11d/5). */
   refetchMessages: () => void
   lastOutcome: ConversationTurnOutcome | null
+  bootstrapState: BranchBootstrapState
 }
 
 /**
@@ -824,6 +833,15 @@ export const useNodeConversation = ({
           : null
       : null
 
+  const bootstrapState: BranchBootstrapState =
+    bootstrapOverlay?.status === 'pending'
+      ? 'live'
+      : bootstrapOverlay?.status === 'failed'
+        ? 'failed'
+        : resolvedBranchFollowupBootstrap?.status === 'failed' && resolvedBranchFollowupBootstrap.userFollowupMessageId
+          ? 'saved'
+          : null
+
   const result: UseNodeConversationResult = {
     messages,
     pendingMessageIds,
@@ -849,6 +867,7 @@ export const useNodeConversation = ({
     dismissFailedMessage,
     refetchMessages,
     lastOutcome: turnOutcome ?? bootstrapOutcome,
+    bootstrapState,
   }
 
   return result

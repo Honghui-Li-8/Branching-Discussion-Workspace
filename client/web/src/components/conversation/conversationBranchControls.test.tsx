@@ -96,7 +96,6 @@ const renderMessages = ({
       isLoading={false}
       errorMessage={null}
       inheritedErrorMessage={null}
-      pendingMessageIds={new Set()}
       failedMessageIds={new Set()}
       onRetryFailedMessage={() => {}}
       onDismissFailedMessage={() => {}}

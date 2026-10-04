@@ -24,13 +24,16 @@
  *
  * The "today" cases pin behaviour A11d changes, so each later commit shows as
  * a test diff: they assert the gap as it stands and are named after the spec
- * row (P4.x) and the slice that flips them. Assertions are on role, name,
+ * row (P4.x) and the slice that flips them. From A11d/4 every composer state
+ * of the spec's matrix (C0–C13) has a case here: Send's state as assistive
+ * technology sees it (never native `disabled`), the refusal, the status line
+ * (never itself live) and the conversation's two live regions. Assertions are on role, name,
  * description, text, `aria-*`, tRPC calls and keys, and the fake server's
  * data; every rendered case ends with the ADR-0004 axe scan. Focus is asserted
  * in the browser, not here (see the jsdom focus case).
  */
 import { StrictMode, type ReactNode, type Ref } from 'react'
-import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { TRPCClientError, createTRPCClient, httpBatchLink } from '@trpc/client'
 import type { AppRouter } from '@branching/shared'
 
@@ -40,6 +43,9 @@ import { parseConversationStreamEvent } from '../discussion-tree/hooks/conversat
 import { renderWithProviders } from '../../testing/renderWithProviders'
 import { trpcFetch } from '../../testing/trpcFetch'
 import { seriousViolations } from '../../testing/axe'
+import { MERGE_FLOW_TEXT } from '../merge/mergeFlowState'
+import { COMPOSER_TEXT, sendFailedText } from './composerState'
+import { ConversationStatusLine } from './ConversationStatusLine'
 import {
   APP_BRANCH,
   BRANCH_ID,
@@ -100,6 +106,7 @@ jest.mock('./ModelMarkdown', () => ({
 
 const MERGE = 'Merge branch back to parent'
 const REPLY_WAIT = 'Available when the reply finishes.'
+const COPY = COMPOSER_TEXT
 const QUESTION = 'What about churn?'
 const NEXT_QUESTION = 'And for teams?'
 const GENERATION_FAILED = 'Assistant generation failed.'
@@ -110,11 +117,47 @@ const treeRegion = () => screen.getByRole('region', { name: 'Discussion tree vie
 const panel = () => screen.getByRole('complementary', { name: 'Conversation' })
 const composer = () => within(panel()).getByRole<HTMLTextAreaElement>('textbox', { name: 'Message' })
 const sendButton = () => within(panel()).getByRole<HTMLButtonElement>('button', { name: 'Send' })
-/** Matches outside the panel's header, which quotes the latest message as its conclusion. */
+const LIVE = '[role="status"], [role="alert"], [aria-live]'
+/**
+ * Visible matches in the thread and on the status line: outside the panel's
+ * header, which quotes the latest message as its conclusion, and outside the
+ * live regions, which repeat what they announce.
+ */
 const inThread = (text: string | RegExp) =>
   within(panel())
     .queryAllByText(text)
-    .filter((element) => !element.closest('header'))
+    .filter((element) => !element.closest('header') && !element.closest(LIVE))
+/** The conversation's two live regions, mounted with the panel and empty until something is announced. */
+const politeRegion = () => within(panel()).getByRole('status', { name: 'Conversation updates' })
+const alertRegion = () => within(panel()).getByRole('alert', { name: 'Conversation alerts' })
+const mergeAlertRegion = () => within(panel()).getByRole('alert', { name: 'Merge alerts' })
+/** The status line shows `text` once, and the line is not a live region (progress is never read out). */
+const expectLine = (text: string | RegExp) => {
+  const lines = inThread(text)
+  expect(lines).toHaveLength(1)
+  expect(lines[0].closest(LIVE)).toBeNull()
+}
+/**
+ * Send as assistive technology sees it. Never natively `disabled` (H4), so it
+ * keeps focus; `disabled` is `aria-disabled` with its reason as the
+ * description; `busy` is `aria-busy` too, and the label stays "Send".
+ */
+const expectSend = (state: 'enabled' | 'busy' | { reason: string }) => {
+  const send = sendButton()
+  expect(send.hasAttribute('disabled')).toBe(false)
+  expect(send.textContent).toBe('Send')
+  if (state === 'enabled') {
+    expect(send.hasAttribute('aria-disabled')).toBe(false)
+    expect(send.hasAttribute('aria-busy')).toBe(false)
+  } else if (state === 'busy') {
+    expect(send.getAttribute('aria-disabled')).toBe('true')
+    expect(send.getAttribute('aria-busy')).toBe('true')
+  } else {
+    expect(within(panel()).getByRole('button', { name: 'Send', description: state.reason })).toBe(send)
+    expect(send.getAttribute('aria-disabled')).toBe('true')
+    expect(send.hasAttribute('aria-busy')).toBe(false)
+  }
+}
 const lastOf = <T,>(items: T[]): T | undefined => items[items.length - 1]
 const callsTo = (calls: string[], procedure: string) => calls.filter((call) => call === procedure).length
 const typeMessage = (text: string) => fireEvent.change(composer(), { target: { value: text } })
@@ -369,6 +412,8 @@ describe('conversation-flow seam (A11d)', () => {
       const { container, calls, openBranch, send, settled } = renderFlow()
       await openBranch()
 
+      // C2: nothing to send yet.
+      expectSend({ reason: COPY.empty })
       const record = await send(QUESTION)
       const turn = stream(record.turnId ?? '')
       expect(record.outcome).toBe('created')
@@ -376,10 +421,24 @@ describe('conversation-flow seam (A11d)', () => {
       expect(turn.source().withCredentials).toBe(true)
       expect(inThread(QUESTION)).toHaveLength(1)
 
+      // C4: Send is busy and keeps its label; the line says "Sending…" with
+      // its counter, silently; the message itself carries nothing (P4.9).
       await turn.started()
+      expectSend('busy')
+      expectLine(/^Sending… \(\d+s\)$/)
+      expect(within(panel()).queryAllByText(/Sending\.\.\./)).toHaveLength(0)
+      expect(politeRegion().textContent).toBe('')
+      expect(alertRegion().textContent).toBe('')
+      expect(await seriousViolations(container)).toHaveLength(0)
+
+      // C5: Send waits for the reply and says why; the stage line is silent too.
       await turn.status('generating')
       await turn.tokens('Churn ', 'falls.')
       expect(inThread('Churn falls.')).toHaveLength(1)
+      expectSend({ reason: REPLY_WAIT })
+      expectLine(/^Generating response\.\.\. \(\d+s\)$/)
+      expect(politeRegion().textContent).toBe('')
+      expect(await seriousViolations(container)).toHaveLength(0)
 
       const readsBefore = callsTo(calls, 'messagesByNode')
       await turn.complete('Churn falls.')
@@ -390,24 +449,48 @@ describe('conversation-flow seam (A11d)', () => {
       expect(inThread('Churn falls.')).toHaveLength(1)
       expect(inThread(QUESTION)).toHaveLength(1)
       expect(inThread(/Generating response/)).toHaveLength(0)
+      // C5 → C2: announced politely; the reply in the thread is what shows it.
+      await waitFor(() => expect(politeRegion().textContent).toBe(COPY.replyReady))
+      expect(inThread(COPY.replyReady)).toHaveLength(0)
+      expectSend({ reason: COPY.empty })
+      expect(alertRegion().textContent).toBe('')
       expect(await seriousViolations(container)).toHaveLength(0)
     })
 
-    it('TODAY (P4.3, flips in A11d/4): after the send resolves, before the first turn.status, a second send goes through and closes the first stream', async () => {
-      const { container, backend, openBranch, send } = renderFlow()
+    /** Enter, then Send: each refused once, assertively, with the draft kept and nothing sent. */
+    const expectRefusedTwice = async (backend: ConversationBackend, reason: string) => {
+      typeMessage(NEXT_QUESTION)
+      pressEnter()
+      await waitFor(() => expect(alertRegion().textContent).toBe(reason))
+      expect(composer().value).toBe(NEXT_QUESTION)
+
+      // Send runs the same refusal (review M9), announced again for this activation.
+      await act(async () => {
+        fireEvent.click(sendButton())
+      })
+      expect(alertRegion().textContent).toBe('')
+      await waitFor(() => expect(alertRegion().textContent).toBe(reason))
+      expect(composer().value).toBe(NEXT_QUESTION)
+      expect(backend.sends).toHaveLength(1)
+      expect(politeRegion().textContent).toBe('')
+    }
+
+    it('P4.3, C4: after the send resolves, before the first turn.status, a second send is refused, the draft kept and the first stream left open', async () => {
+      const { container, backend, calls, openBranch, send } = renderFlow()
       await openBranch()
       const first = await send(QUESTION)
+      expectSend('busy')
 
-      const second = await send(NEXT_QUESTION)
+      await expectRefusedTwice(backend, REPLY_WAIT)
 
-      expect(backend.sends.map((call) => call.text)).toEqual([QUESTION, NEXT_QUESTION])
-      expect(second.outcome).toBe('created')
-      expect(FakeEventSource.latest(first.turnId ?? '').closed).toBe(true)
+      expect(callsTo(calls, 'conversationSend')).toBe(1)
+      expect(FakeEventSource.latest(first.turnId ?? '').closed).toBe(false)
+      expectSend('busy')
       expect(await seriousViolations(container)).toHaveLength(0)
     })
 
-    it('TODAY (P4.3, flips in A11d/4): while the reply is generating, a second send goes through and drops the draft', async () => {
-      const { container, backend, openBranch, send } = renderFlow()
+    it('P4.3, C5: while the reply is generating, a second send is refused, the draft kept and the reply keeps streaming', async () => {
+      const { container, backend, calls, openBranch, send, settled } = renderFlow()
       await openBranch()
       const first = await send(QUESTION)
       const turn = stream(first.turnId ?? '')
@@ -415,12 +498,22 @@ describe('conversation-flow seam (A11d)', () => {
       await turn.tokens('Partial reply')
       expect(inThread('Partial reply')).toHaveLength(1)
 
-      await send(NEXT_QUESTION)
+      await expectRefusedTwice(backend, REPLY_WAIT)
 
-      expect(backend.sends).toHaveLength(2)
-      expect(turn.source().closed).toBe(true)
-      expect(inThread('Partial reply')).toHaveLength(0)
+      expect(callsTo(calls, 'conversationSend')).toBe(1)
+      expect(turn.source().closed).toBe(false)
+      expect(inThread('Partial reply')).toHaveLength(1)
+      expectSend({ reason: REPLY_WAIT })
       expect(await seriousViolations(container)).toHaveLength(0)
+
+      // The reply finishes; the kept draft can go now.
+      await turn.complete('Partial reply.')
+      await settled()
+      expectSend('enabled')
+      pressEnter()
+      await waitFor(() => expect(backend.sends).toHaveLength(2))
+      expect(backend.sends[1].text).toBe(NEXT_QUESTION)
+      await settled()
     })
 
     /** Fails the first send of `QUESTION` before the server saves anything: "Not sent" with Retry. */
@@ -526,7 +619,7 @@ describe('conversation-flow seam (A11d)', () => {
       expect(await seriousViolations(container)).toHaveLength(0)
     })
 
-    it('TODAY (P4.7, flips in A11d/4): a reply that fails after the message was saved reads "Failed to send message"', async () => {
+    it('P4.7, C7: a reply that fails after the message was saved says so under the message, until the next send', async () => {
       const { container, backend, openBranch, send, settled } = renderFlow()
       await openBranch()
       const record = await send(QUESTION)
@@ -539,11 +632,72 @@ describe('conversation-flow seam (A11d)', () => {
 
       // The server saved the message, and the thread shows it as sent...
       expect(backend.state.messagesByNode[BRANCH_ID].filter((row) => row.content === QUESTION)).toHaveLength(1)
+      const [question] = inThread(QUESTION)
       expect(inThread(QUESTION)).toHaveLength(1)
-      expect(inThread('Not sent')).toHaveLength(0)
-      // ...but the line says the send failed.
-      expect(inThread(`Failed to send message: ${GENERATION_FAILED}`)).toHaveLength(1)
+      expect(inThread(COPY.notSent)).toHaveLength(0)
+      // ...with the reply's failure noted under it, and nothing saying the send failed.
+      const [note] = inThread(COPY.replyFailed)
+      expect(inThread(COPY.replyFailed)).toHaveLength(1)
+      expect(question.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(inThread(/Failed to send message|Couldn't send/)).toHaveLength(0)
+      expect(within(panel()).queryByRole('button', { name: 'Retry' })).toBeNull()
+      await waitFor(() => expect(politeRegion().textContent).toBe(COPY.replyFailed))
+      expect(alertRegion().textContent).toBe('')
+      // C7 → C3: the user can send again.
+      expectSend({ reason: COPY.empty })
+      typeMessage(NEXT_QUESTION)
+      expectSend('enabled')
       expect(await seriousViolations(container)).toHaveLength(0)
+
+      // The note lasts until the next send (this session only, R1-15).
+      pressEnter()
+      await waitFor(() => expect(backend.sends).toHaveLength(2))
+      expect(inThread(COPY.replyFailed)).toHaveLength(0)
+      await settled()
+    })
+
+    it('C6: a send that failed before the server saved it keeps its words as "Not sent", with the reason on the line', async () => {
+      const flow = renderFlow()
+      await flow.openBranch()
+      flow.backend.failNext('conversationSend', 'Network down.')
+      typeMessage(QUESTION)
+      sendButton().focus()
+      fireEvent.click(sendButton())
+      expect(await within(panel()).findByText(COPY.notSent)).toBeTruthy()
+      await flow.settled()
+
+      expectLine(sendFailedText('Network down.'))
+      await waitFor(() => expect(politeRegion().textContent).toBe(sendFailedText('Network down.')))
+      expect(alertRegion().textContent).toBe('')
+      expect(inThread(QUESTION)).toHaveLength(1)
+      expectSend({ reason: COPY.empty })
+      expect(await seriousViolations(flow.container)).toHaveLength(0)
+
+      // Dismiss removes the failed message and its controls; focus goes to the box, not the page.
+      within(panel()).getByRole('button', { name: 'Dismiss' }).focus()
+      fireEvent.click(within(panel()).getByRole('button', { name: 'Dismiss' }))
+      await waitFor(() => expect(inThread(QUESTION)).toHaveLength(0))
+      expect(document.activeElement).toBe(composer())
+      expect(inThread(/Couldn't send/)).toHaveLength(0)
+      expect(await seriousViolations(flow.container)).toHaveLength(0)
+    })
+
+    it('C6 → C4: Retry moves focus to the box as the failed message turns into a send', async () => {
+      const flow = renderFlow()
+      await failFirstSend(flow)
+      const hold = flow.backend.hold('conversationSend')
+
+      within(panel()).getByRole('button', { name: 'Retry' }).focus()
+      retry()
+
+      expect(document.activeElement).toBe(composer())
+      await waitFor(() => expect(flow.backend.sends).toHaveLength(2))
+      expectSend('busy')
+      expect(inThread(/Couldn't send/)).toHaveLength(0)
+      await act(async () => hold.resolve())
+      await flow.settled()
+      expect(inThread(COPY.notSent)).toHaveLength(0)
+      expect(await seriousViolations(flow.container)).toHaveLength(0)
     })
 
     /** The server saved a reply for `turnId` on `nodeId` that no stream event delivered. */
@@ -583,8 +737,13 @@ describe('conversation-flow seam (A11d)', () => {
       expect(inThread('Churn ')).toHaveLength(0)
       expect(inThread(/Generating response/)).toHaveLength(0)
       expect(within(panel()).getByRole('button', { name: MERGE }).hasAttribute('aria-disabled')).toBe(false)
-      // The line's copy is A11d/4's (C13 shows "Reply status unknown." alone).
-      expect(inThread('Failed to send message: Reply status unknown.')).toHaveLength(1)
+      // C13: the line says the reply's status is unknown, announced politely; Send is free.
+      expectLine(COPY.streamLost)
+      expect(inThread(/Failed to send message/)).toHaveLength(0)
+      await waitFor(() => expect(politeRegion().textContent).toBe(COPY.streamLost))
+      expectSend({ reason: COPY.empty })
+      typeMessage(NEXT_QUESTION)
+      expectSend('enabled')
       expect(await seriousViolations(container)).toHaveLength(0)
     })
 
@@ -616,6 +775,176 @@ describe('conversation-flow seam (A11d)', () => {
       await settled()
       expect(inThread('Churn falls.')).toHaveLength(1)
       expect(within(panel()).getByRole('button', { name: MERGE }).hasAttribute('aria-disabled')).toBe(false)
+      expect(await seriousViolations(container)).toHaveLength(0)
+    })
+  })
+
+  describe('composer states (A11d/4)', () => {
+    it('C2 (H4): with an empty box Send stays focusable, never natively disabled, and says why; activating it does nothing and announces nothing', async () => {
+      const { container, calls, openBranch, settled } = renderFlow()
+      await openBranch()
+
+      expectSend({ reason: COPY.empty })
+      expectLine(COPY.empty)
+      sendButton().focus()
+      fireEvent.click(sendButton())
+      pressEnter()
+      await settled()
+
+      expect(document.activeElement).toBe(sendButton())
+      expect(callsTo(calls, 'conversationSend')).toBe(0)
+      expect(alertRegion().textContent).toBe('')
+      expect(politeRegion().textContent).toBe('')
+      expect(await seriousViolations(container)).toHaveLength(0)
+
+      // C3: text makes Send available, and the reason goes.
+      typeMessage(QUESTION)
+      expectSend('enabled')
+      expect(inThread(COPY.empty)).toHaveLength(0)
+      expect(await seriousViolations(container)).toHaveLength(0)
+    })
+
+    it('C4 (H4): a send from Send leaves focus in the box, never on the page', async () => {
+      const { container, backend, openBranch, settled } = renderFlow()
+      await openBranch()
+      const held = backend.hold('conversationSend')
+      typeMessage(QUESTION)
+      sendButton().focus()
+
+      fireEvent.click(sendButton())
+
+      expect(document.activeElement).toBe(composer())
+      expect(composer().value).toBe('')
+      await waitFor(() => expect(backend.sends).toHaveLength(1))
+      expectSend('busy')
+      expectLine(/^Sending… \(\d+s\)$/)
+      expect(await seriousViolations(container)).toHaveLength(0)
+      await act(async () => held.resolve())
+      await settled()
+    })
+
+    it('C0: while the conversation loads, a send is refused and the draft kept', async () => {
+      const { container, backend, calls, settled } = renderFlow()
+      const held = backend.hold('messagesByNode')
+      const card = await within(await screen.findByRole('region', { name: 'Discussion tree view' })).findByRole(
+        'treeitem',
+        { name: ROOT_TITLE },
+      )
+      fireEvent.click(within(card).getByRole('button', { name: `Open ${ROOT_TITLE}` }))
+      await waitFor(() => expectSend({ reason: COPY.loading }))
+
+      typeMessage(QUESTION)
+      pressEnter()
+
+      await waitFor(() => expect(alertRegion().textContent).toBe(COPY.loading))
+      expect(composer().value).toBe(QUESTION)
+      expect(callsTo(calls, 'conversationSend')).toBe(0)
+      expect(await seriousViolations(container)).toHaveLength(0)
+
+      await act(async () => held.resolve())
+      await settled()
+      expectSend('enabled')
+    })
+
+    it('C1: a conversation that did not load refuses sends with the reason, announced politely once', async () => {
+      const { container, backend, calls, settled } = renderFlow()
+      backend.failNext('messagesByNode', 'Network down.')
+      const card = await within(await screen.findByRole('region', { name: 'Discussion tree view' })).findByRole(
+        'treeitem',
+        { name: ROOT_TITLE },
+      )
+      fireEvent.click(within(card).getByRole('button', { name: `Open ${ROOT_TITLE}` }))
+      await waitFor(() => expectSend({ reason: COPY.loadFailed }))
+      await settled()
+      await waitFor(() => expect(politeRegion().textContent).toBe(COPY.loadFailed))
+
+      typeMessage(QUESTION)
+      fireEvent.click(sendButton())
+
+      await waitFor(() => expect(alertRegion().textContent).toBe(COPY.loadFailed))
+      expect(composer().value).toBe(QUESTION)
+      expect(callsTo(calls, 'conversationSend')).toBe(0)
+      expect(await seriousViolations(container)).toHaveLength(0)
+    })
+
+    it('C11: while a merge proposal is generated, Send runs A11c\'s refusal like Enter; the conversation regions carry no merge text', async () => {
+      const { container, backend, calls, openBranch, settled } = renderFlow()
+      await openBranch()
+      const held = backend.hold('initiateNodeMerge')
+      fireEvent.click(within(panel()).getByRole('button', { name: MERGE }))
+      await within(panel()).findByRole('button', { name: MERGE, busy: true })
+      const reason = MERGE_FLOW_TEXT.sendBlockedGenerating
+      expectSend({ reason })
+      expectLine(reason)
+
+      typeMessage(QUESTION)
+      fireEvent.click(sendButton())
+
+      await waitFor(() => expect(mergeAlertRegion().textContent).toBe(reason))
+      // Shown once (on the status line, which Send now names as its description), never in a conversation region.
+      expectLine(reason)
+      expectSend({ reason })
+      expect(alertRegion().textContent).toBe('')
+      expect(politeRegion().textContent).toBe('')
+      expect(composer().value).toBe(QUESTION)
+      expect(callsTo(calls, 'conversationSend')).toBe(0)
+      expect(await seriousViolations(container)).toHaveLength(0)
+
+      await act(async () => held.resolve())
+      await within(panel()).findByRole('group', { name: 'Merge proposal' })
+      await settled()
+      expectSend({ reason: MERGE_FLOW_TEXT.sendBlockedPending })
+    })
+  })
+
+  describe('the status line and its live regions', () => {
+    const LINE = { message: 'Generating response... (3s)', className: 'border-info-wash bg-info-tint text-info-strong' }
+    const renderLine = (props: Partial<Parameters<typeof ConversationStatusLine>[0]>, present: boolean) => {
+      const base = {
+        entry: LINE,
+        lineId: 'line',
+        announcement: null,
+        refusal: null,
+        isUserPresent: () => present,
+      }
+      const view = render(<ConversationStatusLine {...base} {...props} />)
+      return { ...view, update: (next: Partial<Parameters<typeof ConversationStatusLine>[0]>) => view.rerender(<ConversationStatusLine {...base} {...next} />) }
+    }
+    const regions = () => [screen.getByRole('status', { name: 'Conversation updates' }), screen.getByRole('alert', { name: 'Conversation alerts' })]
+    const nextFrame = () => act(() => new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve())))
+
+    it('progress is visible and silent; an outcome present at mount is not news', async () => {
+      const { container } = renderLine({ announcement: COPY.replyReady }, true)
+      await nextFrame()
+
+      expect(screen.getByText(LINE.message).closest(LIVE)).toBeNull()
+      expect(regions().map((region) => region.textContent)).toEqual(['', ''])
+      expect(await seriousViolations(container)).toHaveLength(0)
+    })
+
+    it('announces a new outcome politely and each refusal assertively, on the next frame', async () => {
+      const { update } = renderLine({}, true)
+
+      update({ announcement: COPY.streamLost, refusal: { text: REPLY_WAIT, id: 1 } })
+      expect(regions().map((region) => region.textContent)).toEqual(['', ''])
+      await nextFrame()
+      expect(regions().map((region) => region.textContent)).toEqual([COPY.streamLost, REPLY_WAIT])
+
+      // The same refusal again is a new activation: emptied, then spoken again.
+      update({ announcement: COPY.streamLost, refusal: { text: REPLY_WAIT, id: 2 } })
+      expect(regions()[1].textContent).toBe('')
+      await nextFrame()
+      expect(regions()[1].textContent).toBe(REPLY_WAIT)
+    })
+
+    it('announces nothing while the user is away (A12a\'s presence rule); the line still shows the outcome', async () => {
+      const { container, update } = renderLine({}, false)
+
+      update({ entry: { ...LINE, message: COPY.streamLost }, announcement: COPY.streamLost, refusal: { text: REPLY_WAIT, id: 1 } })
+      await nextFrame()
+
+      expect(regions().map((region) => region.textContent)).toEqual(['', ''])
+      expect(screen.getByText(COPY.streamLost).closest(LIVE)).toBeNull()
       expect(await seriousViolations(container)).toHaveLength(0)
     })
   })
@@ -675,16 +1004,28 @@ describe('conversation-flow seam (A11d)', () => {
       const turn = stream(seeded.turnId)
 
       expect(inThread(FOLLOWUP)).toHaveLength(1)
-      expect(inThread('Sending...')).toHaveLength(1)
+      // C8: the follow-up was sent by the branch menu, so Send waits (not busy)
+      // and the line shows the stage, silently; the follow-up carries nothing (P4.9).
+      expectSend({ reason: REPLY_WAIT })
+      expectLine(/^Loading context\.\.\. \(\d+s\)$/)
+      expect(within(panel()).queryAllByText(/Sending/)).toHaveLength(0)
       expect(FakeEventSource.all(seeded.turnId)).toHaveLength(1)
+      // Inside act: the status poll answers every second while the scan runs.
+      await act(async () => {
+        expect(await seriousViolations(flow.container)).toHaveLength(0)
+      })
 
       await turn.status('generating')
       await turn.tokens('Monthly customers ', 'in their first quarter.')
       expect(inThread(BOOTSTRAP_REPLY)).toHaveLength(1)
+      expectSend({ reason: REPLY_WAIT })
 
       await turn.complete(BOOTSTRAP_REPLY)
-      flow.backend.scriptStatus(seeded.turnId, ['completed'])
-      await waitFor(() => expect(inThread('Sending...')).toHaveLength(0), POLL_WAIT)
+      const script = flow.backend.scriptStatus(seeded.turnId, ['completed'])
+      expectSend({ reason: COPY.empty })
+      await waitFor(() => expect(politeRegion().textContent).toBe(COPY.replyReady))
+      // The status poll sees the completion too, and stops.
+      await waitFor(() => expect(script.polls()).toBeGreaterThan(0), POLL_WAIT)
       await flow.settled()
 
       expect(inThread(FOLLOWUP)).toHaveLength(1)
@@ -709,15 +1050,16 @@ describe('conversation-flow seam (A11d)', () => {
       await turn.status('generating')
       await turn.tokens('Monthly customers ', 'in their first quarter.')
       expect(inThread(BOOTSTRAP_REPLY)).toHaveLength(1)
-      expect(inThread('Sending...')).toHaveLength(1)
+      expectSend({ reason: REPLY_WAIT })
 
       const script = flow.backend.scriptStatus(seeded.turnId, ['pending'])
       const pollsBefore = script.polls()
       await turn.complete(BOOTSTRAP_REPLY)
 
-      // Same render as the reply: no pending follow-up below it, no poll needed (review M1).
+      // Same render as the reply: no pending follow-up below it, Send no longer
+      // waiting on the bootstrap, and no poll needed (review M1).
       expect(script.polls()).toBe(pollsBefore)
-      expect(inThread('Sending...')).toHaveLength(0)
+      expectSend({ reason: COPY.empty })
       const [followup] = inThread(FOLLOWUP)
       const [reply] = inThread(BOOTSTRAP_REPLY)
       expect(inThread(FOLLOWUP)).toHaveLength(1)
@@ -759,7 +1101,7 @@ describe('conversation-flow seam (A11d)', () => {
       await flow.settled()
       expect(inThread('Monthly customers')).toHaveLength(0)
       expect(inThread(/Generating response/)).toHaveLength(0)
-      expect(inThread('Sending...')).toHaveLength(0)
+      expectSend({ reason: COPY.empty })
       expect(inThread(FOLLOWUP)).toHaveLength(1)
       expect(await seriousViolations(flow.container)).toHaveLength(0)
     })
@@ -787,16 +1129,19 @@ describe('conversation-flow seam (A11d)', () => {
         flow.backend.scriptStatus(branch.turnId, ['pending', { status: 'failed', error: GENERATION_FAILED }]),
       )
       const turn = stream(seeded.turnId)
-      expect(inThread('Sending...')).toHaveLength(1)
+      expectSend({ reason: REPLY_WAIT })
 
-      // The status line's copy is A11d/4's (P4.7); here it is the reducer's error as the panel shows it today.
-      expect(
-        await within(panel()).findByText(`Failed to send message: ${GENERATION_FAILED}`, undefined, POLL_WAIT),
-      ).toBeTruthy()
+      // C9: the saved follow-up shows as sent, the reply's failure under it (as C7).
+      await waitFor(() => expect(inThread(COPY.replyFailed)).toHaveLength(1), POLL_WAIT)
       await flow.settled()
 
+      const [followup] = inThread(FOLLOWUP)
+      const [note] = inThread(COPY.replyFailed)
       expect(inThread(FOLLOWUP)).toHaveLength(1)
-      expect(inThread('Sending...')).toHaveLength(0)
+      expect(followup.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(inThread(/Failed to send message|Couldn't send/)).toHaveLength(0)
+      await waitFor(() => expect(politeRegion().textContent).toBe(COPY.replyFailed))
+      expectSend({ reason: COPY.empty })
       expect(inThread('Not sent')).toHaveLength(0)
       expect(within(panel()).queryByRole('button', { name: 'Retry' })).toBeNull()
       expect(turn.source().closed).toBe(true)
@@ -811,24 +1156,25 @@ describe('conversation-flow seam (A11d)', () => {
       const turn = stream(seeded.turnId)
       await turn.status('generating')
       await turn.tokens('Monthly customers ')
-      expect(inThread('Sending...')).toHaveLength(1)
+      expectSend({ reason: REPLY_WAIT })
 
       await turn.fail()
       await flow.settled()
 
       expect(turn.source().closed).toBe(true)
-      expect(inThread('Sending...')).toHaveLength(0)
       expect(inThread('Not sent')).toHaveLength(0)
       expect(inThread(FOLLOWUP)).toHaveLength(1)
       expect(inThread('Monthly customers')).toHaveLength(0)
-      expect(inThread('Failed to send message: Reply status unknown.')).toHaveLength(1)
+      // C13 frees the composer although the status poll still says live.
+      expectLine(COPY.streamLost)
+      expectSend({ reason: COPY.empty })
 
       // The status poll still says live; the lost stream is not reopened.
       const script = flow.backend.scriptStatus(seeded.turnId, ['processing'])
       await waitFor(() => expect(script.polls()).toBeGreaterThan(0), POLL_WAIT)
       await flow.settled()
       expect(FakeEventSource.all(seeded.turnId)).toHaveLength(2)
-      expect(inThread('Sending...')).toHaveLength(0)
+      expectSend({ reason: COPY.empty })
       expect(flow.backend.sends).toHaveLength(0)
       expect(await seriousViolations(flow.container)).toHaveLength(0)
     })
@@ -843,6 +1189,9 @@ describe('conversation-flow seam (A11d)', () => {
 
       expect(await within(panel()).findByText('Not sent', undefined, POLL_WAIT)).toBeTruthy()
       expect(within(panel()).getByRole('button', { name: 'Retry' })).toBeTruthy()
+      // C10 behaves as C6: the reason on the line, Send free.
+      expectLine(sendFailedText(GENERATION_FAILED))
+      expectSend({ reason: COPY.empty })
       expect(await seriousViolations(flow.container)).toHaveLength(0)
 
       fireEvent.click(within(panel()).getByRole('button', { name: 'Dismiss' }))
@@ -897,18 +1246,19 @@ describe('conversation-flow seam (A11d)', () => {
     })
 
     it('jsdom keeps focus on a button that becomes disabled under it, so focus after send is asserted in the browser (review H4)', async () => {
-      const { container, backend, openBranch, settled } = renderFlow()
+      const { container, openBranch } = renderFlow()
       await openBranch()
-      typeMessage(QUESTION)
-      sendButton().focus()
+      // Send is never natively disabled now (A11d/4), so the jsdom gap is shown on a stand-in.
+      const standIn = document.createElement('button')
+      standIn.textContent = 'Stand-in'
+      panel().appendChild(standIn)
+      standIn.focus()
 
-      fireEvent.click(sendButton())
-      await waitFor(() => expect(backend.sends).toHaveLength(1))
-      await settled()
+      standIn.disabled = true
 
       // A browser moves focus to body here (A13's R12); jsdom does not.
-      expect(sendButton().disabled).toBe(true)
-      expect(document.activeElement).toBe(sendButton())
+      expect(document.activeElement).toBe(standIn)
+      standIn.remove()
       expect(await seriousViolations(container)).toHaveLength(0)
     })
   })

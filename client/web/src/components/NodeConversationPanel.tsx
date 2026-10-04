@@ -4,6 +4,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -31,6 +32,8 @@ import {
 } from './merge/mergeFlowState'
 import { MergeReviewContext, type MergeReview } from './merge/mergeReviewContext'
 import { ConversationComposer } from './conversation/ConversationComposer'
+import { COMPOSER_TEXT, deriveComposer } from './conversation/composerState'
+import { ConversationStatusLine, type ConversationRefusalAnnouncement } from './conversation/ConversationStatusLine'
 import { CHAT_INPUT_MAX_HEIGHT, CHAT_INPUT_MIN_HEIGHT, CHAT_MODELS } from './conversation/conversationComposerConstants'
 import { ConversationMessageList } from './conversation/ConversationMessageList'
 import { ConversationPanelHeader } from './conversation/ConversationPanelHeader'
@@ -548,7 +551,6 @@ export const NodeConversationPanel = ({
 
   const messages = conversationView.messages
   const lastMessageContent = messages[messages.length - 1]?.content ?? ''
-  const hasFailedMessages = conversation.failedMessageIds.size > 0
   const streamStatusLabel = conversation.streamStatusLabel
 
   const isMerged = node.status === 'Merged'
@@ -862,12 +864,44 @@ export const NodeConversationPanel = ({
     onWidthChange(width)
   }
 
+  // A11d: the composer's state, from one pure module (spec C0–C13). Derived
+  // ahead of the send handler that runs its refusal: a later call that reads
+  // `mergeFlow` makes the React Compiler lint read the handler as running
+  // during render. The refusal is state, so a repeated one is announced again
+  // (its id changes).
+  const [conversationRefusal, setConversationRefusal] = useState<ConversationRefusalAnnouncement | null>(null)
+  const refuseConversationSend = (text: string) =>
+    setConversationRefusal((current) => ({ text, id: (current?.id ?? 0) + 1 }))
+  const statusLineId = useId()
+  const composer = deriveComposer({
+    hasText: conversationInputText.trim().length > 0,
+    isSendPending: conversation.isSendingMessage,
+    streamPhase: conversation.streamPhase,
+    stageLabel: streamStatusLabel,
+    lastOutcome: conversation.lastOutcome,
+    failureReason: conversation.messageSendError,
+    isLoadingMessages: conversation.isLoadingMessages,
+    loadError: conversation.messagesLoadError,
+    bootstrap: conversation.bootstrapState,
+    mergeSend: mergeFlow.send,
+    readOnly: isReadOnly,
+  })
+  const composerStatus = composer.status
+
   const sendConversationMessage = () => {
     // A refusal the user caused, so it is the one assertive merge announcement.
     if (mergeFlow.send.state === 'blocked') {
       setSendBlockAlert(null)
       setRefusedSendReason(mergeFlow.send.reason)
       announceMerge(mergeFlow.send.reason, 'assertive')
+      return
+    }
+
+    // A11d: the composer's own refusal (C0, C1, C4, C5, C8), the same for
+    // Enter and Send, announced once in the conversation's alert region. The
+    // draft stays in the box.
+    if (composer.refusal?.source === 'conversation') {
+      refuseConversationSend(composer.refusal.text)
       return
     }
 
@@ -879,12 +913,13 @@ export const NodeConversationPanel = ({
     setRefusedSendReason(null)
     const didQueueSend = conversation.sendMessage(text)
     if (!didQueueSend) {
+      // Signed in, the hook refuses only a send while another is on its way
+      // (its synchronous guard sees one this render has not caught up with).
       if (!authUser?.id) {
         setSendBlockAlert('Login required. Please sign in before sending messages.')
-      } else if (conversation.isSendingMessage) {
-        setSendBlockAlert('A message is already sending. Please wait a moment.')
+        refuseConversationSend('Login required. Please sign in before sending messages.')
       } else {
-        setSendBlockAlert('Unable to send message right now. Please try again.')
+        refuseConversationSend(COMPOSER_TEXT.replyInFlight)
       }
       return
     }
@@ -906,6 +941,8 @@ export const NodeConversationPanel = ({
     if (conversationInputRef.current) {
       conversationInputRef.current.style.overflowY = 'hidden'
       conversationInputRef.current.style.height = `${CHAT_INPUT_MIN_HEIGHT}px`
+      // A11d (H4): after a send from Send, focus goes to the box, never the page.
+      conversationInputRef.current.focus()
     }
   }
 
@@ -945,10 +982,25 @@ export const NodeConversationPanel = ({
     return `${mergeStatusLabel} (${formatStatusElapsed(elapsedSeconds)})`
   })()
 
-  const messageSendErrorEntry =
-    conversation.messageSendError && !hasFailedMessages
-      ? conversation.messageSendError
-      : null
+  // An outcome the line shows (C6, C10, C13); C7, C9 and C1 show in the thread.
+  const composerOutcomeEntry =
+    composerStatus && composerStatus.placement === 'line' && !composerStatus.isProgress ? composerStatus : null
+  // Progress keeps today's clock: C5 and C8 are the stream's own stage line;
+  // C4 says "Sending…" on the same counter.
+  const progressElapsed =
+    statusTimerStartedAtMs === null
+      ? ''
+      : ` (${formatStatusElapsed(Math.max(0, Math.floor((statusTimerNowMs - statusTimerStartedAtMs) / 1000)))})`
+  const composerProgressEntry = !composerStatus?.isProgress
+    ? null
+    : composerStatus.text === COMPOSER_TEXT.sendingLabel
+      ? `${composerStatus.text}${progressElapsed}`
+      : (streamStatusWithElapsed ?? composerStatus.text)
+  // C7, C9: the note goes under the saved message whose reply failed, the latest one sent.
+  const replyFailedMessage =
+    conversation.lastOutcome === 'reply_failed'
+      ? [...messages].reverse().find((message) => message.role === 'user' && !message.metadata?.eventType)
+      : undefined
 
   type StatusSeverity = 'error' | 'merge' | 'info'
 
@@ -964,19 +1016,19 @@ export const NodeConversationPanel = ({
   // its counter are never read out.
   const activeStatusEntry: { message: string; severity: StatusSeverity; isLive: boolean } | null =
     sendBlockAlert
-      ? { message: sendBlockAlert, severity: 'error', isLive: true }
+      ? { message: sendBlockAlert, severity: 'error', isLive: false }
       : refusedSendEntry
         ? { message: refusedSendEntry, severity: 'error', isLive: false }
-        : messageSendErrorEntry
-          ? { message: `Failed to send message: ${messageSendErrorEntry}`, severity: 'error', isLive: true }
+        : composerOutcomeEntry
+          ? { message: composerOutcomeEntry.text, severity: composerOutcomeEntry.severity, isLive: false }
           : mergeStatusEntry
             ? {
                 message: mergeStatusEntry,
                 severity: mergeError === 'generation_failed' || mergeError === 'cancel_failed' ? 'error' : 'merge',
                 isLive: false,
               }
-            : streamStatusWithElapsed
-              ? { message: streamStatusWithElapsed, severity: 'info', isLive: true }
+            : composerProgressEntry
+              ? { message: composerProgressEntry, severity: 'info', isLive: false }
               : isMerged
                 ? { message: 'This branch has been merged. The conversation is read-only.', severity: 'merge', isLive: false }
                 : null
@@ -1050,10 +1102,19 @@ export const NodeConversationPanel = ({
           isLoading={conversation.isLoadingMessages}
           errorMessage={conversation.messagesLoadError}
           inheritedErrorMessage={conversationView.inheritedMessagesLoadError}
-          pendingMessageIds={conversation.pendingMessageIds}
           failedMessageIds={conversation.failedMessageIds}
-          onRetryFailedMessage={conversation.retryFailedMessage}
-          onDismissFailedMessage={conversation.dismissFailedMessage}
+          replyFailedNote={
+            replyFailedMessage ? { messageId: replyFailedMessage.id, text: COMPOSER_TEXT.replyFailed } : null
+          }
+          onRetryFailedMessage={(messageId) => {
+            // The failed message's own controls go with it: focus to the box (C6, C10).
+            conversation.retryFailedMessage(messageId)
+            conversationInputRef.current?.focus()
+          }}
+          onDismissFailedMessage={(messageId) => {
+            conversation.dismissFailedMessage(messageId)
+            conversationInputRef.current?.focus()
+          }}
           onBranchFollowupCreated={onOpenBranchConversation}
           onNodeIsMerged={handleMergedElsewhere}
           onMergeActionPending={onMergeActionPending}
@@ -1063,14 +1124,7 @@ export const NodeConversationPanel = ({
           bottomAnchorRef={conversationBottomAnchorRef}
         />
       </MergeReviewContext.Provider>
-      {activeStatusEntry ? (
-        <p
-          role={activeStatusEntry.isLive ? 'status' : undefined}
-          className={`m-0 shrink-0 border-t px-4 py-2 text-caption ${statusBarClass[activeStatusEntry.severity]}`}
-        >
-          {activeStatusEntry.message}
-        </p>
-      ) : mergeFlow.card.state !== 'absent' ? (
+      {!activeStatusEntry && mergeFlow.card.state !== 'absent' ? (
         // R1 item 13: the message list is bottom-anchored, so a status line that
         // clears under a pending proposal ("Proposal ready" after a few seconds)
         // would drop the card, Approve included, under a resting pointer. The
@@ -1079,6 +1133,17 @@ export const NodeConversationPanel = ({
           {' '}
         </p>
       ) : null}
+      <ConversationStatusLine
+        entry={
+          activeStatusEntry
+            ? { message: activeStatusEntry.message, className: statusBarClass[activeStatusEntry.severity] }
+            : null
+        }
+        lineId={statusLineId}
+        announcement={composerStatus?.politeness === 'polite' ? composerStatus.text : null}
+        refusal={conversationRefusal}
+        isUserPresent={isUserPresent}
+      />
       {runtimeSummary ? (
         <details className="shrink-0 border-t border-border-default bg-bg-subtle">
           <summary className="cursor-pointer px-4 py-1.5 text-caption text-text-muted transition-colors duration-150 hover:bg-bg-muted">
@@ -1097,6 +1162,12 @@ export const NodeConversationPanel = ({
           onConversationKeyDown={handleConversationKeyDown}
           onConversationSubmit={handleConversationSubmit}
           conversationInputRef={conversationInputRef}
+          send={composer.send}
+          sendReasonElsewhereId={
+            composer.send.state === 'disabled' && activeStatusEntry?.message === composer.send.reason
+              ? statusLineId
+              : null
+          }
         />
       ) : null}
       {/* A11c: mounted with the panel and empty until a merge announcement.

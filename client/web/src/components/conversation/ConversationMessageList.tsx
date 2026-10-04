@@ -18,8 +18,9 @@ type ConversationMessageListProps = {
   isLoading: boolean
   errorMessage: string | null
   inheritedErrorMessage: string | null
-  pendingMessageIds: Set<string>
   failedMessageIds: Set<string>
+  /** A11d (C7, C9): the note for the saved message whose reply failed, this session only. */
+  replyFailedNote?: { messageId: string; text: string } | null
   onRetryFailedMessage: (messageId: string) => void
   onDismissFailedMessage: (messageId: string) => void
   onBranchFollowupCreated: (
@@ -38,8 +39,8 @@ type ConversationMessageListProps = {
 type MessageRowProps = {
   message: TreeMessage
   nodeId: string
-  isPending?: boolean
   isFailed?: boolean
+  replyFailedNote?: string | null
   readOnly?: boolean
   conversationModel: string
   onRetryFailedMessage: (messageId: string) => void
@@ -57,8 +58,8 @@ type MessageRowProps = {
 const renderMessageRow = ({
   message,
   nodeId,
-  isPending = false,
   isFailed = false,
+  replyFailedNote = null,
   readOnly = false,
   conversationModel,
   onRetryFailedMessage,
@@ -97,8 +98,8 @@ const renderMessageRow = ({
       <UserConversationMessage
         key={message.id}
         message={message}
-        isPending={isPending}
         isFailed={isFailed}
+        replyFailedNote={replyFailedNote}
         onRetryFailedMessage={onRetryFailedMessage}
         onDismissFailedMessage={onDismissFailedMessage}
       />
@@ -220,8 +221,8 @@ export const ConversationMessageList = ({
   isLoading,
   errorMessage,
   inheritedErrorMessage,
-  pendingMessageIds,
   failedMessageIds,
+  replyFailedNote = null,
   onRetryFailedMessage,
   onDismissFailedMessage,
   onBranchFollowupCreated,
@@ -270,8 +271,8 @@ export const ConversationMessageList = ({
               renderMessageRow({
                 message,
                 nodeId,
-                isPending: pendingMessageIds.has(message.id),
                 isFailed: failedMessageIds.has(message.id),
+                replyFailedNote: replyFailedNote?.messageId === message.id ? replyFailedNote.text : null,
                 conversationModel,
                 onRetryFailedMessage,
                 onDismissFailedMessage,
