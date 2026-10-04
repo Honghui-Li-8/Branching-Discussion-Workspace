@@ -56,10 +56,13 @@ export const CreateWorkspacePopover = () => {
           New workspace
         </Button>
       </PopoverTrigger>
+      {/* A12c (R-03): on a short screen (720 × 450, 844 × 390) the list is
+          taller than the room below the trigger; it takes the height Radix
+          measures as available and scrolls inside, so no example is cut off. */}
       <PopoverContent
         align="start"
         aria-label="Create workspace"
-        className="w-64 p-1"
+        className="w-64 max-h-(--radix-popover-content-available-height) overflow-y-auto p-1"
         onCloseAutoFocus={(event) => {
           // A09 (M1): the guide focuses its step text after a guided create.
           // A12a: never return focus to a trigger in a hidden region.

@@ -82,16 +82,6 @@ import {
 // docs/mvp-1.5/A12-responsive-sweep-record.md and the sizes where it fails.
 // ---------------------------------------------------------------------------
 
-/** True at the named sizes (`<width>x<height>`). */
-const atAny = (sizes: readonly string[]) => (width: number, height: number) => sizes.includes(`${width}x${height}`)
-
-/** R-03: the create popover runs past the viewport's bottom at the short heights. */
-const R03_SIZES = atAny(['720x450', '844x390'])
-
-const S5_POPOVER_MARKER = (width: number, height: number) =>
-  test.fail(R03_SIZES(width, height), 'A12 record R-03: the create popover runs past the viewport bottom')
-const S5_RENAME_MARKER = () =>
-  test.fail(true, 'A12 record R-04: Escape out of an inline rename leaves focus on the page body')
 const M1_MARKERS = {
   containment: () => test.fail(true, 'A12 record R-05: the follow-up menu runs past the panel under the keyboard'),
   click: () => test.fail(true, 'A12 record R-06: Branch is off screen in the follow-up menu under the keyboard'),
@@ -601,7 +591,6 @@ test.describe('responsive sweep — signed-in states', () => {
       await signIn(page, size)
       await expectListLanding(page, width, `S5 popover ${at}`)
       const popover = await sidebarOverlays(page)[0].open()
-      S5_POPOVER_MARKER(width, height)
       await expectOverlayInViewport(popover, `create popover at ${at}`, undefined, { timeout: 1500 })
     })
 
@@ -613,7 +602,6 @@ test.describe('responsive sweep — signed-in states', () => {
       await rename.close()
       await expect(field).toHaveCount(0)
       await expect(page.getByRole('button', POPULATED_ROW)).toBeVisible()
-      S5_RENAME_MARKER()
       const focused = await page.evaluate(() => {
         const el = document.activeElement
         return !el || el === document.body ? 'body' : `${el.tagName.toLowerCase()}[${el.getAttribute('aria-label') ?? el.textContent?.trim().slice(0, 40) ?? ''}]`
