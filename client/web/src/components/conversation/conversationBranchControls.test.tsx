@@ -18,6 +18,11 @@
  * "Branch from this reply" buttons apart, and Retry on a failed load. The
  * look itself (tints, no opacity) is not observable here; it is checked in
  * the browser.
+ *
+ * One branch control per reply (A09 R1 item 16): visible on the last reply,
+ * revealed on earlier ones by hover or focus within the reply. The reveal is
+ * asserted here by its classes and its focusability; the computed opacity on
+ * hover and Tab is checked in the browser (e2e/a11y-reflow.e2e.ts).
  */
 import { createRef, type ReactNode, type Ref } from 'react'
 import { STRUCTURAL_MESSAGE_TYPES } from '@branching/shared'
@@ -73,6 +78,16 @@ const USER_MESSAGE: TreeMessage = {
   id: '33333333-3333-4333-8333-333333333333',
   role: 'user',
   content: 'A user question.',
+}
+const USER_MESSAGE_2: TreeMessage = {
+  id: '88888888-8888-4888-8888-888888888888',
+  role: 'user',
+  content: 'A second user question.',
+}
+const USER_MESSAGE_3: TreeMessage = {
+  id: '99999999-9999-4999-8999-999999999999',
+  role: 'user',
+  content: 'A third user question.',
 }
 const INHERITED_REPLY: TreeMessage = {
   id: '44444444-4444-4444-8444-444444444444',
@@ -231,6 +246,92 @@ describe('"Branch from this reply" descriptions (A11d, P1.9)', () => {
         description: 'Reply: Pricing Annual plans convert better because customers commit…',
       }),
     ).toBeTruthy()
+  })
+})
+
+describe('"Branch from this reply" reveal (A11d; A09 R1 item 16)', () => {
+  const OWN_REPLY_C: TreeMessage = {
+    id: '77777777-7777-4777-8777-777777777777',
+    role: 'assistant',
+    content: 'Third own reply.',
+  }
+  const REPLIES = [OWN_REPLY_A, OWN_REPLY_B, OWN_REPLY_C]
+  const HIDDEN_CLASS = 'opacity-0'
+  const REVEAL_CLASSES = ['group-hover/reply:opacity-100', 'group-focus-within/reply:opacity-100']
+
+  /** The reply's own row: what hover and focus-within are measured against. */
+  const replyRow = (reply: TreeMessage) =>
+    screen.getByText(reply.content).closest(`[data-reply-id="${reply.id}"]`) as HTMLElement
+  const branchControlOf = (reply: TreeMessage) =>
+    within(replyRow(reply)).getByRole('button', { name: BRANCH_FROM_REPLY })
+
+  test('each reply has exactly one branch control, named "Branch from this reply"', async () => {
+    const { container } = renderMessages({
+      messages: [USER_MESSAGE, OWN_REPLY_A, USER_MESSAGE_2, OWN_REPLY_B, USER_MESSAGE_3, OWN_REPLY_C],
+    })
+
+    expect(branchButtons()).toHaveLength(REPLIES.length)
+    for (const reply of REPLIES) {
+      const row = replyRow(reply)
+      expect(row).not.toBeNull()
+      expect(row.classList.contains('group/reply')).toBe(true)
+      // One control in the reply's row, whatever it is named: no duplicate beside it.
+      expect(within(row).getAllByRole('button')).toHaveLength(1)
+      expect(within(row).getAllByRole('button', { name: BRANCH_FROM_REPLY })).toHaveLength(1)
+    }
+    expect(await seriousViolations(container)).toEqual([])
+  })
+
+  test('earlier replies hide the control until the reply is hovered or holds focus', () => {
+    renderMessages({ messages: [USER_MESSAGE, OWN_REPLY_A, USER_MESSAGE_2, OWN_REPLY_B, USER_MESSAGE_3, OWN_REPLY_C] })
+
+    for (const reply of [OWN_REPLY_A, OWN_REPLY_B]) {
+      const control = branchControlOf(reply)
+      expect(control.classList.contains(HIDDEN_CLASS)).toBe(true)
+      for (const reveal of REVEAL_CLASSES) expect(control.classList.contains(reveal)).toBe(true)
+      // Focus reveals it with its ring; a device without hover always shows it.
+      expect(control.classList.contains('focus-visible:opacity-100')).toBe(true)
+      expect(control.classList.contains('focus-visible:ring-focus')).toBe(true)
+      expect(control.classList.contains('[@media(hover:none)]:opacity-100')).toBe(true)
+    }
+  })
+
+  test('the last reply keeps its control visible', () => {
+    renderMessages({ messages: [USER_MESSAGE, OWN_REPLY_A, USER_MESSAGE_2, OWN_REPLY_B, USER_MESSAGE_3, OWN_REPLY_C] })
+
+    const last = branchControlOf(OWN_REPLY_C)
+    expect(last.classList.contains(HIDDEN_CLASS)).toBe(false)
+    for (const reveal of REVEAL_CLASSES) expect(last.classList.contains(reveal)).toBe(false)
+  })
+
+  test('the last reply that can branch counts as last when a streaming reply follows it', () => {
+    renderMessages({ messages: [USER_MESSAGE, OWN_REPLY_A, USER_MESSAGE_2, OWN_REPLY_B, STREAMING_REPLY] })
+
+    expect(branchControlOf(OWN_REPLY_A).classList.contains(HIDDEN_CLASS)).toBe(true)
+    expect(branchControlOf(OWN_REPLY_B).classList.contains(HIDDEN_CLASS)).toBe(false)
+  })
+
+  test('a hidden control stays focusable and in the Tab order, and Enter activates it', () => {
+    renderMessages({ messages: [USER_MESSAGE, OWN_REPLY_A, USER_MESSAGE_2, OWN_REPLY_B] })
+    const hidden = branchControlOf(OWN_REPLY_A)
+    expect(hidden.classList.contains(HIDDEN_CLASS)).toBe(true)
+
+    // Hidden by opacity only: not removed from layout, focus or the accessibility tree.
+    for (const removed of ['hidden', 'invisible', 'sr-only']) expect(hidden.classList.contains(removed)).toBe(false)
+    expect(hidden.hasAttribute('hidden')).toBe(false)
+    expect(hidden.getAttribute('aria-hidden')).toBeNull()
+    expect(hidden.closest('[aria-hidden="true"], [hidden], [inert]')).toBeNull()
+    expect(hidden.tabIndex).toBe(0)
+    expect(hidden.hasAttribute('disabled')).toBe(false)
+
+    hidden.focus()
+    expect(document.activeElement).toBe(hidden)
+    // The focused control sits inside the row that reveals it.
+    expect(replyRow(OWN_REPLY_A).contains(document.activeElement)).toBe(true)
+
+    fireEvent.keyDown(hidden, { key: 'Enter', code: 'Enter' })
+    fireEvent.click(hidden)
+    expect(mockSelectWholeReply).toHaveBeenCalledTimes(1)
   })
 })
 

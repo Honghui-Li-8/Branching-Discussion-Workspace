@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { CSSProperties, MouseEvent } from 'react'
+import { ICONS } from '../../lib/icons'
 
 // ── Hardcoded suggestions (placeholder — replace with computed suggestions) ──
 const BRANCH_SUGGESTIONS = [
@@ -47,9 +48,11 @@ type AutoResizeTextareaProps = {
   onChange: (value: string) => void
   placeholder?: string
   focusOnOpen?: boolean
+  /** The id of text that describes the input (A11d, P5.11). */
+  describedBy?: string
 }
 
-const AutoResizeTextarea = ({ value, onChange, placeholder, focusOnOpen }: AutoResizeTextareaProps) => {
+const AutoResizeTextarea = ({ value, onChange, placeholder, focusOnOpen, describedBy }: AutoResizeTextareaProps) => {
   const ref = useRef<HTMLTextAreaElement | null>(null)
 
   const adjust = () => {
@@ -85,6 +88,10 @@ const AutoResizeTextarea = ({ value, onChange, placeholder, focusOnOpen }: AutoR
       onChange={(e) => onChange(e.target.value)}
       onInput={adjust}
       placeholder={placeholder}
+      // A visible-label-free input needs a name of its own once it has a
+      // description (axe label-title-only); the placeholder alone is not one.
+      aria-label="Follow-up question"
+      aria-describedby={describedBy}
       rows={1}
       className="w-full resize-none bg-transparent px-1 py-1 text-sm text-[#12384c] focus:outline-none placeholder:text-[#8bb5cc]"
       style={{
@@ -194,6 +201,10 @@ const getLongPressButtonStyle = (progress: number): CSSProperties => {
 }
 
 // ── AssistantSelectionMenu ────────────────────────────────────────────────────
+/** Branch's reason while the follow-up is empty (A11d, P5.5, M1; draft copy, R1-4). */
+const EMPTY_FOLLOWUP_REASON = 'Type a follow-up first.'
+const SUGGESTION_CONFLICT = 'Clear your input first to use a suggestion.'
+
 type AssistantSelectionMenuProps = {
   selectedText: string
   onBranch: (inputText: string) => void
@@ -220,46 +231,16 @@ export const AssistantSelectionMenu = ({
   const [inputText, setInputText] = useState('')
   const [suggestionConflictError, setSuggestionConflictError] = useState<string | null>(null)
   // const [hintText, setHintText] = useState(() => selectHintText(440))
-  const [containerWidth, setContainerWidth] = useState(560)
-  const containerRef = useRef<HTMLDivElement | null>(null)
   // const displayedHint = useTypewriter(hintText)
+  const emptyReasonId = useId()
+  const conflictId = useId()
+  // A11d (P5.5, M1): Branch needs a follow-up. While the input is empty it stays
+  // focusable with `aria-disabled` and says why; a short press does nothing. The
+  // long press (Suggest, Delete) needs no text and is unchanged (A11e's).
+  const isFollowupEmpty = !inputText.trim()
 
-  // Set hint text once on mount based on initial width
-  // useEffect(() => {
-  //   const el = containerRef.current
-  //   if (!el) return
-  //   setHintText(selectHintText(el.offsetWidth))
-  // }, [])
-
-  // Track width for suggestion sizing
-  useEffect(() => {
-    const el = containerRef.current
-    if (!el) return
-    setContainerWidth(el.offsetWidth)
-    const ro = new ResizeObserver((entries) => {
-      const w = entries[0]?.contentRect.width
-      if (w !== undefined) setContainerWidth(w)
-    })
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [])
-
-  // On mouse release, snap modal back if it overflows the right edge of the screen
-  useEffect(() => {
-    const el = containerRef.current
-    if (!el) return
-    const handleMouseUp = () => {
-      const rect = el.getBoundingClientRect()
-      const maxRight = window.innerWidth - 40
-      if (rect.right > maxRight) {
-        const clampedWidth = maxRight - rect.left
-        el.style.width = `${clampedWidth}px`
-        setContainerWidth(clampedWidth)
-      }
-    }
-    document.addEventListener('mouseup', handleMouseUp)
-    return () => document.removeEventListener('mouseup', handleMouseUp)
-  }, [])
+  // A11d (P5.3): no mouse-up clamp. The width follows the conversation (below),
+  // so resize, zoom and touch need no rescue, and nothing writes a pixel width.
 
   const handleInputChange = (value: string) => {
     setInputText(value)
@@ -268,6 +249,7 @@ export const AssistantSelectionMenu = ({
 
   const handleBranchClick = () => {
     if (isBranchActionPending) return
+    if (isFollowupEmpty) return
     onBranch(inputText)
   }
 
@@ -296,40 +278,41 @@ export const AssistantSelectionMenu = ({
 
   const handleSuggestionClick = (suggestion: string) => {
     if (inputText.trim()) {
-      setSuggestionConflictError('Clear your input first to use a suggestion.')
+      setSuggestionConflictError(SUGGESTION_CONFLICT)
       return
     }
     setInputText(suggestion)
   }
 
+  // A11d (P5.1, R1-6): the width comes from the conversation, not a pin. The
+  // message list is the size container: the menu takes its inline size less
+  // the popup's shift padding (10px a side), capped at the prose measure, with
+  // no floor. No user-resize handle. The popup renders inside the annotator
+  // (`asPortal={false}`), so `cqi` resolves against the list; outside one it
+  // falls back to the viewport.
   return (
     <div
-      ref={containerRef}
-      className="relative rounded-xl border border-[#b9d6e8] bg-white/95 shadow-lg backdrop-blur-sm"
-      style={{ width: '560px', maxWidth: '95vw', minWidth: '320px', resize: 'horizontal', overflow: 'hidden' }}
+      className="relative w-[calc(100cqi-1.25rem)] min-w-0 max-w-prose overflow-hidden rounded-lg border border-border-strong bg-bg-default shadow-overlay"
     >
       {/* × — dismiss only, no deletion (deletion is 5 s long-press on Branch) */}
       <button
         type="button"
         aria-label="Close selection menu"
         onClick={handleDismissClick}
-        className="absolute top-2 right-2.5 z-10 px-1 text-[18px] font-semibold leading-none text-[#d89a9a] transition-colors hover:text-[#cc7a7a] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#e8b8a8]/50"
+        className="absolute top-2 right-2 z-10 inline-flex size-6 items-center justify-center rounded-md text-text-muted transition-colors hover:bg-bg-subtle hover:text-text-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
       >
-        ×
+        <ICONS.close className="size-4" aria-hidden="true" />
       </button>
 
       {/* 1. Selected text — read-only, left-border accent as visual quote indicator */}
       <div className="px-4 pt-4 pb-0">
-        <div
-          className="overflow-y-auto border-l-2 border-[#7fb2cf] bg-[#f3f9fd] px-2.5 py-2 text-xs font-medium italic leading-relaxed text-[#244f67]"
-          style={{ maxHeight: '250px' }}
-        >
+        <div className="max-h-60 overflow-y-auto border-l-2 border-accent-default bg-bg-subtle px-2.5 py-2 text-caption font-medium italic leading-relaxed text-text-secondary">
           {selectedText.trim() || 'No text selected.'}
         </div>
       </div>
 
       {/* Divider — separates context (display) from action area */}
-      <div className="mx-4 my-3 h-[2px] rounded-full bg-[#ddeef6]" />
+      <div className="mx-4 my-3 h-0.5 rounded-full bg-border-default" />
 
       {/* Action zone — hint + suggestions + input */}
       <div className="px-4 pt-0 pb-4">
@@ -340,43 +323,47 @@ export const AssistantSelectionMenu = ({
         </p> */}
 
         {/* 3. Suggestions row — horizontal scroll, narrower than input */}
-        <div className="sugg-row mx-1 mb-2 flex gap-1.5 overflow-x-auto rounded-md px-2 py-1.5" style={{ scrollbarWidth: 'thin', scrollbarColor: '#b9d6e8 transparent' }}>
+        <div className="sugg-row mx-1 mb-2 flex gap-1.5 overflow-x-auto rounded-md px-2 py-1.5" style={{ scrollbarWidth: 'thin', scrollbarColor: 'var(--color-border-strong) transparent' }}>
           {BRANCH_SUGGESTIONS.map((suggestion) => (
+            // A11d (P5.1): chips size relative to the row (at most 40% of it),
+            // at least a 24px target, truncating with an ellipsis.
             <button
               key={suggestion}
               type="button"
               onClick={() => handleSuggestionClick(suggestion)}
               title={suggestion}
               // TODO: Show full suggestion in a tooltip after 1 s hover (deferred)
-              className="flex-shrink-0 rounded-md border border-[#c6dff0] bg-[#eef7fd] px-2 py-0.5 text-left text-[11px] leading-4 text-[#2d647f] hover:bg-[#ddf0fb] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5da8d2]/50"
-              style={{
-                minWidth: '72px',
-                maxWidth: `${containerWidth * 0.4}px`,
-                whiteSpace: 'nowrap',
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-              }}
+              className="min-h-6 min-w-18 max-w-[40%] flex-shrink-0 truncate rounded-md border border-border-strong bg-bg-subtle px-2 py-1 text-left text-caption text-text-secondary transition-colors duration-150 hover:bg-bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
             >
               {suggestion}
             </button>
           ))}
         </div>
-        {suggestionConflictError ? (
-          <p className="m-0 mt-1 text-[11px] text-[#8a3f2b]">{suggestionConflictError}</p>
-        ) : null}
+        {/* A11d (P5.11): the conflict describes the input, and is read out politely
+            from a region mounted with the menu. */}
+        <div aria-live="polite">
+          {suggestionConflictError ? (
+            <p id={conflictId} className="m-0 mt-1 text-caption text-error-strong">
+              {suggestionConflictError}
+            </p>
+          ) : null}
+        </div>
 
         {/* 4 + 5. Input area + Branch button inline (send-button layout) */}
-        <div className="flex items-end gap-2 rounded-lg border border-[#a7d2e8] bg-white px-2 py-2 transition-colors focus-within:border-[#5da8d2]">
+        <div className="flex items-end gap-2 rounded-lg border border-border-strong bg-bg-default px-2 py-2 transition-colors focus-within:border-focus">
           <AutoResizeTextarea
             value={inputText}
             onChange={handleInputChange}
             placeholder="Ask a follow-up question to explore this further…"
             focusOnOpen={focusInputOnOpen}
+            describedBy={suggestionConflictError ? conflictId : undefined}
           />
           {/* Branch button — aligned to bottom of last text line */}
           <button
             type="button"
             disabled={isBranchActionPending}
+            aria-disabled={isFollowupEmpty && !isBranchActionPending ? true : undefined}
+            aria-describedby={isFollowupEmpty && !isBranchActionPending ? emptyReasonId : undefined}
             onMouseDown={longPressMouseDown}
             onMouseUp={longPressMouseUp}
             onMouseLeave={longPressMouseLeave}
@@ -387,6 +374,17 @@ export const AssistantSelectionMenu = ({
             {isBranchActionPending ? 'Branching…' : 'Branch'}
           </button>
         </div>
+        {/* The reason's line is always laid out, and only shown while it applies:
+            typing must not resize the menu under the pointer (the popup is placed
+            over the reply, and a moved Branch can release onto the text). */}
+        <p
+          id={emptyReasonId}
+          className={`m-0 mt-1 text-right text-caption text-text-muted ${
+            isFollowupEmpty && !isBranchActionPending ? '' : 'invisible'
+          }`}
+        >
+          {EMPTY_FOLLOWUP_REASON}
+        </p>
 
       </div>{/* end action zone */}
     </div>
