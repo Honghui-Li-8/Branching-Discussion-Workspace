@@ -83,109 +83,28 @@ import {
   expectRegionModel,
   expectFocusPlaced,
 } from './support/regions'
-
-/** ADR-0004 — Tailwind's default set. `lg` is the product's canonical boundary. */
-const BREAKPOINTS = [
-  { name: 'sm', width: 640 },
-  { name: 'md', width: 768 },
-  { name: 'lg', width: 1024 },
-  { name: 'xl', width: 1280 },
-  { name: 'design', width: 1440 }, // A03's desktop canvas; renders in the xl range
-] as const
-
-/**
- * 200% zoom on a 1440px window leaves 720 effective CSS px — below `lg`.
- * Emulated by halving the viewport rather than by a real zoom, because CSS px
- * is what layout responds to and Playwright cannot set browser zoom directly.
- * ADR-0004 records that this narrow state exists whether or not it is designed.
- */
-const ZOOM_200_EQUIVALENT = { name: '200% zoom @1440', width: 720 }
-
-/**
- * Verification widths, not breakpoints (A10, round 2 Q4, 2026-09-22): 390 is
- * the phone width the phase verifies at, and it broke a circular "390px
- * integration with A12" clause on three tickets. The Tailwind breakpoint set
- * ADR-0004 fixes is unchanged; this list only adds a measurement.
- */
-const VERIFICATION_WIDTHS = [{ name: 'xs', width: 390 }] as const
-
-const ALL_WIDTHS = [...VERIFICATION_WIDTHS, ...BREAKPOINTS, ZOOM_200_EQUIVALENT]
-
-/**
- * Below `lg` the public shell collapses its navigation into the sheet menu,
- * and the signed-in shell shows one region at a time (A12a).
- */
-const LG = 1024
-
-/** ADR-0004 — no page-level horizontal scrolling at any supported width. */
-const hasHorizontalOverflow = (page: Page) =>
-  page.evaluate(() => {
-    const doc = document.documentElement
-    // 1px of tolerance: sub-pixel rounding routinely produces a harmless 0.5px.
-    return doc.scrollWidth > doc.clientWidth + 1
-  })
-
-/** Reports what actually overflowed, so a failure is actionable rather than just red. */
-const overflowingElements = (page: Page) =>
-  page.evaluate(() => {
-    const limit = document.documentElement.clientWidth
-    return [...document.querySelectorAll<HTMLElement>('body *')]
-      .filter((el) => el.getBoundingClientRect().right > limit + 1)
-      .slice(0, 5)
-      .map((el) => {
-        const cls = typeof el.className === 'string' ? el.className.slice(0, 60) : ''
-        return `${el.tagName.toLowerCase()}${cls ? `.${cls}` : ''}`
-      })
-  })
-
-const expectNoOverflow = async (page: Page, label: string) => {
-  if (await hasHorizontalOverflow(page)) {
-    const culprits = await overflowingElements(page)
-    throw new Error(
-      `Horizontal overflow at ${label}. Widest offenders: ${culprits.join(', ') || 'unknown'}`,
-    )
-  }
-}
-
-/**
- * A11a: the signed-in shell is a viewport-high grid that clips (`overflow:
- * hidden`), so nothing inside it can widen the document — `hasHorizontalOverflow`
- * is green there by construction, whatever the shell contains. Its regions are
- * what scroll or clip instead, so they are measured too: a vertical scroller
- * (the workspace region, the message list, the sidebar) that has grown a
- * sideways scroll, or a labelled region (the tree view, the conversation panel)
- * clipping content off its right edge, is the shell's form of page-level
- * horizontal scrolling. The tree canvas's own scroller is exempt: it is a 2-D
- * canvas and scrolls sideways by design whenever the tree is wider than its region.
- */
-const shellRegionOverflow = (page: Page) =>
-  page.evaluate(() => {
-    const scrollsY = (el: Element) => ['auto', 'scroll'].includes(getComputedStyle(el).overflowY)
-    let canvasScroller: Element | null = document.querySelector('[role="tree"]')?.parentElement ?? null
-    while (canvasScroller && !['auto', 'scroll'].includes(getComputedStyle(canvasScroller).overflowX)) {
-      canvasScroller = canvasScroller.parentElement
-    }
-    const regions = new Set<HTMLElement>([
-      ...document.querySelectorAll<HTMLElement>('main, section[aria-label], aside[aria-label]'),
-      ...[...document.querySelectorAll<HTMLElement>('body *')].filter(scrollsY),
-    ])
-    return [...regions]
-      .filter((el) => el !== canvasScroller && el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1)
-      .map((el) => {
-        const name = el.getAttribute('aria-label')
-        const cls = typeof el.className === 'string' ? el.className.slice(0, 60) : ''
-        return `${el.tagName.toLowerCase()}${name ? `[${name}]` : ''}${cls ? `.${cls}` : ''} (${el.scrollWidth} > ${el.clientWidth})`
-      })
-  })
-
-/** The document check, then the shell's own regions (see `shellRegionOverflow`). */
-const expectNoShellOverflow = async (page: Page, label: string) => {
-  await expectNoOverflow(page, label)
-  const regions = await shellRegionOverflow(page)
-  if (regions.length > 0) {
-    throw new Error(`Horizontal overflow inside the signed-in shell at ${label}: ${regions.join(', ')}`)
-  }
-}
+import {
+  LG,
+  MEASURED_SIZES,
+  assertConversationRegion,
+  assertTreeVisible,
+  evidenceScreenshot,
+  expectNoOverflow,
+  expectNoShellOverflow,
+  expectOverlayInViewport,
+  expectReachableTargets,
+  expectRegionRowHeight,
+  expectTargetSize,
+  expectViewport,
+  hasHorizontalOverflow,
+  isNarrow,
+  openNode,
+  overflowingElements,
+  readInTree,
+  shellRegionOverflow,
+  toTree,
+  treeLegibilityOffenders,
+} from './support/reflow'
 
 /**
  * A09: the same populated tree under the login-seeded intro workspace's title,
@@ -204,108 +123,11 @@ const VISIBLE_CARD_COUNT = 4
 const MERGE_BUTTON = { name: 'Merge branch back to parent', exact: true } as const
 const CANCEL_MERGE_BUTTON = { name: 'Cancel merge proposal', exact: true } as const
 
-/** A-T3e: every merge control is at least 24×24 CSS px (A11b spec, "Touch targets"). */
-const expectTargetSize = async (control: ReturnType<Page['getByRole']>, label: string) => {
-  const box = await control.boundingBox()
-  expect(box, `${label} has no box`).not.toBeNull()
-  expect(box!.width, `${label} width`).toBeGreaterThanOrEqual(24)
-  expect(box!.height, `${label} height`).toBeGreaterThanOrEqual(24)
-}
-
-/**
- * Evidence screenshots for the ticket, taken only when `E2E_SCREENSHOT_DIR` is
- * set and only at the three review widths; a normal run writes nothing.
- */
-const SCREENSHOT_WIDTHS: ReadonlySet<number> = new Set([1440, 768, 390])
-const evidenceScreenshot = async (page: Page, width: number, state: string) => {
-  const dir = process.env.E2E_SCREENSHOT_DIR
-  if (!dir || !SCREENSHOT_WIDTHS.has(width)) return
-  await page.screenshot({ path: `${dir}/${state}-${width}.png` })
-}
-
-/**
- * A12a: the narrow-screen region model. Below `lg` the signed-in shell shows one
- * region at a time — workspaces, tree or conversation — and lands on the
- * workspace list (A12a spec §1–3). Every signed-in case below `lg` reaches the
- * tree and the conversation through these helpers (spec H3), so a case reads a
- * card only with the tree on screen and the panel only with the conversation on
- * screen. At `lg` and above each helper is a no-op apart from the check it runs.
- */
-const isNarrow = (width: number) => width < LG
-
-/**
- * The tree is on screen, read from its cards: the `tree` element itself has no
- * box of its own (its cards are positioned), so it never reads as visible.
- */
-const assertTreeVisible = async (page: Page) => {
-  await expect(page.getByRole('tree', TREE_LOCATOR).getByRole('treeitem').first()).toBeVisible()
-}
-
-/**
- * At narrow, the conversation is the one region on screen: the panel shown and
- * filling the tree view's width, no tree card exposed (a hidden region's cards
- * drop out of role queries), ‹ Tree offered.
- */
-const assertConversationRegion = async (page: Page) => {
-  const panel = page.getByRole('complementary', PANEL_LOCATOR)
-  await expect(panel).toBeVisible()
-  await expect(page.getByRole('tree', TREE_LOCATOR).getByRole('treeitem')).toHaveCount(0)
-  await expect(page.getByRole('button', BAR_TO_TREE)).toBeVisible()
-  const widths = await panel.evaluate((el) => ({
-    panel: el.getBoundingClientRect().width,
-    view: el.closest('section[aria-label="Discussion tree view"]')?.getBoundingClientRect().width ?? 0,
-  }))
-  expect(widths.view, 'the tree view has a box').toBeGreaterThan(0)
-  expect(Math.abs(widths.panel - widths.view), 'the conversation fills the tree view').toBeLessThanOrEqual(1)
-}
-
-/**
- * Brings the tree on screen. At narrow: from the list landing, taps the
- * workspace row (`row`, the populated one by default); then, if a
- * conversation is open, taps ‹ Tree.
- */
-const toTree = async (page: Page, width: number, row: { name: RegExp } = POPULATED_ROW) => {
-  if (!isNarrow(width)) return
-  if (await page.getByRole('heading', LIST_HEADING).isVisible()) {
-    await page.getByRole('button', row).click()
-  }
-  const back = page.getByRole('button', BAR_TO_TREE)
-  if (await back.isVisible()) await back.click()
-  await assertTreeVisible(page)
-  // The tree region's bar: the way back to the list is always offered.
-  await expect(page.getByRole('button', BAR_TO_WORKSPACES)).toBeVisible()
-}
-
-/** Back into the conversation that is still open: at narrow, the bar's Conversation ›. */
-const toConversation = async (page: Page, width: number) => {
-  if (!isNarrow(width)) return
-  await page.getByRole('button', BAR_TO_CONVERSATION).click()
-  await assertConversationRegion(page)
-}
-
-/** Opens a node's conversation from its card, reaching the tree first. */
-const openNode = async (page: Page, width: number, title: string) => {
-  await toTree(page, width)
-  await page.getByRole('tree', TREE_LOCATOR).getByRole('button', { name: `Open ${title}`, exact: true }).click()
-  if (isNarrow(width)) await assertConversationRegion(page)
-}
-
-/**
- * Reads tree state — a card's selection or description, the Recenter control —
- * while a conversation is open. At narrow those mean nothing with the
- * conversation on screen, so the read goes to the tree and comes back.
- */
-const readInTree = async (page: Page, width: number, read: () => Promise<void>) => {
-  const narrow = isNarrow(width)
-  if (narrow) await toTree(page, width)
-  await read()
-  if (narrow) await toConversation(page, width)
-}
-
 /** Signs in on the merge fixtures and opens Pricing branch with nothing else open. */
-const openMergeableBranch = async (page: Page, width: number, merge = createMergeFixtures()) => {
+const openMergeableBranch = async (page: Page, width: number, merge = createMergeFixtures(), height = 900) => {
   await mockAuthenticated(page, { workspaces: POPULATED, fixtures: merge.fixtures })
-  await page.setViewportSize({ width, height: 900 })
+  await page.setViewportSize({ width, height })
+  await expectViewport(page, { width, height })
   await page.goto(PATHS.root)
   await page.waitForLoadState('networkidle')
   const tree = page.getByRole('tree', TREE_LOCATOR)
@@ -360,9 +182,10 @@ const scrollConversationToEnd = async (page: Page) => {
 
 test.describe('reflow contract (ADR-0004) — public routes', () => {
   for (const target of REFLOW_TARGETS) {
-    for (const { name, width } of ALL_WIDTHS) {
+    for (const { name, width, height } of MEASURED_SIZES) {
       test(`${target.name} at ${name} (${width}px)`, async ({ page }) => {
-        await page.setViewportSize({ width, height: 900 })
+        await page.setViewportSize({ width, height })
+        await expectViewport(page, { width, height })
         await page.goto(target.path)
         await page.waitForLoadState('networkidle')
 
@@ -383,10 +206,11 @@ test.describe('reflow contract (ADR-0004) — public routes', () => {
 })
 
 test.describe('reflow contract (ADR-0004) — signed-in workspace shell', () => {
-  for (const { name, width } of ALL_WIDTHS) {
+  for (const { name, width, height } of MEASURED_SIZES) {
     test(`workspace at ${name} (${width}px)`, async ({ page }) => {
       await mockAuthenticated(page)
-      await page.setViewportSize({ width, height: 900 })
+      await page.setViewportSize({ width, height })
+      await expectViewport(page, { width, height })
       await page.goto(PATHS.root)
       await page.waitForLoadState('networkidle')
 
@@ -403,10 +227,11 @@ test.describe('reflow contract (ADR-0004) — signed-in workspace shell', () => 
   // A10: the populated shell — sidebar rows and an active workspace — was
   // measured at zero widths before this loop; the empty state above is the
   // only signed-in layout the harness knew.
-  for (const { name, width } of ALL_WIDTHS) {
+  for (const { name, width, height } of MEASURED_SIZES) {
     test(`workspace (populated) at ${name} (${width}px)`, async ({ page }) => {
       await mockAuthenticated(page, { workspaces: POPULATED, fixtures: TREE_FIXTURES })
-      await page.setViewportSize({ width, height: 900 })
+      await page.setViewportSize({ width, height })
+      await expectViewport(page, { width, height })
       await page.goto(PATHS.root)
       await page.waitForLoadState('networkidle')
 
@@ -429,10 +254,11 @@ test.describe('reflow contract (ADR-0004) — signed-in workspace shell', () => 
   // control, the conversation panel, the provenance bar and the reply's branch
   // action. Each is asserted on screen before the page is measured, so a
   // fixture that stopped matching cannot pass as a measurement of an empty tree.
-  for (const { name, width } of ALL_WIDTHS) {
+  for (const { name, width, height } of MEASURED_SIZES) {
     test(`workspace (node open) at ${name} (${width}px)`, async ({ page }) => {
       await mockAuthenticated(page, { workspaces: POPULATED, fixtures: TREE_FIXTURES })
-      await page.setViewportSize({ width, height: 900 })
+      await page.setViewportSize({ width, height })
+      await expectViewport(page, { width, height })
       await page.goto(PATHS.root)
       await page.waitForLoadState('networkidle')
 
@@ -480,6 +306,21 @@ test.describe('reflow contract (ADR-0004) — signed-in workspace shell', () => 
       await expectNoShellOverflow(page, `workspace (node open: root) ${width}px`)
     })
   }
+
+  // A12/3 (spec L7, ticket "tree cards readable without scaling the canvas"): at
+  // the narrowest supported size a card keeps its 15 rem and nothing scales the canvas.
+  test('tree cards keep their width at xs-360 (360 × 800): no scaled canvas', async ({ page }) => {
+    await mockAuthenticated(page, { workspaces: POPULATED, fixtures: TREE_FIXTURES })
+    await page.setViewportSize({ width: 360, height: 800 })
+    await expectViewport(page, { width: 360, height: 800 })
+    await page.goto(PATHS.root)
+    await page.waitForLoadState('networkidle')
+    await toTree(page, 360)
+    await expectRegionModel(page, 'tree', '360 × 800, tree')
+    await expect(page.getByRole('tree', TREE_LOCATOR).getByRole('treeitem')).toHaveCount(VISIBLE_CARD_COUNT)
+    expect(await treeLegibilityOffenders(page), 'tree legibility at 360').toEqual([])
+    await evidenceScreenshot(page, 360, 'a12-tree-legibility')
+  })
 
   // A11a review: "Back to parent" and a confirmed branch both remount the panel, and the
   // control that was used goes with it. Focus moves to the newly opened conversation, so the
@@ -682,10 +523,11 @@ test.describe('narrow region moves (A12a) — focus lands on a defined target', 
 // reached through the region bar, with every bar control and Recenter at least
 // 24 × 24 (A-T3e). The containers table is asserted in each state.
 test.describe('reflow contract (ADR-0004) — every narrow region (A12a)', () => {
-  for (const { name, width } of ALL_WIDTHS.filter(({ width }) => isNarrow(width))) {
+  for (const { name, width, height } of MEASURED_SIZES.filter(({ width }) => isNarrow(width))) {
     test(`workspaces → tree → conversation → tree → workspaces at ${name} (${width}px)`, async ({ page }) => {
       await mockAuthenticated(page, { workspaces: POPULATED, fixtures: TREE_FIXTURES })
-      await page.setViewportSize({ width, height: 900 })
+      await page.setViewportSize({ width, height })
+      await expectViewport(page, { width, height })
       await page.goto(PATHS.root)
       await page.waitForLoadState('networkidle')
       const tree = page.getByRole('tree', TREE_LOCATOR)
@@ -738,9 +580,9 @@ test.describe('reflow contract (ADR-0004) — every narrow region (A12a)', () =>
 })
 
 test.describe('reflow contract (ADR-0004) — merge generation states (A11c)', () => {
-  for (const { name, width } of ALL_WIDTHS) {
+  for (const { name, width, height } of MEASURED_SIZES) {
     test(`merge available (S5) at ${name} (${width}px)`, async ({ page }) => {
-      const { panel, branchCard } = await openMergeableBranch(page, width)
+      const { panel, branchCard } = await openMergeableBranch(page, width, undefined, height)
       const merge = panel.getByRole('button', MERGE_BUTTON)
       await expect(merge).toBeVisible()
       await expect(merge).not.toHaveAttribute('aria-disabled')
@@ -753,7 +595,7 @@ test.describe('reflow contract (ADR-0004) — merge generation states (A11c)', (
     })
 
     test(`merge generating (S6, held), then ready and cancelling (S13) at ${name} (${width}px)`, async ({ page }) => {
-      const { merge: backend, panel, branchCard } = await openMergeableBranch(page, width)
+      const { merge: backend, panel, branchCard } = await openMergeableBranch(page, width, undefined, height)
       const release = backend.hold('initiateNodeMerge')
       const merge = panel.getByRole('button', MERGE_BUTTON)
       await merge.click()
@@ -802,7 +644,7 @@ test.describe('reflow contract (ADR-0004) — merge generation states (A11c)', (
     test(`merge generation failed (S7, error envelope) at ${name} (${width}px)`, async ({ page }) => {
       const backend = createMergeFixtures()
       backend.control.failInitiate = true
-      const { panel, branchCard } = await openMergeableBranch(page, width, backend)
+      const { panel, branchCard } = await openMergeableBranch(page, width, backend, height)
       const merge = panel.getByRole('button', MERGE_BUTTON)
       await merge.click()
 
@@ -923,8 +765,8 @@ const ARRIVAL_MARK = 'Just brought back'
 const TALL_CONCLUSION = Array.from({ length: 24 }, (_, i) => `${i + 1}. ${BRANCH_REPLY_PARAGRAPH}`).join(' ')
 
 /** Opens Pricing branch and proposes its merge; returns with the card focused (S8). */
-const proposeMerge = async (page: Page, width: number, merge = createMergeFixtures()) => {
-  const opened = await openMergeableBranch(page, width, merge)
+const proposeMerge = async (page: Page, width: number, merge = createMergeFixtures(), height = 900) => {
+  const opened = await openMergeableBranch(page, width, merge, height)
   await opened.panel.getByRole('button', MERGE_BUTTON).click()
   const card = opened.panel.getByRole('group', PROPOSAL_CARD)
   await expect(card).toBeFocused()
@@ -1016,9 +858,9 @@ const expectParentSelectedInTree = (page: Page, width: number) =>
 // keyboard-only loop. Each state is asserted on screen first, so a fixture that
 // stopped matching cannot pass as a measurement of something else.
 test.describe('reflow contract (ADR-0004) — merge review and resume (A11b)', () => {
-  for (const { name, width } of ALL_WIDTHS) {
+  for (const { name, width, height } of MEASURED_SIZES) {
     test(`proposal pending (S8) at ${name} (${width}px)`, async ({ page }) => {
-      const { panel, card } = await proposeMerge(page, width)
+      const { panel, card } = await proposeMerge(page, width, undefined, height)
 
       // Approve leads; Edit and Reject follow; all three act.
       const actions = card.getByRole('button')
@@ -1041,7 +883,7 @@ test.describe('reflow contract (ADR-0004) — merge review and resume (A11b)', (
     })
 
     test(`editing the proposal (S9), empty at ${name} (${width}px)`, async ({ page }) => {
-      const { merge: backend, panel, card } = await proposeMerge(page, width)
+      const { merge: backend, panel, card } = await proposeMerge(page, width, undefined, height)
       const edit = card.getByRole('button', { name: 'Edit', exact: true })
       await edit.click()
 
@@ -1077,7 +919,7 @@ test.describe('reflow contract (ADR-0004) — merge review and resume (A11b)', (
     })
 
     test(`requesting a revision (S10), then the revised proposal at ${name} (${width}px)`, async ({ page }) => {
-      const { merge: backend, panel, card } = await proposeMerge(page, width)
+      const { merge: backend, panel, card } = await proposeMerge(page, width, undefined, height)
       await card.getByRole('button', { name: 'Reject', exact: true }).click()
 
       const field = card.getByRole('textbox', { name: 'What should be changed?' })
@@ -1113,7 +955,7 @@ test.describe('reflow contract (ADR-0004) — merge review and resume (A11b)', (
     })
 
     test(`approving held (S11), then arrived in the parent (S17) at ${name} (${width}px)`, async ({ page }) => {
-      const { merge: backend, panel, card, branchCard } = await proposeMerge(page, width)
+      const { merge: backend, panel, card, branchCard } = await proposeMerge(page, width, undefined, height)
       const release = backend.hold('approveMerge')
       await card.getByRole('button', APPROVE_BUTTON).click()
 
@@ -1145,7 +987,7 @@ test.describe('reflow contract (ADR-0004) — merge review and resume (A11b)', (
     })
 
     test(`approve failed (S12), then a retry at ${name} (${width}px)`, async ({ page }) => {
-      const { merge: backend, panel, card, branchCard } = await proposeMerge(page, width)
+      const { merge: backend, panel, card, branchCard } = await proposeMerge(page, width, undefined, height)
       backend.control.failApprove = true
       const approve = card.getByRole('button', APPROVE_BUTTON)
       await approve.click()
@@ -1525,10 +1367,16 @@ const guideStepTextOf = (page: Page) => guideRegionOf(page).locator('p[tabindex=
 const GUIDE_LIVE_REGION = { name: 'Guide updates', exact: true } as const
 
 /** Signs in on a guided stage with the example's record written, nothing open; returns once the guide shows. */
-const openGuidedExample = async (page: Page, width: number, stage: GuidedStage, { collapsed = false } = {}) => {
+const openGuidedExample = async (
+  page: Page,
+  width: number,
+  stage: GuidedStage,
+  { collapsed = false, height = 900 } = {},
+) => {
   await mockAuthenticated(page, { workspaces: GUIDED_WORKSPACES, fixtures: guidedFixtures(stage), guidance: 'fresh' })
   await page.addInitScript(guidanceRecordInitScript(activeGuidedRecord(collapsed)))
-  await page.setViewportSize({ width, height: 900 })
+  await page.setViewportSize({ width, height })
+  await expectViewport(page, { width, height })
   await page.goto(PATHS.root)
   await page.waitForLoadState('networkidle')
   const guide = guideRegionOf(page)
@@ -1758,7 +1606,7 @@ const openBranchWithTurn = async (
   page: Page,
   width: number,
   script: TurnScript,
-  { loadFails = false }: { loadFails?: boolean } = {},
+  { loadFails = false, height = 900 }: { loadFails?: boolean; height?: number } = {},
 ) => {
   const branchMessages = [...BRANCH_MESSAGES]
   let sends = 0
@@ -1801,7 +1649,8 @@ const openBranchWithTurn = async (
     })
   })
   await mockAuthenticated(page, { workspaces: POPULATED, fixtures })
-  await page.setViewportSize({ width, height: 900 })
+  await page.setViewportSize({ width, height })
+  await expectViewport(page, { width, height })
   await page.goto(PATHS.root)
   await page.waitForLoadState('networkidle')
   // Region-aware (A12a): below lg the tree is its own region, reached first.
@@ -1924,9 +1773,9 @@ test.describe('reflow contract (ADR-0004) — conversation (A11d)', () => {
     { script: 'stream-lost', state: 'C13 stream lost', shot: 'a11d-c13-stream-lost' },
   ]
   for (const { script, state, shot } of STATE_CASES) {
-    for (const { name, width } of ALL_WIDTHS) {
+    for (const { name, width, height } of MEASURED_SIZES) {
       test(`${state} at ${name} (${width}px)`, async ({ page }) => {
-        const { panel, composer, send } = await openBranchWithTurn(page, width, script)
+        const { panel, composer, send } = await openBranchWithTurn(page, width, script, { height })
         await composer.fill(A11D_QUESTION)
         await composer.press('Enter')
 
@@ -1959,9 +1808,9 @@ test.describe('reflow contract (ADR-0004) — conversation (A11d)', () => {
   // The follow-up menu in the real panel, at every width: inside the message
   // list, no overflow (its chip row scrolls sideways by design), its close and
   // chips at least 24×24, and M1's reason shown with an empty follow-up.
-  for (const { name, width } of ALL_WIDTHS) {
+  for (const { name, width, height } of MEASURED_SIZES) {
     test(`follow-up menu open (M1) at ${name} (${width}px)`, async ({ page }) => {
-      const { panel } = await openMergeableBranch(page, width)
+      const { panel } = await openMergeableBranch(page, width, undefined, height)
       await panel.getByRole('button', { name: 'Branch from this reply', exact: true }).click()
       await expectMenuInList(page, `${width}px`)
       const branch = page.getByRole('button', { name: 'Branch', exact: true })
@@ -2044,6 +1893,20 @@ test.describe('reflow contract (ADR-0004) — conversation (A11d)', () => {
       await page.unrouteAll({ behavior: 'ignoreErrors' })
     }
   })
+
+  // A12/3 (spec M3e): C1, the conversation's load failure, at every supported
+  // size. The combined case above keeps its 390 and 1440 target sizes.
+  for (const { name, width, height } of MEASURED_SIZES) {
+    test(`load failed (C1) at ${name} (${width}px)`, async ({ page }) => {
+      test.setTimeout(60_000)
+      const failed = await openBranchWithTurn(page, width, 'generating', { loadFails: true, height })
+      // The client retries a failed query (with back-off) before it shows the failure.
+      await expect(panelText(failed.panel, /^Failed to load messages:/)).toBeVisible({ timeout: 20_000 })
+      await expectTargetSize(failed.panel.getByRole('button', { name: 'Retry', exact: true }), `load Retry at ${name}`)
+      await expectNoShellOverflow(page, `load failed (C1) ${name} ${width} × ${height}`)
+      await evidenceScreenshot(page, width, 'a12-c1-load-failed')
+    })
+  }
 
   test('contrast: the new captions and notes clear 4.5:1 (WCAG 1.4.3)', async ({ page }) => {
     test.setTimeout(90_000)
@@ -2257,10 +2120,11 @@ test.describe('A11d conversation inside the narrow regions (A12a)', () => {
 })
 
 test.describe('reflow contract (ADR-0004) — guided first run (A09)', () => {
-  for (const { name, width } of ALL_WIDTHS) {
+  for (const { name, width, height } of MEASURED_SIZES) {
     test(`welcome (W0) at ${name} (${width}px)`, async ({ page }) => {
       await mockAuthenticated(page, { guidance: 'fresh' })
-      await page.setViewportSize({ width, height: 900 })
+      await page.setViewportSize({ width, height })
+      await expectViewport(page, { width, height })
       await page.goto(PATHS.root)
       await page.waitForLoadState('networkidle')
 
@@ -2287,7 +2151,8 @@ test.describe('reflow contract (ADR-0004) — guided first run (A09)', () => {
 
     test(`first-run offer (G0) at ${name} (${width}px)`, async ({ page }) => {
       await mockAuthenticated(page, { workspaces: POPULATED_INTRO, fixtures: TREE_FIXTURES, guidance: 'fresh' })
-      await page.setViewportSize({ width, height: 900 })
+      await page.setViewportSize({ width, height })
+      await expectViewport(page, { width, height })
       await page.goto(PATHS.root)
       await page.waitForLoadState('networkidle')
 
@@ -2313,7 +2178,7 @@ test.describe('reflow contract (ADR-0004) — guided first run (A09)', () => {
     })
 
     test(`guide off-path (O1), then step 1 Branch at ${name} (${width}px)`, async ({ page }) => {
-      const { tree, panel } = await openGuidedExample(page, width, 1)
+      const { tree, panel } = await openGuidedExample(page, width, 1, { height })
       await measureOffPathThenReturn(page, width, 1, 'open-main-topic', 'o1-off-path')
 
       await expectGuideAtStep(page, 1)
@@ -2333,7 +2198,7 @@ test.describe('reflow contract (ADR-0004) — guided first run (A09)', () => {
     })
 
     test(`guide off-path (O2), then step 2 Explore at ${name} (${width}px)`, async ({ page }) => {
-      const { tree, panel } = await openGuidedExample(page, width, 2)
+      const { tree, panel } = await openGuidedExample(page, width, 2, { height })
       await measureOffPathThenReturn(page, width, 2, 'open-branch', 'o2-off-path')
 
       await expectGuideAtStep(page, 2)
@@ -2350,7 +2215,7 @@ test.describe('reflow contract (ADR-0004) — guided first run (A09)', () => {
     })
 
     test(`guide off-path (O2), then step 3 Approve at ${name} (${width}px)`, async ({ page }) => {
-      const { tree, panel } = await openGuidedExample(page, width, 3)
+      const { tree, panel } = await openGuidedExample(page, width, 3, { height })
       await measureOffPathThenReturn(page, width, 3, 'open-branch', 'o2-off-path-approve')
 
       await expectGuideAtStep(page, 3)
@@ -2368,7 +2233,7 @@ test.describe('reflow contract (ADR-0004) — guided first run (A09)', () => {
     test(`guide off-path (O3), then the completion card and the Done chip at ${name} (${width}px)`, async ({
       page,
     }) => {
-      const { tree, panel } = await openGuidedExample(page, width, 4)
+      const { tree, panel } = await openGuidedExample(page, width, 4, { height })
       await measureOffPathThenReturn(page, width, 4, 'open-main-topic', 'o3-off-path')
 
       // Completion (step 4 on the main topic), recorded the moment it is reached.
@@ -2403,7 +2268,7 @@ test.describe('reflow contract (ADR-0004) — guided first run (A09)', () => {
     })
 
     test(`guide hidden to the chip at ${name} (${width}px)`, async ({ page }) => {
-      await openGuidedExample(page, width, 2, { collapsed: true })
+      await openGuidedExample(page, width, 2, { collapsed: true, height })
 
       await expect(guideRegionOf(page).getByText(chipText('Explore', 2, false), { exact: true })).toBeVisible()
       await expect(guideButtons(page)).toHaveText([GUIDE_ACTION_LABELS['show-guide'], GUIDE_ACTION_LABELS['end-guide']])
@@ -2809,6 +2674,266 @@ test.describe('reflow harness self-check (ADR-0004) — these must be able to fa
     expect(await shellRegionOverflow(page)).toEqual([])
     expect(await guideTextOverflow(page)).toEqual([])
   })
+
+  // A12/3: the legibility check can see a scaled canvas.
+  test('a seeded scale(0.5) on the tree canvas is caught by the legibility check at 360', async ({ page }) => {
+    await mockAuthenticated(page, { workspaces: POPULATED, fixtures: TREE_FIXTURES })
+    await page.setViewportSize({ width: 360, height: 800 })
+    await page.goto(PATHS.root)
+    await page.waitForLoadState('networkidle')
+    await toTree(page, 360)
+    expect(await treeLegibilityOffenders(page)).toEqual([])
+
+    await page.locator('[data-region="tree"]').evaluate((el) => {
+      el.style.transform = 'scale(0.5)'
+    })
+    const found = (await treeLegibilityOffenders(page)).join(' | ')
+    expect(found, 'the legibility check must see the scaled region').toContain('scaled by transform (0.5, 0.5)')
+    expect(found, 'and the narrowed card').toMatch(/a card is \d+px wide, under 15rem/)
+  })
+
+  // A12/2: the overlay, reachability and region-row assertions can fail. Each
+  // seeded violation runs at 360 × 800 and at 200% zoom's real 720 × 450, and
+  // each asserts the error names its offender, so a failure for another reason
+  // cannot pass.
+  for (const size of [
+    { width: 360, height: 800 },
+    { width: 720, height: 450 },
+  ]) {
+    const at = `${size.width} × ${size.height}`
+
+    /** Signs in on the populated tree at `size`; at narrow the landing is the workspace list. */
+    const signInAt = async (page: Page) => {
+      await mockAuthenticated(page, { workspaces: POPULATED, fixtures: TREE_FIXTURES })
+      await page.setViewportSize(size)
+      await page.goto(PATHS.root)
+      await page.waitForLoadState('networkidle')
+    }
+
+    /** The scan's error text, or '' when it passes. */
+    const scanError = (page: Page, region: string, label: string, opts?: { treeCanvas?: boolean }) =>
+      expectReachableTargets(page, page.locator(region), label, opts).then(
+        () => '',
+        (error: Error) => error.message,
+      )
+
+    /**
+     * A point in `region`'s visible box at least `clear` px from every control,
+     * for a seeded target that must meet nothing else.
+     */
+    const freeSpot = (page: Page, region: string, clear: number) =>
+      page.locator(region).evaluate((root, clear) => {
+        const view = root.getBoundingClientRect()
+        // The scan's own target set (TARGET_SELECTOR in support/reflow.ts), not every [role]: a
+        // landmark or the tree itself covers the region and would leave no room anywhere.
+        const targets = [
+          ...root.ownerDocument.querySelectorAll(
+            'button, a[href], [role="button"], [role="link"], [role="menuitem"], [role="tab"], [role="treeitem"], [role="switch"], [role="checkbox"], input, textarea, select',
+          ),
+        ]
+          .map((el) => el.getBoundingClientRect())
+          .filter((box) => box.width > 0 && box.height > 0)
+        const gap = (x: number, y: number, box: DOMRect) =>
+          Math.hypot(Math.max(box.left - x, 0, x - box.right), Math.max(box.top - y, 0, y - box.bottom))
+        const bottom = Math.min(view.bottom, document.documentElement.clientHeight) - clear
+        const right = Math.min(view.right, document.documentElement.clientWidth) - clear
+        for (let y = view.top + clear; y <= bottom; y += 8) {
+          for (let x = view.left + clear; x <= right; x += 8) {
+            if (targets.every((box) => gap(x, y, box) >= clear)) return { x: Math.round(x), y: Math.round(y) }
+          }
+        }
+        throw new Error('no free spot in the region for the seeded target')
+      }, clear)
+
+    for (const { axis, translate, side } of [
+      { axis: 'horizontal', translate: '100vw 0', side: 'right' },
+      { axis: 'vertical', translate: '0 100vh', side: 'bottom' },
+    ]) {
+      test(`a seeded open sidebar overlay pushed off screen (${axis}) is caught at ${at}`, async ({ page }) => {
+        await signInAt(page)
+        await page.getByRole('button', { name: 'E2E reviewer, account menu' }).click()
+        const menu = page.getByRole('menu')
+        await expect(menu).toBeVisible()
+        await expectOverlayInViewport(menu, `account menu at ${at}`)
+
+        await menu.evaluate((el, value) => {
+          el.style.translate = value
+        }, translate)
+        await expect(
+          expectOverlayInViewport(menu, `seeded account menu at ${at}`, undefined, { timeout: 500 }),
+          'the overlay check must fail',
+        ).rejects.toThrow(new RegExp(`past the viewport's ${side} edge by \\d+px`))
+
+        await menu.evaluate((el) => {
+          el.style.translate = ''
+        })
+        await expectOverlayInViewport(menu, `account menu at ${at}, seed removed`)
+      })
+    }
+
+    test(`a seeded tree-card menu past the tree region's edge is caught only against the region at ${at}`, async ({
+      page,
+    }) => {
+      await signInAt(page)
+      await toTree(page, size.width)
+      // A region narrower than the viewport, as a docked panel leaves it at lg, and a
+      // menu-shaped box in the canvas running past its right edge but not the viewport's.
+      await page.getByRole('tree', TREE_LOCATOR).evaluate((tree) => {
+        let scroller = tree.parentElement
+        while (scroller && !['auto', 'scroll'].includes(getComputedStyle(scroller).overflowX)) {
+          scroller = scroller.parentElement
+        }
+        if (!scroller) throw new Error('the tree has no canvas scroller')
+        scroller.dataset.e2e = 'canvas-scroller'
+        scroller.style.flex = 'none'
+        scroller.style.width = '50%'
+        scroller.style.position = 'relative'
+        const box = document.createElement('div')
+        box.id = '__seeded_tree_menu'
+        box.setAttribute('role', 'menu')
+        Object.assign(box.style, {
+          position: 'absolute',
+          top: '8px',
+          left: `${scroller.clientWidth - 40}px`,
+          width: '8rem',
+          height: '5rem',
+          background: 'white',
+        })
+        scroller.appendChild(box)
+      })
+      const seeded = page.locator('#__seeded_tree_menu')
+      const canvas = page.locator('[data-e2e="canvas-scroller"]')
+
+      // Inside the viewport: the viewport alone passes it.
+      await expectOverlayInViewport(seeded, `seeded tree menu at ${at}, viewport only`)
+      await expect(
+        expectOverlayInViewport(seeded, `seeded tree menu at ${at}`, canvas, { timeout: 500 }),
+        'the region check must fail',
+      ).rejects.toThrow(/past the region's right edge by \d+px/)
+    })
+
+    test(`a seeded 20 × 20 control next to another is caught; one spaced 24 px apart is not, at ${at}`, async ({
+      page,
+    }) => {
+      await signInAt(page)
+      await toTree(page, size.width)
+      const region = '[data-region="tree"]'
+      const spot = await freeSpot(page, region, 40)
+      const seed = (withNeighbour: boolean) =>
+        page.locator(region).evaluate(
+          (root, { spot, withNeighbour }) => {
+            document.getElementById('__seeded_targets')?.remove()
+            const wrap = document.createElement('div')
+            wrap.id = '__seeded_targets'
+            Object.assign(wrap.style, { position: 'fixed', left: `${spot.x - 10}px`, top: `${spot.y - 10}px`, zIndex: '2147483647' })
+            const button = (name: string, px: number, left: number) => {
+              const el = document.createElement('button')
+              el.setAttribute('aria-label', name)
+              Object.assign(el.style, {
+                position: 'absolute',
+                left: `${left}px`,
+                top: '0',
+                width: `${px}px`,
+                height: `${px}px`,
+                padding: '0',
+                border: '0',
+                background: 'black',
+              })
+              wrap.appendChild(el)
+            }
+            button('Seeded small', 20, 0)
+            if (withNeighbour) button('Seeded neighbour', 32, 21)
+            root.appendChild(wrap)
+          },
+          { spot, withNeighbour },
+        )
+
+      await seed(true)
+      expect(
+        await scanError(page, region, `seeded 20px control beside another at ${at}`, { treeCanvas: true }),
+        'the target scan must name the crowded 20px control',
+      ).toMatch(/"Seeded small": [^\n]*under 24 × 24 \(20 × 20\)/)
+
+      await seed(false)
+      expect(
+        await scanError(page, region, `seeded spaced 20px control at ${at}`, { treeCanvas: true }),
+        'WCAG 2.5.8 spacing exception: a lone 20px control with 24 px of room is not an offender',
+      ).not.toContain('Seeded small')
+    })
+
+    test(`a seeded element painted over Send is caught by the hit test at ${at}`, async ({ page }) => {
+      await signInAt(page)
+      await openNode(page, size.width, 'Pricing branch')
+      const send = page.getByRole('complementary', PANEL_LOCATOR).getByRole('button', { name: 'Send', exact: true })
+      await expect(send).toBeVisible()
+      await send.evaluate((el) => {
+        const box = el.getBoundingClientRect()
+        const cover = document.createElement('div')
+        cover.id = '__seeded_cover'
+        Object.assign(cover.style, {
+          position: 'fixed',
+          left: `${box.left - 4}px`,
+          top: `${box.top - 4}px`,
+          width: `${box.width + 8}px`,
+          height: `${box.height + 8}px`,
+          zIndex: '2147483647',
+          background: 'white',
+        })
+        document.body.appendChild(cover)
+      })
+      expect(
+        await scanError(page, '[data-region="conversation"]', `seeded cover over Send at ${at}`),
+        'the target scan must name the covered Send',
+      ).toMatch(/"Send": [^\n]*covered/)
+    })
+
+    test(`a seeded control clipped by an overflow-hidden box is caught as not in the viewport at ${at}`, async ({
+      page,
+    }) => {
+      await signInAt(page)
+      await openNode(page, size.width, 'Pricing branch')
+      const region = '[data-region="conversation"]'
+      const spot = await freeSpot(page, region, 8)
+      await page.locator(region).evaluate((root, spot) => {
+        const clip = document.createElement('div')
+        clip.id = '__seeded_clip'
+        Object.assign(clip.style, {
+          position: 'fixed',
+          left: `${spot.x}px`,
+          top: `${spot.y}px`,
+          width: '3rem',
+          height: '2.5rem',
+          overflow: 'hidden',
+          zIndex: '2147483647',
+          background: 'white',
+        })
+        const spacer = document.createElement('div')
+        spacer.style.height = '12rem'
+        const button = document.createElement('button')
+        button.setAttribute('aria-label', 'Seeded clipped')
+        Object.assign(button.style, { display: 'block', width: '2.5rem', height: '2.5rem' })
+        clip.append(spacer, button)
+        root.appendChild(clip)
+      }, spot)
+      expect(
+        await scanError(page, region, `seeded clipped control at ${at}`),
+        'the target scan must name the clipped control',
+      ).toMatch(/"Seeded clipped": [^\n]*not wholly in the viewport/)
+    })
+
+    test(`a seeded zero-height active region is caught by the region-row check at ${at}`, async ({ page }) => {
+      await signInAt(page)
+      await toTree(page, size.width)
+      await expectRegionRowHeight(page, `tree region at ${at}`)
+      await page.locator('[data-region="tree"]').evaluate((el) => {
+        Object.assign(el.style, { flex: 'none', height: '0', minHeight: '0' })
+      })
+      await expect(
+        expectRegionRowHeight(page, `seeded tree region at ${at}`, 6, { timeout: 500 }),
+        'the region-row check must fail',
+      ).rejects.toThrow(/region tree shows 0px of a 96px floor/)
+    })
+  }
 })
 
 test.describe('landing content (A07) — the visual loads and every anchor focuses its section', () => {

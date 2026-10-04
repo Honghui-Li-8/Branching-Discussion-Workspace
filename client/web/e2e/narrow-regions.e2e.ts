@@ -49,6 +49,7 @@ import {
   expectRegionModel,
   type ShellRegion,
 } from './support/regions'
+import { expectNoShellOverflow, isHitAtCentre } from './support/reflow'
 
 const PANEL = { name: 'Conversation' } as const
 const SEND_FAILED = 'Assistant generation failed.'
@@ -96,14 +97,6 @@ const pageOverflow = (page: Page) =>
     return { x: doc.scrollWidth - doc.clientWidth, y: doc.scrollHeight - doc.clientHeight }
   })
 
-/** The control's centre is the control itself, not something painted over it. */
-const isHitAtCentre = (control: ReturnType<Page['getByRole']>) =>
-  control.evaluate((el) => {
-    const box = el.getBoundingClientRect()
-    const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
-    return hit !== null && (hit === el || el.contains(hit))
-  })
-
 test.describe('keyboard-safe composer (A12a spec §8, item 8)', () => {
   // Desktop Chromium has no soft keyboard, so the cases below shrink the viewport
   // instead; what makes a real Android keyboard do that is this meta (C3).
@@ -140,6 +133,8 @@ test.describe('keyboard-safe composer (A12a spec §8, item 8)', () => {
       await expect(send).toBeEnabled()
       expect(await isHitAtCentre(send), 'Send is not covered').toBe(true)
       expect(await pageOverflow(page), 'no page-level overflow').toEqual({ x: 0, y: 0 })
+      // A12/3 (S15): the region floor, not only the document.
+      await expectNoShellOverflow(page, `keyboard-safe composer, ${name}`)
 
       // Following the latest reply scrolls the list's bottom anchor into view; in
       // one scrolling column it must not take the composer below the fold.
@@ -330,6 +325,8 @@ test.describe('preservation across region moves and resizes (A12a spec item 4)',
       page,
     }) => {
       const { panel, message, branchCard } = await openPricingBranch(page, size)
+      // A12/3 (S15): the region floor in this run's conversation and tree.
+      await expectNoShellOverflow(page, `${at}, conversation`)
       await message.fill(DRAFT)
       await markMessageList(panel)
       const listTop = await scrollListTo(page, 300)
@@ -338,6 +335,7 @@ test.describe('preservation across region moves and resizes (A12a spec item 4)',
       // ‹ Tree: the conversation is hidden, not unmounted.
       await page.getByRole('button', BAR_TO_TREE).tap()
       await expectRegionModel(page, 'tree', `${at}, ‹ Tree`)
+      await expectNoShellOverflow(page, `${at}, tree`)
       await expect(branchCard).toHaveAttribute('aria-selected', 'true')
       await markCanvasScroller(page)
       const followed = await settledPan(page)
@@ -420,6 +418,7 @@ test.describe('rotation mid-flow (A12a spec item 9)', () => {
 
   test('390 × 844 ↔ 844 × 390 keeps the region, the draft and the offsets', async ({ page }) => {
     const { panel, message } = await openPricingBranch(page, PORTRAIT_390)
+    await expectNoShellOverflow(page, 'rotation, portrait 390 × 844, conversation')
     await message.fill(DRAFT)
     await markMessageList(panel)
     const listTop = await scrollListTo(page, 300)
@@ -428,11 +427,13 @@ test.describe('rotation mid-flow (A12a spec item 9)', () => {
     // In the conversation, typing: rotate and back. 844 stays below lg, so the region holds.
     await resizeTo(page, LANDSCAPE_844)
     await expectRegionModel(page, 'conversation', 'landscape, conversation')
+    await expectNoShellOverflow(page, 'rotation, landscape 844 × 390, conversation')
     await expect(message).toHaveValue(DRAFT)
     await expect(message).toBeFocused()
     await evidence(page, 'rotated-conversation')
     await resizeTo(page, PORTRAIT_390)
     await expectRegionModel(page, 'conversation', 'portrait again, conversation')
+    await expectNoShellOverflow(page, 'rotation, portrait 390 × 844 again, conversation')
     await expect(message).toHaveValue(DRAFT)
     await expect(message).toBeFocused()
     // The thread reflows while landscape; back in portrait the reading position is where it was.
@@ -441,6 +442,7 @@ test.describe('rotation mid-flow (A12a spec item 9)', () => {
     // In the tree, panned: rotate and back. Nothing follows on a resize that stays narrow (row 16).
     await page.getByRole('button', BAR_TO_TREE).tap()
     await expectRegionModel(page, 'tree', 'portrait, tree')
+    await expectNoShellOverflow(page, 'rotation, portrait 390 × 844, tree')
     await markCanvasScroller(page)
     await settledPan(page)
     const pan = await panTo(page, { left: 120, top: 60 })
@@ -448,12 +450,14 @@ test.describe('rotation mid-flow (A12a spec item 9)', () => {
 
     await resizeTo(page, LANDSCAPE_844)
     await expectRegionModel(page, 'tree', 'landscape, tree')
+    await expectNoShellOverflow(page, 'rotation, landscape 844 × 390, tree')
     expect(await settledPan(page), 'the pan in landscape').toEqual(pan)
     await expect(page.getByRole('button', BAR_TO_CONVERSATION)).toBeVisible()
     await evidence(page, 'rotated-tree')
 
     await resizeTo(page, PORTRAIT_390)
     await expectRegionModel(page, 'tree', 'portrait again, tree')
+    await expectNoShellOverflow(page, 'rotation, portrait 390 × 844 again, tree')
     expect(await settledPan(page), 'the pan back in portrait').toEqual(pan)
 
     // The draft was kept in the hidden conversation through both rotations.
