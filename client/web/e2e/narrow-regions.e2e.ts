@@ -24,7 +24,6 @@ import {
   BRANCH_REPLY_PARAGRAPH,
   LONG_NODE_TITLE,
   POPULATED,
-  ROOT_MESSAGES,
   TREE_FIXTURES,
   TREE_NODES,
   TREE_WORKSPACE_ID,
@@ -36,6 +35,10 @@ import {
   trpcError,
   type MockWorkspace,
   type TrpcFixtures,
+  armAnnotationsAnswer,
+  BRANCH_FOLLOWUP,
+  BRANCHED_REPLY_ID,
+  createBranchingBackend,
 } from './support/shellMocks'
 import {
   BAR_TO_CONVERSATION,
@@ -471,43 +474,7 @@ test.describe('rotation mid-flow (A12a spec item 9)', () => {
 // Item 7: keyboard only, through the region model.
 // ---------------------------------------------------------------------------
 
-/**
- * The merge backend (`createMergeFixtures`), with Pricing branch not yet made:
- * it and its subtree appear only once the user branches from the root's first
- * reply, which is the reply its branch event names. The branch is then the
- * mergeable one, so one fixture carries Branch → Explore → Approve → Resume.
- */
-const BRANCH_FOLLOWUP = 'What would usage tiers look like?'
-/** The root's first reply, which "Branch from this reply" branches from. */
-const BRANCHED_REPLY_ID = ROOT_MESSAGES[1].id
 const ARRIVAL_MARK = 'Just brought back'
-const BRANCH_SUBTREE: ReadonlySet<string> = new Set(['n-branch', 'n-long', 'n-deferred'])
-
-const createBranchingBackend = () => {
-  const merge = createMergeFixtures()
-  const state = { branched: false, branchCalls: 0 }
-  const fixtures: TrpcFixtures = {
-    ...merge.fixtures,
-    nodesByWorkspace: (input) => {
-      const nodes = merge.fixtures.nodesByWorkspace(input) as Array<{ id: string }>
-      return state.branched ? nodes : nodes.filter((node) => !BRANCH_SUBTREE.has(node.id))
-    },
-    branchAndSendFollowup: () => {
-      state.branchCalls += 1
-      state.branched = true
-      return {
-        branchNodeId: 'n-branch',
-        annotationId: 'e2e-annotation-branch',
-        branchEventMessageId: null,
-        userFollowupMessageId: null,
-        turnId: 'e2e-turn-branch',
-        status: 'completed',
-      }
-    },
-    branchFollowupStatus: () => ({ turnId: 'e2e-turn-branch', status: 'completed', userFollowupMessageId: null }),
-  }
-  return { merge, state, fixtures }
-}
 
 /** Pauses the body-frame probe while Tab walks: the order wraps through `body` at the document's end. */
 const pauseBodyProbe = (page: Page, paused: boolean) =>
@@ -525,35 +492,6 @@ const keyTo = async (page: Page, target: Locator, key: 'Tab' | 'Shift+Tab' = 'Ta
   }
   await expect(target).toBeFocused()
   await pauseBodyProbe(page, false)
-}
-
-/**
- * Arms a wait for the reply's `messageAnnotationsByMessage` answer. Armed before
- * the conversation opens, so the answer cannot land first and be missed.
- *
- * Review M1 (2026-10-03): when that answer lands just after "Branch from this
- * reply" is pressed, the annotation hydration replaces the reply's annotations
- * and drops the whole-reply selection, so the follow-up menu never opens or
- * flashes (`AssistantMessageAnnotations.tsx`, `AssistantAnnotationHydration`).
- * That is a product race in `conversation/`, routed to A11d/A11e; it made item 7
- * fail about 8% of runs. Until it is fixed there, the keyboard proof presses only
- * once the answer is applied, as a reader on a settled conversation would.
- */
-const armAnnotationsAnswer = (page: Page, messageId: string) => {
-  const answered = page.waitForResponse((response) => {
-    const url = decodeURIComponent(response.url())
-    return url.includes('/trpc/') && url.includes('messageAnnotationsByMessage') && url.includes(messageId)
-  })
-  // A step that fails before the wait is awaited reports its own error, not this one's.
-  answered.catch(() => {})
-  return async () => {
-    await (await answered).finished()
-    // TanStack Query notifies on a timer; React then commits and runs the
-    // hydration effect. A task and two frames cover both.
-    await page.evaluate(
-      () => new Promise((done) => setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(done)), 0)),
-    )
-  }
 }
 
 /**

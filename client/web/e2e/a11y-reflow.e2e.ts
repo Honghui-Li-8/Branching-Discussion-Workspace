@@ -196,9 +196,17 @@ test.describe('reflow contract (ADR-0004) — public routes', () => {
         if (width < LG) {
           // Narrow shell: the navigation sheet must not widen the page either.
           await page.getByRole('button', { name: 'Open navigation menu' }).click()
-          await expect(page.getByRole('dialog', { name: 'Navigation' })).toBeVisible()
+          const sheet = page.getByRole('dialog', { name: 'Navigation' })
+          await expect(sheet).toBeVisible()
           await expectNoOverflow(page, `${target.name} ${width}px, menu open`)
+          // P2 (A12 review M3): the sheet sits inside the viewport on both axes, and
+          // every link in it scrolls into view uncovered at 24 × 24 or more.
+          await expectOverlayInViewport(sheet, `${target.name} ${width}px, navigation sheet`)
+          await expectReachableTargets(page, sheet, `${target.name} ${width}px, navigation sheet`)
           await page.keyboard.press('Escape')
+          await expect(sheet).toHaveCount(0)
+          const focused = await page.evaluate(() => !!document.activeElement && document.activeElement !== document.body)
+          expect(focused, `${target.name} ${width}px: focus after closing the sheet is not on the page body`).toBe(true)
         }
       })
     }
