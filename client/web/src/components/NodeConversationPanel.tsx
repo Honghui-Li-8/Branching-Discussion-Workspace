@@ -741,14 +741,25 @@ export const NodeConversationPanel = ({
     }
 
     const panel = panelRef.current
+    // Each scroller's offset at its last scroll event. Only a move up leaves the
+    // bottom: a scroll event is dispatched a frame after the scroll that queued
+    // it, so content that grew in between (a part, the status line under the
+    // list in one column) reads as a gap the reader never made.
+    const lastScrollTop = new WeakMap<HTMLElement, number>()
     const handleScroll = () => {
+      const threadScroller = isColumnScrollingRef.current ? panel : scrollContainer
+      if (!threadScroller) {
+        return
+      }
+      const previousTop = lastScrollTop.get(threadScroller)
+      lastScrollTop.set(threadScroller, threadScroller.scrollTop)
       if (isArrivalHeldRef.current) {
         return
       }
-      const threadScroller = isColumnScrollingRef.current ? panel : scrollContainer
-      if (threadScroller) {
-        isPinnedToBottomRef.current = isNearBottom(threadScroller)
-      }
+      // No earlier offset to compare: the distance from the bottom decides, as it always did.
+      const movedUp = previousTop === undefined || threadScroller.scrollTop < previousTop
+      isPinnedToBottomRef.current =
+        isNearBottom(threadScroller) || (isPinnedToBottomRef.current && !movedUp)
     }
     // The user's own gesture, which comes before the scroll it causes.
     const releaseArrivalHold = () => {

@@ -59,7 +59,8 @@ const MERGE_UNAVAILABLE = "This branch has no recorded branch point, so it can't
  * long-title node: the worst-case chrome of spec §8. Its title is the 220-character
  * topic; it has a parent (the provenance bar) and no branch point (the merge
  * reason caption). A send the server refuses then adds a status line and the
- * Runtime row, and leaves the composer in place.
+ * Runtime row, and leaves the composer in place. The status line's copy is
+ * A11d's (C6): "Couldn't send: <reason>", with "Not sent" on the message.
  */
 const openWorstCaseConversation = async (page: Page, size: { width: number; height: number }) => {
   await mockAuthenticated(page, {
@@ -82,7 +83,8 @@ const openWorstCaseConversation = async (page: Page, size: { width: number; heig
   const message = panel.getByRole('textbox', { name: 'Message' })
   await message.fill('How should we price it?')
   await message.press('Enter')
-  await expect(panel.getByText(`Error: ${SEND_FAILED}`, { exact: true })).toBeVisible()
+  await expect(panel.locator('p', { hasText: `Couldn't send: ${SEND_FAILED}` }).filter({ visible: true })).toBeVisible()
+  await expect(panel.getByText('Not sent', { exact: true })).toBeVisible()
   await expect(panel.getByText('Runtime', { exact: true })).toBeVisible()
   return { panel, message, send: panel.getByRole('button', { name: 'Send', exact: true }) }
 }
@@ -785,6 +787,97 @@ test.describe('keyboard only through the region model (A12a spec item 7)', () =>
   }
 })
 
+/**
+ * A11d's follow-up menu in A12a's short list. At 844 × 390 the message list is
+ * shorter than the menu, which was then clipped by the list. The menu takes at
+ * most the list's height (less the popup's shift padding) and scrolls inside,
+ * so the follow-up box and Branch stay on screen and Branch works by pointer
+ * and by keyboard. Where it fits, it is not clamped and does not scroll.
+ */
+const FOLLOWUP_PLACEHOLDER = 'Ask a follow-up question to explore this further…'
+const LANDSCAPE_720 = { width: 720, height: 450 }
+
+const followupMenuFit = (page: Page) =>
+  page
+    .getByRole('button', { name: 'Close selection menu' })
+    .locator('xpath=..')
+    .evaluate((menu) => {
+      let list = menu.parentElement
+      while (list && getComputedStyle(list).overflowY !== 'auto') list = list.parentElement
+      if (!list) throw new Error('the follow-up menu is not inside a scrolling message list')
+      const box = menu.getBoundingClientRect()
+      const top = list.getBoundingClientRect().top + list.clientTop
+      const bottom = top + list.clientHeight
+      return {
+        inside: box.top >= top - 0.5 && box.bottom <= bottom + 0.5,
+        height: Math.round(box.height),
+        listHeight: list.clientHeight,
+        scrolls: menu.scrollHeight > menu.clientHeight + 1,
+      }
+    })
+
+/** Signs in at `size`, opens the root's conversation and waits for its reply's annotations (review M1). */
+const openRootForBranching = async (page: Page, size: { width: number; height: number }) => {
+  const { state, fixtures } = createBranchingBackend()
+  await mockAuthenticated(page, { workspaces: POPULATED, fixtures })
+  await page.setViewportSize(size)
+  await page.goto(PATHS.root)
+  await page.waitForLoadState('networkidle')
+  if (size.width < DESKTOP.width) await page.getByRole('button', POPULATED_ROW).click()
+  const annotationsApplied = armAnnotationsAnswer(page, BRANCHED_REPLY_ID)
+  await page.getByRole('tree', TREE_LOCATOR).getByRole('button', { name: 'Open Pricing strategy', exact: true }).click()
+  const panel = page.getByRole('complementary', PANEL_LOCATOR)
+  await expect(panel.getByRole('heading', { name: 'Pricing strategy' })).toBeVisible()
+  await annotationsApplied()
+  return { panel, state, openMenu: panel.getByRole('button', { name: 'Branch from this reply', exact: true }).first() }
+}
+
+test.describe('the follow-up menu fits a short list (A11d × A12a, 844 × 390)', () => {
+  for (const by of ['click', 'keyboard'] as const) {
+    test(`844 × 390: the follow-up box and Branch are on screen, and Branch works by ${by}`, async ({ page }) => {
+      const { panel, state, openMenu } = await openRootForBranching(page, LANDSCAPE_844)
+      if (by === 'click') await openMenu.click()
+      else {
+        await keyTo(page, openMenu)
+        await page.keyboard.press('Enter')
+      }
+      const followup = page.getByPlaceholder(FOLLOWUP_PLACEHOLDER)
+      await expect(followup).toBeFocused()
+      await expect.poll(async () => (await followupMenuFit(page)).inside, { message: 'menu inside the list' }).toBe(true)
+      const fit = await followupMenuFit(page)
+      expect(fit.height, 'menu no taller than the list').toBeLessThanOrEqual(fit.listHeight)
+      expect(fit.scrolls, 'the menu scrolls inside rather than being clipped').toBe(true)
+
+      await page.keyboard.type(BRANCH_FOLLOWUP)
+      const branch = page.getByRole('button', { name: 'Branch', exact: true })
+      if (by === 'keyboard') {
+        await page.keyboard.press('Tab')
+        await expect(branch).toBeFocused()
+      }
+      await expect(followup).toBeInViewport({ ratio: 1 })
+      await expect(branch).toBeInViewport({ ratio: 1 })
+      expect(await isHitAtCentre(branch), 'Branch is the control at its centre').toBe(true)
+      if (by === 'click') await branch.click()
+      else await page.keyboard.press('Enter')
+
+      await expect(panel.getByRole('heading', { name: 'Pricing branch' })).toBeVisible()
+      await expect(panel.getByRole('group', { name: 'Branch provenance' })).toBeVisible()
+      expect(state.branchCalls).toBe(1)
+    })
+  }
+
+  for (const size of [PORTRAIT_390, LANDSCAPE_720, DESKTOP]) {
+    test(`${size.width} × ${size.height}: where the menu fits, it is not clamped and does not scroll`, async ({ page }) => {
+      const { openMenu } = await openRootForBranching(page, size)
+      await openMenu.click()
+      await expect(page.getByPlaceholder(FOLLOWUP_PLACEHOLDER)).toBeFocused()
+      await expect.poll(async () => (await followupMenuFit(page)).inside, { message: 'menu inside the list' }).toBe(true)
+      const fit = await followupMenuFit(page)
+      expect(fit.scrolls, `menu ${fit.height}px in a ${fit.listHeight}px list scrolls`).toBe(false)
+    })
+  }
+})
+
 // Slice 6's defect (A12a spec §6–7): a control the narrow composition does not
 // render — the panel's resize separator, C1's fullscreen toggle — had focus at
 // 1440. The change into narrow removes it, so focus falls to `body` without
@@ -853,9 +946,15 @@ const STREAMED_PARAGRAPH = (index: number) => `Streamed part ${index + 1}. ${BRA
  * and keep writing, so each connection to the turn's event stream answers with
  * the next part and a short `retry`, and the browser's EventSource reconnects
  * for the one after. Sends are answered as accepted, with the turn streaming.
+ * `complete()` ends the reply as the server does (`message.completed`, saved,
+ * then `summary.completed`, which closes the stream), so the composer takes
+ * the next send: since A11d a send while a reply is being written is refused (C5).
  */
 const routeStreamingReplies = async (page: Page, base: TrpcFixtures) => {
-  const parts: string[] = []
+  const parts: Array<{ type: 'token.delta'; delta: string } | { type: 'message.completed' }> = []
+  let replyText = ''
+  // Completed replies, as the server keeps them; apart from `sent`, which numbers the turns.
+  const replies: Array<ReturnType<typeof messageRow>> = []
   const waiting: Array<() => void> = []
   const sent: Array<ReturnType<typeof messageRow>> = []
   let seq = 0
@@ -878,19 +977,43 @@ const routeStreamingReplies = async (page: Page, base: TrpcFixtures) => {
     // A turn the app has moved on from (a later send closed its stream) takes no part;
     // 204 tells an EventSource not to reconnect.
     if (turnId !== currentTurnId()) return route.fulfill({ status: 204, headers })
-    const delta = parts.shift()!
-    seq += 1
-    const event = { type: 'token.delta', turnId, seq, ts: new Date().toISOString(), payload: { delta } }
-    await route.fulfill({
-      status: 200,
-      headers,
-      body: `retry: 20\nevent: token.delta\ndata: ${JSON.stringify(event)}\n\n`,
-    })
+    const part = parts.shift()!
+    const ts = new Date().toISOString()
+    const sse = (type: string, payload: Record<string, unknown>) => {
+      seq += 1
+      return `event: ${type}\ndata: ${JSON.stringify({ type, turnId, seq, ts, payload })}\n\n`
+    }
+    let body: string
+    if (part.type === 'token.delta') {
+      replyText += part.delta
+      body = sse('token.delta', { delta: part.delta })
+    } else {
+      const reply = messageRow(
+        `a1b2c3d4-0000-4000-8000-${String(400 + sent.length).padStart(12, '0')}`,
+        sent[sent.length - 1]!.nodeId,
+        'assistant',
+        replyText,
+        // After its own send (40 + n - 1), before the next one (40 + n).
+        40 + sent.length - 0.5,
+      )
+      replies.push(reply)
+      // As the server ends a turn: the saved reply, then its summary job, which closes the stream.
+      body =
+        sse('message.completed', { messageId: reply.id, content: replyText }) +
+        sse('summary.completed', { jobId: `e2e-summary-${turnId}`, jobType: 'summary', attemptCount: 1 })
+      replyText = ''
+    }
+    await route.fulfill({ status: 200, headers, body: `retry: 20\n${body}` })
   })
 
   const fixtures: TrpcFixtures = {
     ...base,
-    messagesByNode: (input) => [...((base.messagesByNode?.(input) as unknown[] | undefined) ?? []), ...sent.filter((row) => row.nodeId === nodeIdOf(input))],
+    messagesByNode: (input) => [
+      ...((base.messagesByNode?.(input) as unknown[] | undefined) ?? []),
+      ...[...sent, ...replies]
+        .filter((row) => row.nodeId === nodeIdOf(input))
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+    ],
     conversationSend: (input) => {
       const { nodeId, text } = input as { nodeId: string; text: string }
       const userMessage = messageRow(
@@ -909,7 +1032,11 @@ const routeStreamingReplies = async (page: Page, base: TrpcFixtures) => {
   return {
     fixtures,
     push: (delta: string) => {
-      parts.push(delta)
+      parts.push({ type: 'token.delta', delta })
+      wakeStreams()
+    },
+    complete: () => {
+      parts.push({ type: 'message.completed' })
       wakeStreams()
     },
   }
@@ -1030,8 +1157,14 @@ test.describe('the one-column fallback scrolls as the list did (review M3, A11b 
       expect(held.range, 'the part made the thread longer').toBeGreaterThan(following.range)
       expect(held.top, 'the reader stays where they scrolled to').toBe(0)
 
+      // The reply finishes, so the composer takes the next send (A11d C5).
+      stream.complete()
+      await expect(panel.getByText('Generating response', { exact: false })).toHaveCount(0)
+      expect((await readThreadScroll(panel)).top, 'the finished reply leaves the reader where they were').toBe(0)
+
       // Their own send follows again, and keeps following the next reply.
       await message.fill('And for nonprofits?')
+      await expect(panel.getByRole('button', { name: 'Send', exact: true })).toBeEnabled()
       await message.press('Enter')
       for (let part = 7; part < 10; part += 1) {
         stream.push(STREAMED_PARAGRAPH(part))

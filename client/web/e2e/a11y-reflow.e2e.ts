@@ -63,6 +63,11 @@ import {
   E2E_USER_ID,
   messageRow,
   nodeIdOf,
+  // A11d's conversation cases (rebased onto A11d, R3).
+  ASSISTANT_GENERATION_FAILED,
+  BRANCH_MESSAGES,
+  MESSAGES_BY_NODE,
+  trpcError,
   type MockWorkspace,
   type TrpcFixtures,
 } from './support/shellMocks'
@@ -1799,7 +1804,8 @@ const openBranchWithTurn = async (
   await page.setViewportSize({ width, height: 900 })
   await page.goto(PATHS.root)
   await page.waitForLoadState('networkidle')
-  await page.getByRole('tree', { name: 'Discussion tree' }).getByRole('button', { name: 'Open Pricing branch' }).click()
+  // Region-aware (A12a): below lg the tree is its own region, reached first.
+  await openNode(page, width, 'Pricing branch')
   const panel = page.getByRole('complementary', { name: 'Conversation' })
   await expect(panel.getByRole('group', { name: 'Branch provenance' })).toBeVisible()
   const composer = panel.getByRole('textbox', { name: 'Message' })
@@ -2170,6 +2176,84 @@ test.describe('reflow contract (ADR-0004) — conversation (A11d)', () => {
     await panel.getByRole('button', { name: 'Toggle fullscreen conversation panel' }).click()
     await expect(conclusion, 'conclusion in a fullscreen panel at lg').toBeVisible()
   })
+})
+
+// R3 (A12a rebased onto A11d): A11d's composer states, refusal and header
+// conclusion inside A12a's narrow regions. Each state holds the region model
+// and survives a move to the tree and back.
+test.describe('A11d conversation inside the narrow regions (A12a)', () => {
+  const NARROW_STATES: Array<{ script: TurnScript; text: string }> = [
+    { script: 'send-failed', text: COMPOSER_COPY.notSent },
+    { script: 'reply-failed', text: COMPOSER_COPY.replyFailed },
+    { script: 'stream-lost', text: COMPOSER_COPY.streamLost },
+  ]
+  for (const { script, text } of NARROW_STATES) {
+    test(`${script} at 390: one region, and the status line survives ‹ Tree and Conversation ›`, async ({ page }) => {
+      const { panel, composer } = await openBranchWithTurn(page, 390, script)
+      await composer.fill(A11D_QUESTION)
+      await composer.press('Enter')
+      await expect(panelText(panel, text)).toBeVisible()
+      await expectRegionModel(page, 'conversation', `390px, ${script}`)
+      await expectNoShellOverflow(page, `${script} 390px`)
+
+      await page.getByRole('button', BAR_TO_TREE).click()
+      await expectRegionModel(page, 'tree', `390px, ${script}, in the tree`)
+      await page.getByRole('button', BAR_TO_CONVERSATION).click()
+      await expectRegionModel(page, 'conversation', `390px, ${script}, back`)
+      await expect(panelText(panel, text), `${script} after the round trip`).toBeVisible()
+      await expectNoShellOverflow(page, `${script} 390px, back`)
+    })
+  }
+
+  test('a refused Send at 390 keeps focus and its alert; the held send survives ‹ Tree and Conversation ›', async ({
+    page,
+  }) => {
+    const { panel, composer, send } = await openBranchWithTurn(page, 390, 'hold')
+    await composer.fill(A11D_QUESTION)
+    await composer.press('Enter')
+    await expect(send).toHaveAttribute('aria-busy', 'true')
+
+    await composer.fill('A second question')
+    await send.focus()
+    await page.keyboard.press('Enter')
+    await expect(send).toBeFocused()
+    await expect(panel.getByRole('alert', { name: 'Conversation alerts' })).toHaveText(COMPOSER_COPY.replyInFlight)
+    await expectRegionModel(page, 'conversation', '390px, refused Send')
+
+    await page.getByRole('button', BAR_TO_TREE).click()
+    await expectRegionModel(page, 'tree', '390px, refused Send, in the tree')
+    await page.getByRole('button', BAR_TO_CONVERSATION).click()
+    await expectRegionModel(page, 'conversation', '390px, refused Send, back')
+    await expect(send, 'the held send after the round trip').toHaveAttribute('aria-busy', 'true')
+    await expect(panelText(panel, /^Sending…/)).toBeVisible()
+    await expect(composer).toHaveValue('A second question')
+  })
+
+  // The header conclusion follows the region's width: hidden in a 390px
+  // region (under 32rem), shown with at least 8rem in a 768px one.
+  for (const { width, shows } of [
+    { width: 390, shows: false },
+    { width: 768, shows: true },
+  ]) {
+    test(`header conclusion in the ${width}px conversation region: ${shows ? 'shown' : 'hidden'}`, async ({ page }) => {
+      const { panel } = await openMergeableBranch(page, width)
+      await expectRegionModel(page, 'conversation', `${width}px, header`)
+      const header = panel.locator('header')
+      const conclusion = header.locator('p[title]')
+      await expect(header.getByRole('button', { name: 'Toggle fullscreen conversation panel' })).toHaveCount(0)
+      if (shows) {
+        await expect(conclusion).toBeVisible()
+        expect((await conclusion.boundingBox())?.width ?? 0, `conclusion width at ${width}px`).toBeGreaterThanOrEqual(128)
+        expect(
+          (await header.getByRole('heading', { level: 2 }).boundingBox())?.width ?? 0,
+          `topic width at ${width}px`,
+        ).toBeGreaterThanOrEqual(120)
+      } else {
+        await expect(conclusion).toBeHidden()
+      }
+      await expectNoShellOverflow(page, `header at ${width}px`)
+    })
+  }
 })
 
 test.describe('reflow contract (ADR-0004) — guided first run (A09)', () => {

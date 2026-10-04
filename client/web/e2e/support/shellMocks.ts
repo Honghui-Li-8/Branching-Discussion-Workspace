@@ -288,7 +288,7 @@ export const TREE_FIXTURES: TrpcFixtures = {
  * busy state stays on screen; `failInitiate` and `failApprove` make that
  * procedure answer with the server's error envelope, changing nothing.
  */
-const ASSISTANT_GENERATION_FAILED = 'Assistant generation failed.'
+export const ASSISTANT_GENERATION_FAILED = 'Assistant generation failed.'
 const APPROVE_FAILED_ON_SERVER = 'Connection terminated unexpectedly'
 
 export const PROPOSED_CONCLUSION = `Pricing branch: ${BRANCH_REPLY_PARAGRAPH}`
