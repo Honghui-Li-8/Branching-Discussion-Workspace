@@ -364,6 +364,53 @@ const TARGET_SELECTOR = [
   'select',
 ].join(', ')
 
+/** The opacity a target is painted with: its own times every ancestor's. */
+const effectiveOpacity = (control: Locator) =>
+  control.evaluate((el) => {
+    let opacity = 1
+    for (let node: Element | null = el; node; node = node.parentElement) {
+      opacity *= Number.parseFloat(getComputedStyle(node).opacity)
+    }
+    return opacity
+  })
+
+/**
+ * A target painted at (near) zero opacity is laid out and hit-testable, so the
+ * other checks would pass it unseen. A11d r1-20 hides "Branch from this reply"
+ * that way until its reply is hovered or holds focus; the scan reveals it as a
+ * user would before judging it:
+ *   - a device that cannot hover (`hover: none`) has nothing to reveal it with,
+ *     so a target hidden at rest there is unreachable;
+ *   - elsewhere, the pointer over it and keyboard focus on it must each bring
+ *     it to full opacity within the transition.
+ * Only hidden targets are hovered and focused.
+ */
+const revealFailures = async (page: Page, control: Locator): Promise<string[]> => {
+  if ((await effectiveOpacity(control)) >= 0.5) return []
+  if (await page.evaluate(() => matchMedia('(hover: none)').matches)) {
+    return ['hidden: opacity 0 at rest on a device that cannot hover']
+  }
+  const revealed = () =>
+    expect
+      .poll(() => effectiveOpacity(control), { timeout: 1000 })
+      .toBeGreaterThanOrEqual(0.99)
+      .then(() => true)
+      .catch(() => false)
+  const failed: string[] = []
+  await control.hover({ timeout: 2000 }).catch(() => undefined)
+  if (!(await revealed())) failed.push('hidden: the pointer over it does not reveal it')
+  // The pointer off it (the page's top-left corner) and the fade out done, so
+  // only focus can reveal it.
+  await page.mouse.move(0, 0)
+  await expect
+    .poll(() => effectiveOpacity(control), { timeout: 1000 })
+    .toBeLessThan(0.5)
+    .catch(() => undefined)
+  await control.focus()
+  if (!(await revealed())) failed.push('hidden: keyboard focus does not reveal it')
+  return failed
+}
+
 /** Marks this scan's targets in `region`; returns what the size check needs, read before any scroll. */
 type TargetFacts = { id: string; name: string; width: number; height: number; exempt: 'inline' | 'spaced' | null }
 
@@ -381,13 +428,16 @@ type TargetFacts = { id: string; name: string; width: number; height: number; ex
  *   3. it is at least 24 × 24 CSS px (A-T3e §2; the owner's 2026-10-03 resolution),
  *      except under WCAG 2.5.8's inline exception (a link inside a `p` or `li`
  *      with other text) and spacing exception (a 24 px circle centred on its box
- *      meets no other target and no other undersized target's circle).
+ *      meets no other target and no other undersized target's circle);
+ *   4. it is seen (`revealFailures`): one painted at opacity 0 at rest is
+ *      revealed by the pointer and by keyboard focus, and never hidden at rest
+ *      on a device that cannot hover (A11d r1-20).
  * `aria-disabled` controls stay in: the app keeps them focusable and tappable for
  * their reason. `treeCanvas`: the tree region, whose canvas scrolls in two
  * dimensions by design — only the region bar, Recenter and the controls of
  * cards wholly inside the canvas's visible box are scanned; it never pans to an
  * off-screen card. Every offender is collected, then one error lists each with
- * its failing check. Scrolling changes state, so call it last in a case.
+ * its failing check. Scrolling, hovering and focusing change state, so call it last in a case.
  */
 export const expectReachableTargets = async (
   page: Page,
@@ -467,6 +517,12 @@ export const expectReachableTargets = async (
     { selector: TARGET_SELECTOR, scanId, treeCanvas },
   )
 
+  // The pointer off the region, so no reply is revealed by where the case's last
+  // click left it, and each target's opacity is read at rest (`revealFailures`).
+  if (!(await page.evaluate(() => matchMedia('(hover: none)').matches))) {
+    await page.mouse.move(0, 0)
+    await page.waitForTimeout(200) // past the 150 ms opacity transition
+  }
   const offenders: string[] = []
   for (const target of targets) {
     const control = page.locator(`[data-e2e-target="${target.id}"]`)
@@ -508,6 +564,7 @@ export const expectReachableTargets = async (
     if ((target.width < 24 || target.height < 24) && target.exempt === null) {
       failed.push(`under 24 × 24 (${target.width} × ${target.height})`)
     }
+    failed.push(...(await revealFailures(page, control)))
     if (failed.length > 0) offenders.push(`"${target.name}": ${failed.join('; ')}`)
   }
   await region.evaluate((root, scanId) => {

@@ -534,6 +534,58 @@ describe('discussion tree seam (A11a)', () => {
     expect(document.activeElement).toBe(outside)
   })
 
+  describe('a resize while a tree menu is open (A12c review M1)', () => {
+    // The menus are placed once, at open: a resize closes them, focus back on the trigger as Escape does.
+    const resizeWindow = (width: number, height: number) =>
+      act(() => {
+        Object.defineProperty(window, 'innerWidth', { configurable: true, value: width })
+        Object.defineProperty(window, 'innerHeight', { configurable: true, value: height })
+        window.dispatchEvent(new Event('resize'))
+      })
+    const initial = { width: window.innerWidth, height: window.innerHeight }
+    afterEach(() => resizeWindow(initial.width, initial.height))
+
+    it('a narrower window closes the Options menu and returns focus to its trigger', async () => {
+      renderTree(WIDE)
+      const child = await findCard('Wide child 2')
+      const trigger = within(child).getByRole('button', { name: 'Options for Wide child 2' })
+      fireEvent.click(trigger)
+      expect(document.activeElement).toBe(within(child).getByRole('menuitem', { name: 'Fold' }))
+
+      resizeWindow(initial.width - 200, initial.height)
+
+      expect(within(child).queryByRole('menu')).toBeNull()
+      expect(trigger.getAttribute('aria-expanded')).toBe('false')
+      expect(document.activeElement).toBe(trigger)
+    })
+
+    it('a rotation closes the folded-children menu and returns focus to the folded count', async () => {
+      renderTree(FOLDED)
+      const root = await findCard('Folded root')
+      const chip = within(root).getByRole('button', { name: '2 folded nodes' })
+      fireEvent.click(chip)
+      expect(document.activeElement).toBe(within(root).getByRole('button', { name: 'Unfold Closed child' }))
+
+      resizeWindow(initial.height, initial.width)
+
+      expect(within(root).queryByRole('button', { name: 'Unfold Closed child' })).toBeNull()
+      expect(chip.getAttribute('aria-expanded')).toBe('false')
+      expect(document.activeElement).toBe(chip)
+    })
+
+    it('a taller window alone (the soft keyboard leaving) leaves the menu open where it was', async () => {
+      renderTree(FOLDED)
+      const root = await findCard('Folded root')
+      fireEvent.click(within(root).getByRole('button', { name: '2 folded nodes' }))
+      const first = within(root).getByRole('button', { name: 'Unfold Closed child' })
+
+      resizeWindow(initial.width, initial.height + 300)
+
+      expect(within(root).getByRole('button', { name: 'Close folded nodes menu' })).toBeTruthy()
+      expect(document.activeElement).toBe(first)
+    })
+  })
+
   it('deep: a chain of eight renders every card', async () => {
     const { container } = renderTree(DEEP)
     await findCard('Deep level 7')

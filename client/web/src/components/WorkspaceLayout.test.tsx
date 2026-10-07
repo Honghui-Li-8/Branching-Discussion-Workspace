@@ -346,6 +346,31 @@ describe('signed-in shell layout (A10)', () => {
     expect(announcer()?.textContent).toBe('')
   })
 
+  it('rename ended from the keyboard returns focus to the renamed row (A12c, R-04)', async () => {
+    renderWithProviders(<WorkspaceLayout />, {
+      authStatus: 'authenticated',
+      fetchImpl: trpcFetch({ workspacesList: () => WORKSPACES, workspaceUpdate: () => WORKSPACES[0] }),
+    })
+    const startRename = async () => {
+      fireEvent.keyDown(await within(sidebar()).findByRole('button', { name: `Actions for ${WORKSPACES[0].title}` }), {
+        key: 'Enter',
+      })
+      fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: /rename/i }))
+      return within(sidebar()).findByRole('textbox', { name: 'Workspace name' })
+    }
+
+    // Escape cancels: the field goes, and focus lands on the row, not the page.
+    fireEvent.keyDown(await startRename(), { key: 'Escape' })
+    await waitFor(() => expect(document.activeElement).toBe(within(sidebar()).getByRole('button', { name: rowName(WORKSPACES[0]) })))
+
+    // Enter saves: the same.
+    const input = await startRename()
+    fireEvent.change(input, { target: { value: 'Renamed' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    fireEvent.blur(input)
+    await waitFor(() => expect(document.activeElement).toBe(within(sidebar()).getByRole('button', { name: rowName(WORKSPACES[0]) })))
+  })
+
   it('collapsed: a rename that fails after collapsing is still announced', async () => {
     const pendingRename: { settle?: () => void } = {}
     renderWithProviders(<WorkspaceLayout />, {

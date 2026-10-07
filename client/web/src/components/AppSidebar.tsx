@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useAppDispatch, useAppSelector } from '../store/hooks'
 import { WorkspaceItemActions } from './WorkspaceItemActions'
 import { CreateWorkspacePopover } from './CreateWorkspacePopover'
@@ -75,6 +75,10 @@ export const AppSidebar = () => {
   const [sidebarTab, setSidebarTab] = useState<'workspaces' | 'outline'>('workspaces')
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [renameValue, setRenameValue] = useState('')
+  // A12c (R-04): a rename ended from the keyboard (Enter or Escape) unmounts its
+  // field; focus goes back to the renamed row rather than falling to the page.
+  // A blur by pointer leaves focus where the pointer put it.
+  const renameFocusReturnRef = useRef<string | null>(null)
 
   const startRename = (id: string, title: string) => {
     setRenamingId(id)
@@ -112,6 +116,15 @@ export const AppSidebar = () => {
       asideRef.current?.querySelector<HTMLElement>('button[aria-label="Create workspace"]')
     target?.focus()
   })
+
+  // A12c (R-04): see `renameFocusReturnRef`.
+  useEffect(() => {
+    const id = renameFocusReturnRef.current
+    if (renamingId !== null || id === null) return
+    renameFocusReturnRef.current = null
+    const rows = listRef.current?.querySelectorAll<HTMLElement>('li[data-workspace-id]') ?? []
+    Array.from(rows).find((row) => row.dataset.workspaceId === id)?.querySelector<HTMLElement>('button')?.focus()
+  }, [renamingId])
 
   const ExpandIcon = PANEL_TOGGLE_ICONS.left.open
   const CollapseIcon = PANEL_TOGGLE_ICONS.left.close
@@ -246,7 +259,7 @@ export const AppSidebar = () => {
                       const isRenaming = renamingId === workspace.id
 
                       return (
-                        <li key={workspace.id}>
+                        <li key={workspace.id} data-workspace-id={workspace.id}>
                           {isRenaming ? (
                             <Input
                               autoFocus
@@ -255,6 +268,7 @@ export const AppSidebar = () => {
                               onChange={(e) => setRenameValue(e.target.value)}
                               onBlur={saveRename}
                               onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === 'Escape') renameFocusReturnRef.current = workspace.id
                                 if (e.key === 'Enter') e.currentTarget.blur()
                                 if (e.key === 'Escape') setRenamingId(null)
                               }}

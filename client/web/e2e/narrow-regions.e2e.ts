@@ -1102,6 +1102,8 @@ test.describe('the one-column fallback scrolls as the list did (review M3, A11b 
       // The reply finishes, so the composer takes the next send (A11d C5).
       stream.complete()
       await expect(panel.getByText('Generating response', { exact: false })).toHaveCount(0)
+      // As the held step does: long enough for a late re-pin from the refetch to land.
+      await page.waitForTimeout(500)
       expect((await readThreadScroll(panel)).top, 'the finished reply leaves the reader where they were').toBe(0)
 
       // Their own send follows again, and keeps following the next reply.

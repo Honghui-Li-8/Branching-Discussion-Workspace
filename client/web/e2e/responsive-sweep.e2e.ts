@@ -77,50 +77,6 @@ import {
   toTree,
 } from './support/reflow'
 
-// ---------------------------------------------------------------------------
-// Known-failure markers (spec §1): each names its record row in
-// docs/mvp-1.5/A12-responsive-sweep-record.md and the sizes where it fails.
-// ---------------------------------------------------------------------------
-
-/** True at the named sizes (`<width>x<height>`). */
-const atAny = (sizes: readonly string[]) => (width: number, height: number) => sizes.includes(`${width}x${height}`)
-
-/** R-01: the Options menu opens past the tree region's right edge — the root card's at these sizes… */
-const R01_ROOT_SIZES = atAny(['360x800', '390x900', '1024x900'])
-/** …and the right-edge card's beside the docked panel (measured alone since the per-card split). */
-const R01_EDGE_SIZES = atAny(['1024x900', '1280x900'])
-/** R-02: the "N+" folded-nodes menu opens past the tree region — the root card's at these sizes… */
-const R02_ROOT_SIZES = atAny(['360x800', '390x900', '1024x900', '1280x900'])
-/** …and the right-edge card's at these. */
-const R02_EDGE_SIZES = atAny(['768x900', '720x900', '720x450', '844x390', '1024x900', '1280x900'])
-/** R-03: the create popover runs past the viewport's bottom at the short heights. */
-const R03_SIZES = atAny(['720x450', '844x390'])
-
-/** One marker per menu and card (A12 review M1): a card that passes is never under another card's marker. */
-const TREE_MENU_MARKERS: Record<'S8' | 'S9', Partial<Record<'root' | 'edge', (width: number, height: number) => void>>> = {
-  S8: {
-    root: (width, height) =>
-      test.fail(R01_ROOT_SIZES(width, height), 'A12 record R-01: the root card’s Options menu opens past the tree region'),
-    edge: (width, height) =>
-      test.fail(R01_EDGE_SIZES(width, height), 'A12 record R-01: the edge card’s Options menu opens past the tree region'),
-  },
-  S9: {
-    root: (width, height) =>
-      test.fail(R02_ROOT_SIZES(width, height), 'A12 record R-02: the root card’s "N+" menu opens past the tree region'),
-    edge: (width, height) =>
-      test.fail(R02_EDGE_SIZES(width, height), 'A12 record R-02: the edge card’s "N+" menu opens past the tree region'),
-  },
-}
-const S5_POPOVER_MARKER = (width: number, height: number) =>
-  test.fail(R03_SIZES(width, height), 'A12 record R-03: the create popover runs past the viewport bottom')
-const S5_RENAME_MARKER = () =>
-  test.fail(true, 'A12 record R-04: Escape out of an inline rename leaves focus on the page body')
-const M1_MARKERS = {
-  containment: () => test.fail(true, 'A12 record R-05: the follow-up menu runs past the panel under the keyboard'),
-  click: () => test.fail(true, 'A12 record R-06: Branch is off screen in the follow-up menu under the keyboard'),
-  keyboard: () => test.fail(true, 'A12 record R-06: Branch is off screen in the follow-up menu under the keyboard'),
-}
-
 const FOLLOWUP_PLACEHOLDER = 'Ask a follow-up question to explore this further…'
 const M1_FOLLOWUP = 'What would usage tiers look like?'
 
@@ -505,6 +461,7 @@ const openTreeMenu = async (page: Page, tree: Locator, menu: TreeMenu, card: Tre
 const closeTreeMenu = async (page: Page, open: Locator) => {
   await page.keyboard.press('Escape')
   await expect(open).toHaveCount(0)
+  await expectFocusNotOnBody(page, 'tree menu closed by Escape')
 }
 
 /**
@@ -624,7 +581,6 @@ test.describe('responsive sweep — signed-in states', () => {
       await signIn(page, size)
       await expectListLanding(page, width, `S5 popover ${at}`)
       const popover = await sidebarOverlays(page)[0].open()
-      S5_POPOVER_MARKER(width, height)
       await expectOverlayInViewport(popover, `create popover at ${at}`, undefined, { timeout: 1500 })
     })
 
@@ -636,7 +592,6 @@ test.describe('responsive sweep — signed-in states', () => {
       await rename.close()
       await expect(field).toHaveCount(0)
       await expect(page.getByRole('button', POPULATED_ROW)).toBeVisible()
-      S5_RENAME_MARKER()
       const focused = await page.evaluate(() => {
         const el = document.activeElement
         return !el || el === document.body ? 'body' : `${el.tagName.toLowerCase()}[${el.getAttribute('aria-label') ?? el.textContent?.trim().slice(0, 40) ?? ''}]`
@@ -672,13 +627,11 @@ test.describe('responsive sweep — signed-in states', () => {
         }
       })
 
-      // One case per card (A12 review M1), each marked only where that card fails; the
-      // marker is declared once the menu is open, so a broken setup fails unexpectedly (M2).
+      // One case per card (A12 review M1), so a card that passes is never hidden by another.
       for (const card of menu.cards) {
         test(`${menu.name} inside the tree region, ${card.which} card (${menu.row}) at ${at}`, async ({ page }) => {
           const tree = await openTreeForMenus(page, size)
           const open = await openTreeMenu(page, tree, menu, card)
-          TREE_MENU_MARKERS[menu.row][card.which]?.(width, height)
           await expectOverlayInViewport(open, `${menu.row} ${card.which} card at ${at}`, page.locator(CANVAS), { timeout: 1500 })
         })
       }
@@ -806,6 +759,127 @@ test.describe('responsive sweep — signed-in states', () => {
 })
 
 // ---------------------------------------------------------------------------
+// A12c review M1: a tree menu open across a resize. The menus are placed once,
+// at open, so a size change that keeps the layout mode closes them, focus back
+// on the trigger as Escape does; a taller viewport alone (the soft keyboard
+// leaving) only enlarges the box the menu was placed in, and leaves it open.
+// ---------------------------------------------------------------------------
+
+/** The card a resize case opens each menu on: the "N+" on the root (the review's case), Options where Fold takes focus. */
+const RESIZE_CARD: Record<TreeMenu['row'], TreeMenu['cards'][number]> = {
+  S8: { which: 'edge', title: LONG_NODE_TITLE },
+  S9: { which: 'root', title: 'Pricing strategy' },
+}
+
+const RESIZES = [
+  { label: 'a phone rotated, landscape to portrait', from: { width: 844, height: 390 }, to: { width: 390, height: 844 } },
+  { label: 'a window narrowed beside the docked panel', from: { width: 1440, height: 900 }, to: { width: 1024, height: 900 } },
+] as const
+
+test.describe('responsive sweep — tree menus across a resize (A12c review M1)', () => {
+  for (const menu of TREE_MENUS) {
+    const card = RESIZE_CARD[menu.row]
+    for (const { label, from, to } of RESIZES) {
+      test(`${menu.name}: ${label} (${from.width} × ${from.height} → ${to.width} × ${to.height}) closes it, focus on its trigger (${menu.row})`, async ({ page }) => {
+        const tree = await openTreeForMenus(page, from)
+        const open = await openTreeMenu(page, tree, menu, card)
+        await expect(menu.shown(open), 'the menu’s first item took focus on open').toBeFocused()
+        await atSize(page, to)
+        await expect(open, `the menu placed for ${from.width} × ${from.height} is gone at ${to.width} × ${to.height}`).toHaveCount(0)
+        await expect(menu.trigger(tree.getByRole('treeitem', { name: card.title, exact: true }))).toBeFocused()
+        await expectNoShellOverflow(page, `${menu.row} after ${label}`)
+      })
+    }
+  }
+
+  test('"N+" folded-nodes menu: a taller viewport alone (the soft keyboard leaving, 390 × 500 → 390 × 844) leaves it open and inside the region (S9)', async ({ page }) => {
+    const menu = TREE_MENUS.find((candidate) => candidate.row === 'S9')!
+    const tree = await openTreeForMenus(page, { width: 390, height: 500 })
+    const open = await openTreeMenu(page, tree, menu, RESIZE_CARD.S9)
+    await expect(menu.shown(open)).toBeFocused()
+    await atSize(page, { width: 390, height: 844 })
+    // Long enough for a resize observer and a re-render to have closed it.
+    await page.waitForTimeout(300)
+    await expect(menu.shown(open), 'still open, its item still focused').toBeFocused()
+    await expectOverlayInViewport(open, '"N+" menu after the viewport grew', page.locator(CANVAS))
+  })
+})
+
+// ---------------------------------------------------------------------------
+// A12c review M2: A11a's keyboard and focus contract on the placed path. jsdom
+// never lays a menu out, so the unit suites take the unplaced fallback; only a
+// browser shows that focus waits for the placement and so never pans the canvas.
+// ---------------------------------------------------------------------------
+
+/** The canvas's scroll offsets once they stop moving (the tree's auto-follow can still be easing). */
+const settledCanvasScroll = async (page: Page) => {
+  const read = () => page.locator(CANVAS).evaluate((el) => ({ left: el.scrollLeft, top: el.scrollTop }))
+  let last = await read()
+  await expect
+    .poll(
+      async () => {
+        const now = await read()
+        const still = now.left === last.left && now.top === last.top
+        last = now
+        return still
+      },
+      { message: 'the canvas stops scrolling', intervals: [150] },
+    )
+    .toBe(true)
+  return last
+}
+
+const KEYBOARD_SIZES = [
+  { name: 'xs-360', width: 360, height: 800 },
+  { name: 'desktop', width: 1440, height: 900 },
+] as const
+
+test.describe('responsive sweep — tree menus by keyboard (A12c review M2)', () => {
+  for (const { name, width, height } of KEYBOARD_SIZES) {
+    const size = { width, height }
+    const at = `${name} (${width} × ${height})`
+    for (const menu of TREE_MENUS) {
+      for (const card of menu.cards) {
+        test(`${menu.name}, ${card.which} card: Enter opens it with focus inside and no pan, arrows stay in it, Escape returns to the trigger (${menu.row}) at ${at}`, async ({ page }) => {
+          const tree = await openTreeForMenus(page, size)
+          const trigger = menu.trigger(tree.getByRole('treeitem', { name: card.title, exact: true }))
+          // Focus first (the tree follows the focused card), then place the card as the spec names it.
+          await trigger.focus()
+          await settledCanvasScroll(page)
+          if (card.which === 'root') await panToOrigin(page)
+          else await panTriggerToRightEdge(page, trigger)
+          await expect(trigger).toBeFocused()
+          const before = await settledCanvasScroll(page)
+
+          await page.keyboard.press('Enter')
+          const open = await menu.menu(page, card.title)
+          const first = menu.shown(open)
+          await expect(first).toBeVisible()
+          // The root cannot fold: its Options menu's one item is disabled, so focus stays on the trigger (A11a).
+          const inside = menu.row === 'S8' && card.which === 'root' ? trigger : first
+          await expect(inside, 'focus on the menu’s first item once it is placed').toBeFocused()
+          expect(await settledCanvasScroll(page), 'opening by keyboard does not pan the canvas').toEqual(before)
+
+          // Each menu has one item here, and neither moves by arrow of its own (A11a: they keep their own
+          // focus handling; the tree's arrows act only on a focused card): an arrow keeps focus where it
+          // is, and neither moves tree focus nor pans the canvas.
+          for (const key of ['ArrowDown', 'ArrowUp', 'ArrowRight', 'ArrowLeft']) {
+            await page.keyboard.press(key)
+            await expect(inside, `${key}: focus stays in the menu`).toBeFocused()
+            await expect(first, `${key}: the menu stays open`).toBeVisible()
+            expect(await settledCanvasScroll(page), `${key} does not pan the canvas`).toEqual(before)
+          }
+
+          await page.keyboard.press('Escape')
+          await expect(open).toHaveCount(0)
+          await expect(trigger, 'Escape returns focus to the trigger').toBeFocused()
+        })
+      }
+    }
+  }
+})
+
+// ---------------------------------------------------------------------------
 // A12/5: the follow-up menu under the soft keyboard (A12a integration review M1).
 // ---------------------------------------------------------------------------
 
@@ -886,7 +960,6 @@ test.describe('responsive sweep — follow-up menu under the soft keyboard (A12a
   test('844 × 390 → 844 × 200: the open menu stays inside the panel’s visible part', async ({ page }) => {
     const { panel } = await openFollowupUnderKeyboard(page)
     const menu = await followupMenuOf(page)
-    M1_MARKERS.containment()
     await expectOverlayInViewport(menu, 'follow-up menu, keyboard open', panel, { timeout: 1500 })
   })
 
@@ -898,8 +971,6 @@ test.describe('responsive sweep — follow-up menu under the soft keyboard (A12a
         await page.keyboard.press('Tab')
         await expect(branch).toBeFocused()
       }
-      // Declared once the state is reached (A12 review M2): a broken setup fails unexpectedly.
-      M1_MARKERS[by]()
       await expect(branch, 'Branch is wholly in the viewport').toBeInViewport({ ratio: 1, timeout: 1500 })
       expect(await isHitAtCentre(branch), 'Branch is the control at its centre').toBe(true)
       if (by === 'click') await branch.click({ timeout: 2000 })
@@ -908,6 +979,43 @@ test.describe('responsive sweep — follow-up menu under the soft keyboard (A12a
       expect(backend.state.branchCalls).toBe(1)
     })
   }
+
+  // A12c: under load the follow-up's caret and then Branch's focus each scrolled
+  // the panel, the list's visible part shrank to 70px, and the cap shrank after
+  // Branch had been scrolled into the menu's old height, leaving the focused
+  // Branch below the menu's own scrollport (ratio 0, never recovering). Panel
+  // scrolls with Branch focused reach the same state without the race: from the
+  // menu at its taller cap, to the end. Where Tab leaves the panel depends on
+  // the layout under it: on A11d `59f78dc` the cap grew 49px back (the gap the
+  // two scrolls left); since A11d's composer line hides while the menu is open
+  // (review F13), Tab already leaves it at its tallest (143px; 49px back is
+  // 121px). So step back 49px only when that grows it.
+  test('844 × 200: a panel scroll that shrinks the menu keeps the focused Branch on screen', async ({ page }) => {
+    const { panel, followup, branch } = await openFollowupUnderKeyboard(page)
+    await followup.fill(M1_FOLLOWUP)
+    await page.keyboard.press('Tab')
+    await expect(branch).toBeFocused()
+    await expect(branch).toBeInViewport({ ratio: 1 })
+    const menu = page.locator('.r6o-popup').getByRole('button', { name: 'Close selection menu' }).locator('..')
+    const menuHeight = () => menu.evaluate((el) => el.clientHeight)
+    const atStart = await menuHeight()
+    await panel.evaluate((el) => el.scrollBy(0, -49))
+    const grewBack = await expect
+      .poll(menuHeight, { timeout: 1000 })
+      .toBeGreaterThan(atStart)
+      .then(() => true)
+      .catch(() => false)
+    if (!grewBack) {
+      await panel.evaluate((el) => el.scrollBy(0, 49))
+      await expect.poll(menuHeight, { message: 'back where Tab left it, the cap is as it was' }).toBe(atStart)
+    }
+    test.info().annotations.push({ type: 'taller cap', description: grewBack ? '49px back' : 'where Tab left the panel' })
+    const grown = await menuHeight()
+    await panel.evaluate((el) => el.scrollTo(0, el.scrollHeight))
+    await expect.poll(menuHeight, { message: 'scrolling the panel to its end shrinks the menu' }).toBeLessThan(grown)
+    await expect(branch, 'the focused Branch is wholly in the viewport').toBeInViewport({ ratio: 1 })
+    expect(await isHitAtCentre(branch), 'Branch is the control at its centre').toBe(true)
+  })
 })
 
 // ---------------------------------------------------------------------------
