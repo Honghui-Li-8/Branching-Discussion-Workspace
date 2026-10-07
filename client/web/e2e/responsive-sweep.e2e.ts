@@ -76,6 +76,7 @@ import {
   openNode,
   toTree,
 } from './support/reflow'
+import { auditAfterEach, auditMoment } from './support/axe'
 
 const FOLLOWUP_PLACEHOLDER = 'Ask a follow-up question to explore this further…'
 const M1_FOLLOWUP = 'What would usage tiers look like?'
@@ -125,6 +126,11 @@ const SIGNED_IN_PUBLIC = [
   { row: 'P12', route: 'privacy', path: PATHS.privacy, heading: 'Privacy' },
   { row: 'P12', route: 'terms', path: PATHS.terms, heading: 'Terms' },
 ] as const
+
+
+// A13 stage 2 (slice 5): the opt-in browser audit of each case's final state at
+// 390 and 1440. Returns at once unless A13_BROWSER_AXE=1; asserts nothing.
+test.afterEach(auditAfterEach)
 
 test.describe('responsive sweep — public states', () => {
   for (const { name, width, height } of MEASURED_SIZES) {
@@ -561,6 +567,8 @@ test.describe('responsive sweep — signed-in states', () => {
           }
           await soft.check(`${label}: floor with it open`, () => expectNoShellOverflow(page, `${label} open at ${at}`))
           await evidenceScreenshot(page, width, `a12-s5-${label.replace(/ /g, '-')}`)
+          // A13 slice 5 (opt-in): the overlay is closed before the case ends, so it is audited open here.
+          await auditMoment(page, test.info(), `${label} open`)
           await soft.check(`${label}: closes`, async () => {
             await close()
             await expect(overlay!).toHaveCount(0)
@@ -623,6 +631,7 @@ test.describe('responsive sweep — signed-in states', () => {
           const open = await openTreeMenu(page, tree, menu, card)
           await expectNoShellOverflow(page, `${menu.row} ${card.which} card menu open at ${at}`)
           await evidenceScreenshot(page, width, `a12-${menu.row.toLowerCase()}-${card.which}`)
+          await auditMoment(page, test.info(), `${menu.name}, ${card.which} card, open`)
           await closeTreeMenu(page, open)
         }
       })

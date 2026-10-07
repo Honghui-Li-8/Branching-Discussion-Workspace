@@ -53,6 +53,7 @@ import {
   type ShellRegion,
 } from './support/regions'
 import { expectNoShellOverflow, isHitAtCentre } from './support/reflow'
+import { auditAfterEach } from './support/axe'
 
 const PANEL = { name: 'Conversation' } as const
 const SEND_FAILED = 'Assistant generation failed.'
@@ -108,6 +109,11 @@ const pageOverflow = (page: Page) =>
  * screen reader's landmark list is built from (a role query cannot tell a named
  * `section` from an unnamed one the way AT does).
  */
+
+// A13 stage 2 (slice 5): the opt-in browser audit of each case's final state at
+// 390 and 1440. Returns at once unless A13_BROWSER_AXE=1; asserts nothing.
+test.afterEach(auditAfterEach)
+
 test.describe('no empty landmark at narrow (A13 stage 2)', () => {
   const TREE_VIEW_REGION = 'region "Discussion tree view"'
   for (const region of ['workspaces', 'tree', 'conversation'] as const) {

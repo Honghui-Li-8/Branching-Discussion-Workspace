@@ -105,6 +105,7 @@ import {
   toTree,
   treeLegibilityOffenders,
 } from './support/reflow'
+import { AXE_VERSION, BROWSER_AXE, auditAfterEach, auditPage, resolveAxeScript } from './support/axe'
 
 /**
  * A09: the same populated tree under the login-seeded intro workspace's title,
@@ -179,6 +180,11 @@ const scrollConversationToEnd = async (page: Page) => {
   })
   expect(scrolled, 'the message list should overflow and scroll at this width').toBe(true)
 }
+
+
+// A13 stage 2 (slice 5): the opt-in browser audit of each case's final state at
+// 390 and 1440. Returns at once unless A13_BROWSER_AXE=1; asserts nothing.
+test.afterEach(auditAfterEach)
 
 test.describe('reflow contract (ADR-0004) — public routes', () => {
   for (const target of REFLOW_TARGETS) {
@@ -3011,3 +3017,28 @@ test.describe('identity assets (A08) — the favicon and social image resolve', 
     await expect(page.locator('meta[property="og:url"]')).toHaveAttribute('content', /^https?:\/\/[^/]+\/$/)
   })
 })
+
+/**
+ * A13 stage 2 (slice 5): the opt-in browser audit can fail, and refuses the
+ * wrong axe. Registered only under `A13_BROWSER_AXE=1`, so the required run
+ * gains nothing that depends on the install layout (review M6; the owner's
+ * o-09: a measurement, not a gate). Not skipped: absent without the flag.
+ */
+if (BROWSER_AXE) {
+  test.describe('browser audit self-check (A13, opt-in) — these must be able to fail', () => {
+    test('a low-contrast paragraph is reported as color-contrast (serious)', async ({ page }) => {
+      await page.setContent(
+        '<!doctype html><html lang="en"><head><title>seeded</title></head><body><main><p style="color:#999;background:#fff">Seeded low-contrast text</p></main></body></html>',
+      )
+      const { violations } = await auditPage(page)
+      const contrast = violations.find((violation) => violation.id === 'color-contrast')
+      expect(contrast, 'the audit must report the seeded #999 on #fff (2.85:1)').toBeDefined()
+      expect(contrast!.nodes.map((node) => node.target)).toContain('p')
+    })
+
+    test(`the resolver refuses the project root's hoisted axe-core; jest-axe's is ${AXE_VERSION}`, async () => {
+      expect(resolveAxeScript()).toMatch(/axe\.min\.js$/)
+      expect(() => resolveAxeScript(process.cwd())).toThrow(/the audit needs jest-axe's 4\.12\.1/)
+    })
+  })
+}
