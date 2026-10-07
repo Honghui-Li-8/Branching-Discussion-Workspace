@@ -31,6 +31,22 @@ export const MD_HEADINGS = `\
 ##### Heading 5
 ###### Heading 6`
 
+// A11d (P3.1): model output usually starts at ##; the reply's top heading renders as h3.
+export const MD_HEADINGS_FROM_H2 = `\
+## Overview
+Annual plans convert better.
+### Detail
+They churn less.
+#### Fine print
+Billing is yearly.`
+
+// A11d (P3.1): a skipped level in the source (## then ####) renders without a skip.
+export const MD_HEADINGS_SKIPPED = `\
+## Pricing
+Annual plans first.
+#### Annual
+Commit for a year.`
+
 export const MD_EMPHASIS = `\
 **Bold text** and *italic text* and ~~strikethrough text~~ and **bold with _nested italic_**.`
 

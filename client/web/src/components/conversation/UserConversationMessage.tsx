@@ -1,56 +1,67 @@
 import type { TreeMessage } from '../../types/tree'
+import { Button } from '../ui/button'
+import { COMPOSER_TEXT } from './composerState'
 
 type UserConversationMessageProps = {
   message: TreeMessage
-  isPending: boolean
   isFailed: boolean
+  /** C7, C9: this saved message's reply failed. For this session only (R1-15). */
+  replyFailedNote?: string | null
   onRetryFailedMessage: (messageId: string) => void
   onDismissFailedMessage: (messageId: string) => void
 }
 
+// A11d (P4.9): a message on its way carries nothing of its own; the status
+// line carries the stage. Only a message that was not sent says so here.
+// A11d (P1.1, R1-1): the user's own words are a tinted bubble on the right,
+// with no shadow, so they read apart from the flat, full-width replies.
 export const UserConversationMessage = ({
   message,
-  isPending,
   isFailed,
+  replyFailedNote = null,
   onRetryFailedMessage,
   onDismissFailedMessage,
 }: UserConversationMessageProps) => {
   return (
     <div className="flex justify-end">
-      <div className="max-w-[82%]">
+      <div className="min-w-0 max-w-[85%]">
         <div
-          className={`rounded-xl px-3 py-2 text-sm leading-relaxed shadow-sm ${
+          className={`rounded-lg border px-3 py-2 text-body ${
             isFailed
-              ? 'border border-red-200 bg-red-50 text-red-700'
-              : 'bg-slate-950 text-white'
+              ? 'border-error-wash bg-error-tint text-error-strong'
+              : 'border-accent-wash bg-accent-tint text-text-default'
           }`}
           style={{ overflowWrap: 'anywhere' }}
         >
           <p className="m-0 whitespace-pre-wrap">{message.content}</p>
         </div>
 
-        {isPending ? (
-          <p className="mt-1 mb-0 text-[11px] text-slate-500">Sending...</p>
-        ) : null}
-
         {isFailed ? (
           <div className="mt-1 flex items-center justify-end gap-2">
-            <p className="m-0 text-[11px] text-red-700">Not sent</p>
-            <button
+            <p className="m-0 text-caption text-error-strong">{COMPOSER_TEXT.notSent}</p>
+            <Button
               type="button"
-              className="rounded border border-red-200 bg-white px-2 py-0.5 text-[11px] text-red-700 transition-colors duration-150 hover:bg-red-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40"
+              variant="secondary"
+              size="sm"
+              className="focus-visible:ring-focus"
               onClick={() => onRetryFailedMessage(message.id)}
             >
               Retry
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
-              className="rounded border border-red-200 bg-white px-2 py-0.5 text-[11px] text-red-700 transition-colors duration-150 hover:bg-red-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40"
+              variant="ghost"
+              size="sm"
+              className="focus-visible:ring-focus"
               onClick={() => onDismissFailedMessage(message.id)}
             >
               Dismiss
-            </button>
+            </Button>
           </div>
+        ) : null}
+
+        {replyFailedNote ? (
+          <p className="mt-1 mb-0 text-right text-caption text-error-strong">{replyFailedNote}</p>
         ) : null}
       </div>
     </div>

@@ -27,6 +27,11 @@
  *     per procedure from a small tree fixture, so cards, edges, the recenter
  *     control, the provenance bar and the reply's branch action are on screen
  *     (and asserted) before the document and the shell's own regions are measured.
+ *   - the conversation's own states (A11d): a scripted send and a credentialed
+ *     `text/event-stream` route per case (sending, generating, not sent, reply
+ *     failed, stream lost), the follow-up menu open in the real panel, target
+ *     sizes, the new captions' contrast, focus after a send, and the header's
+ *     conclusion by container width.
  *
  * The seeded cases at the bottom are not ceremony. In ADR-0004's words: "a harness
  * that has never gone red is not evidence." They prove the assertions can fail.
@@ -1773,6 +1778,524 @@ const measureOffPathThenReturn = async (
 // Each state is asserted on screen first (its text, controls and indicator),
 // so a fixture or record that stopped matching cannot pass as a measurement
 // of an empty strip.
+/**
+ * A11d: the follow-up menu in the real panel. The menu opens inside the
+ * message list (the annotator's popup is not portalled) and takes its width
+ * from the list, a size container: inside the list's box at every width, no
+ * inline pixel width, and nothing that pins it on a mouse-up.
+ */
+const followupMenu = (page: Page) => page.getByRole('button', { name: 'Close selection menu' }).locator('xpath=..')
+const menuInList = (page: Page) =>
+  followupMenu(page).evaluate((menu) => {
+    let list = menu.parentElement
+    while (list && getComputedStyle(list).overflowY !== 'auto') list = list.parentElement
+    if (!list) throw new Error('the follow-up menu is not inside a scrolling message list')
+    const box = menu.getBoundingClientRect()
+    const area = list.getBoundingClientRect()
+    const right = area.left + list.clientWidth
+    return {
+      inside: box.left >= area.left - 0.5 && box.right <= right + 0.5,
+      width: Math.round(box.width),
+      inlineWidth: (menu as HTMLElement).style.width,
+    }
+  })
+const expectMenuInList = async (page: Page, label: string) => {
+  await expect(page.getByRole('button', { name: 'Close selection menu' })).toBeVisible()
+  await expect.poll(async () => (await menuInList(page)).inside, { message: `${label}: menu inside the list` }).toBe(true)
+  const measured = await menuInList(page)
+  expect(measured.inlineWidth, `${label}: inline width`).toBe('')
+  return measured
+}
+
+/**
+ * The shell check with the follow-up menu open. Its suggestion row is a
+ * sideways scroller by design (chips that do not fit scroll), so it is the one
+ * region allowed to be wider than its box; everything else is checked as usual.
+ */
+const expectNoShellOverflowWithMenu = async (page: Page, label: string) => {
+  await expectNoOverflow(page, label)
+  const regions = (await shellRegionOverflow(page)).filter((region) => !region.startsWith('div.sugg-row'))
+  if (regions.length > 0) {
+    throw new Error(`Horizontal overflow inside the signed-in shell at ${label}: ${regions.join(', ')}`)
+  }
+}
+
+/**
+ * A11d: the composer's states over a scripted turn. `conversationSend` answers
+ * per script and appends the saved user row to the branch's thread, as the
+ * server does; the turn's stream (`GET <api>/chat/turns/<id>/stream`, opened
+ * `withCredentials`) is answered on the API origin as `text/event-stream` with
+ * the credentialed CORS headers, its events in the server's envelope. A long
+ * `retry` keeps an ended body from reconnecting while the case measures (a
+ * reconnecting source is CONNECTING, which the client leaves alone).
+ *
+ *   hold          — the send never answers: C4, Send busy, "Sending…" on the line
+ *   generating    — saved, then started, a stage and tokens: C5
+ *   send-failed   — the send answers an error, nothing saved: C6, "Not sent"
+ *   reply-failed  — saved, then `turn.error`: C7, the note under the message
+ *   stream-lost   — saved, then the stream answers 500: C13
+ */
+type TurnScript = 'hold' | 'generating' | 'send-failed' | 'reply-failed' | 'stream-lost'
+
+const A11D_TURN_ID = 'e2e-turn-a11d'
+const A11D_QUESTION = 'Which tier boundaries would customers understand?'
+const A11D_DRAFT_TOKENS = 'Round numbers that a team can check on its own dashboard'
+const COMPOSER_COPY = {
+  empty: 'Type a message first.',
+  replyInFlight: 'Available when the reply finishes.',
+  notSent: 'Not sent',
+  replyFailed: 'Message saved. The reply failed.',
+  streamLost: 'Reply status unknown.',
+  sendFailedReason: 'Not enough credits to send this message.',
+  emptyFollowup: 'Type a follow-up first.',
+} as const
+
+const sseBody = (turnId: string, events: Array<[string, Record<string, unknown>]>) =>
+  'retry: 3600000\n\n' +
+  events
+    .map(([type, payload], index) => {
+      const seq = index + 1
+      const envelope = { type, turnId, seq, eventId: seq, ts: new Date(Date.UTC(2026, 0, 3, 0, 0, seq)).toISOString(), payload }
+      return `event: ${type}\nid: ${seq}\ndata: ${JSON.stringify(envelope)}\n\n`
+    })
+    .join('')
+
+const STREAM_EVENTS: Record<'generating' | 'reply-failed', Array<[string, Record<string, unknown>]>> = {
+  generating: [
+    ['turn.started', { status: 'loading_context' }],
+    ['turn.status', { status: 'generating', detail: null }],
+    ['token.delta', { delta: A11D_DRAFT_TOKENS }],
+  ],
+  'reply-failed': [
+    ['turn.started', { status: 'loading_context' }],
+    ['turn.error', { code: 'generation_failed', message: ASSISTANT_GENERATION_FAILED }],
+  ],
+}
+
+/** Opens Pricing branch over a thread whose next send follows `script`. */
+const openBranchWithTurn = async (
+  page: Page,
+  width: number,
+  script: TurnScript,
+  { loadFails = false }: { loadFails?: boolean } = {},
+) => {
+  const branchMessages = [...BRANCH_MESSAGES]
+  let sends = 0
+  const fixtures: TrpcFixtures = {
+    ...TREE_FIXTURES,
+    messagesByNode: (input) =>
+      nodeIdOf(input) === 'n-branch'
+        ? loadFails
+          ? trpcError('Network down.')
+          : branchMessages
+        : (MESSAGES_BY_NODE[nodeIdOf(input)] ?? []),
+    conversationSend: (input) => {
+      sends += 1
+      if (script === 'hold') return new Promise(() => {})
+      if (script === 'send-failed') return trpcError(COMPOSER_COPY.sendFailedReason)
+      const { text } = input as { text: string }
+      const userMessage = {
+        ...messageRow(`a1b2c3d4-0000-4000-8000-${String(50 + sends).padStart(12, '0')}`, 'n-branch', 'user', text, 10 + sends),
+        turnId: A11D_TURN_ID,
+      }
+      branchMessages.push(userMessage)
+      return { turnId: A11D_TURN_ID, status: 'processing', userMessage, assistantMessage: null, error: null }
+    },
+  }
+  await page.route('**/chat/turns/*/stream', (route) => {
+    const origin = route.request().headers()['origin'] ?? new URL(route.request().url()).origin
+    const headers = {
+      'access-control-allow-origin': origin,
+      'access-control-allow-credentials': 'true',
+      'cache-control': 'no-cache',
+    }
+    if (script === 'stream-lost') {
+      return route.fulfill({ status: 500, headers: { ...headers, 'content-type': 'text/plain' }, body: 'lost' })
+    }
+    const events = script === 'reply-failed' ? STREAM_EVENTS['reply-failed'] : STREAM_EVENTS.generating
+    return route.fulfill({
+      status: 200,
+      headers: { ...headers, 'content-type': 'text/event-stream' },
+      body: sseBody(A11D_TURN_ID, events),
+    })
+  })
+  await mockAuthenticated(page, { workspaces: POPULATED, fixtures })
+  await page.setViewportSize({ width, height: 900 })
+  await page.goto(PATHS.root)
+  await page.waitForLoadState('networkidle')
+  await page.getByRole('tree', { name: 'Discussion tree' }).getByRole('button', { name: 'Open Pricing branch' }).click()
+  const panel = page.getByRole('complementary', { name: 'Conversation' })
+  await expect(panel.getByRole('group', { name: 'Branch provenance' })).toBeVisible()
+  const composer = panel.getByRole('textbox', { name: 'Message' })
+  const send = panel.getByRole('button', { name: 'Send', exact: true })
+  return { panel, composer, send, sends: () => sends }
+}
+
+/** A visible paragraph in the panel showing `text` (the status line, a note, a caption); never a live region. */
+const panelText = (panel: ReturnType<Page['getByRole']>, text: string | RegExp) =>
+  panel.locator('p, span', { hasText: text }).filter({ visible: true }).first()
+
+/**
+ * WCAG 1.4.3 for a caption, measured in the page: the text colour against the
+ * first opaque background behind it, translucent layers composited, element
+ * opacity applied. ADR-0004 leaves contrast to the browser (jsdom has no
+ * computed colour); this is where A11d's new captions are checked.
+ */
+const contrastOf = (locator: ReturnType<Page['getByRole']>) =>
+  locator.evaluate((element) => {
+    type Rgba = { r: number; g: number; b: number; a: number }
+    const parse = (value: string): Rgba => {
+      const rgb = value.match(/^rgba?\(([^)]+)\)$/)
+      if (rgb) {
+        const [r, g, b, a = 1] = rgb[1].split(/[\s,/]+/).filter(Boolean).map(Number)
+        return { r, g, b, a }
+      }
+      const srgb = value.match(/^color\(srgb ([^)]+)\)$/)
+      if (srgb) {
+        const [r, g, b, a = 1] = srgb[1].split(/[\s/]+/).filter(Boolean).map(Number)
+        return { r: r * 255, g: g * 255, b: b * 255, a }
+      }
+      throw new Error(`unparsed colour: ${value}`)
+    }
+    const over = (top: Rgba, under: Rgba): Rgba => ({
+      r: top.r * top.a + under.r * (1 - top.a),
+      g: top.g * top.a + under.g * (1 - top.a),
+      b: top.b * top.a + under.b * (1 - top.a),
+      a: 1,
+    })
+    const layers: Rgba[] = []
+    let opacity = 1
+    for (let node: Element | null = element; node; node = node.parentElement) {
+      const style = getComputedStyle(node)
+      opacity *= Number(style.opacity)
+      const bg = parse(style.backgroundColor)
+      if (bg.a > 0) layers.push(bg)
+      if (bg.a >= 1) break
+    }
+    let background: Rgba = { r: 255, g: 255, b: 255, a: 1 }
+    for (const layer of layers.reverse()) background = over(layer, background)
+    const fg = parse(getComputedStyle(element).color)
+    const text = over({ ...fg, a: fg.a * opacity }, background)
+    const luminance = ({ r, g, b }: Rgba) => {
+      const channel = (c: number) => {
+        const v = c / 255
+        return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4
+      }
+      return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
+    }
+    const [light, dark] = [luminance(text), luminance(background)].sort((x, y) => y - x)
+    return Math.round(((light + 0.05) / (dark + 0.05)) * 100) / 100
+  })
+
+const expectContrast = async (locator: ReturnType<Page['getByRole']>, label: string) => {
+  await expect(locator, `${label} is on screen`).toBeVisible()
+  const ratio = await contrastOf(locator)
+  test.info().annotations.push({ type: 'contrast', description: `${label}: ${ratio}:1` })
+  expect(ratio, `${label} contrast (WCAG 1.4.3, 4.5:1)`).toBeGreaterThanOrEqual(4.5)
+}
+
+/** Shrinks the docked panel with its separator's arrow keys to at most `target` px (or widens it to at least `target`). */
+const resizePanelTo = async (page: Page, target: number) => {
+  const separator = page.getByRole('separator', { name: 'Resize conversation panel' })
+  await separator.focus()
+  const now = async () => Number(await separator.getAttribute('aria-valuenow'))
+  if ((await now()) > target) {
+    for (let tries = 0; tries < 60 && (await now()) > target; tries += 1) await page.keyboard.press('ArrowRight')
+  } else {
+    for (let tries = 0; tries < 60 && (await now()) < target; tries += 1) await page.keyboard.press('ArrowLeft')
+  }
+  return now()
+}
+
+test.describe('reflow contract (ADR-0004) — conversation (A11d)', () => {
+  test('a menu opened at 1440, shrunk to 390 and grown back follows the list: no pinned width (P5.3)', async ({
+    page,
+  }) => {
+    const { panel } = await openMergeableBranch(page, 1440)
+    await panel.getByRole('button', { name: 'Branch from this reply', exact: true }).click()
+    const wide = await expectMenuInList(page, '1440')
+
+    await page.setViewportSize({ width: 390, height: 900 })
+    // The panel is clamped to the frame a render after the resize; the menu follows it.
+    await expect.poll(async () => (await menuInList(page)).width, { message: '1440 → 390' }).toBeLessThan(wide.width)
+    await expectMenuInList(page, '1440 → 390')
+    await expectNoShellOverflowWithMenu(page, 'follow-up menu, 1440 → 390')
+    // A mouse release inside the menu while its edge is near the window's: the
+    // old clamp pinned an inline px width here (307px), which stayed on growing back.
+    await page.getByPlaceholder('Ask a follow-up question to explore this further…').click()
+    await expectMenuInList(page, '390, after a mouse-up in the menu')
+
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await expect.poll(async () => (await menuInList(page)).width, { message: 'grown back to 1440' }).toBe(wide.width)
+    await expectMenuInList(page, '390 → 1440')
+    await expectNoShellOverflowWithMenu(page, 'follow-up menu, 1440 → 390 → 1440')
+  })
+
+  // C4, C5, C6, C7 and C13 at every width, xs and 200% included: no page or
+  // region overflow, the composer's controls at least 24×24, and the state's
+  // own text on screen. Evidence screenshots at 1440, 768 and 390.
+  const STATE_CASES: Array<{ script: TurnScript; state: string; shot: string }> = [
+    { script: 'hold', state: 'C4 sending (held)', shot: 'a11d-c4-sending' },
+    { script: 'generating', state: 'C5 generating', shot: 'a11d-c5-generating' },
+    { script: 'send-failed', state: 'C6 send failed', shot: 'a11d-c6-not-sent' },
+    { script: 'reply-failed', state: 'C7 reply failed', shot: 'a11d-c7-reply-failed' },
+    { script: 'stream-lost', state: 'C13 stream lost', shot: 'a11d-c13-stream-lost' },
+  ]
+  for (const { script, state, shot } of STATE_CASES) {
+    for (const { name, width } of ALL_WIDTHS) {
+      test(`${state} at ${name} (${width}px)`, async ({ page }) => {
+        const { panel, composer, send } = await openBranchWithTurn(page, width, script)
+        await composer.fill(A11D_QUESTION)
+        await composer.press('Enter')
+
+        if (script === 'hold') {
+          await expect(send).toHaveAttribute('aria-busy', 'true')
+          await expect(panelText(panel, /^Sending…/)).toBeVisible()
+        } else if (script === 'generating') {
+          await expect(panelText(panel, A11D_DRAFT_TOKENS)).toBeVisible()
+          await expect(send).toHaveAttribute('aria-disabled', 'true')
+          // Review F13 (1): Merge and Send wait for the same reply; the reason shows once.
+          await expect(panel.getByText(COMPOSER_COPY.replyInFlight, { exact: true }).filter({ visible: true })).toHaveCount(1)
+          // Review F13 (3): the stage line ends in the ellipsis character.
+          await expect(panelText(panel, /^Generating response… \(\d+s\)$/)).toBeVisible()
+        } else if (script === 'send-failed') {
+          await expect(panelText(panel, COMPOSER_COPY.notSent)).toBeVisible()
+          await expectTargetSize(panel.getByRole('button', { name: 'Retry', exact: true }), `Retry (${state}) at ${width}px`)
+          await expectTargetSize(panel.getByRole('button', { name: 'Dismiss', exact: true }), `Dismiss (${state}) at ${width}px`)
+        } else if (script === 'reply-failed') {
+          await expect(panelText(panel, COMPOSER_COPY.replyFailed)).toBeVisible()
+        } else {
+          await expect(panelText(panel, COMPOSER_COPY.streamLost)).toBeVisible()
+        }
+        await expectTargetSize(send, `Send (${state}) at ${width}px`)
+        await expectNoShellOverflow(page, `${state} ${width}px`)
+        await evidenceScreenshot(page, width, shot)
+      })
+    }
+  }
+
+  // The follow-up menu in the real panel, at every width: inside the message
+  // list, no overflow (its chip row scrolls sideways by design), its close and
+  // chips at least 24×24, and M1's reason shown with an empty follow-up.
+  for (const { name, width } of ALL_WIDTHS) {
+    test(`follow-up menu open (M1) at ${name} (${width}px)`, async ({ page }) => {
+      const { panel } = await openMergeableBranch(page, width)
+      await panel.getByRole('button', { name: 'Branch from this reply', exact: true }).click()
+      await expectMenuInList(page, `${width}px`)
+      const branch = page.getByRole('button', { name: 'Branch', exact: true })
+      await expect(branch).toHaveAttribute('aria-disabled', 'true')
+      await expect(page.getByText(COMPOSER_COPY.emptyFollowup)).toBeVisible()
+      // Review F13 (2): the composer's empty-box line does not stack under the menu's.
+      await expect(panel.getByText(COMPOSER_COPY.empty, { exact: true })).toBeHidden()
+
+      await expectTargetSize(page.getByRole('button', { name: 'Close selection menu' }), `menu close at ${width}px`)
+      const chips = followupMenu(page).getByRole('button', { name: /\?$/ })
+      for (let index = 0; index < (await chips.count()); index += 1) {
+        const chip = chips.nth(index)
+        // A chip scrolled out of the row is still a 24px-tall target; its width is measured where it shows.
+        const box = await chip.boundingBox()
+        expect(box?.height ?? 0, `chip ${index + 1} height at ${width}px`).toBeGreaterThanOrEqual(24)
+        expect(box?.width ?? 0, `chip ${index + 1} width at ${width}px`).toBeGreaterThanOrEqual(24)
+      }
+      // Branch's own markup is A11e's: measured and recorded, not asserted here.
+      const branchBox = await branch.boundingBox()
+      test.info().annotations.push({
+        type: 'measured',
+        description: `menu Branch at ${width}px: ${Math.round(branchBox?.width ?? 0)}×${Math.round(branchBox?.height ?? 0)}`,
+      })
+      await expectNoShellOverflowWithMenu(page, `follow-up menu open ${width}px`)
+      await evidenceScreenshot(page, width, 'a11d-followup-menu')
+
+      // Closed, the composer's line is back under the empty box.
+      await page.getByRole('button', { name: 'Close selection menu' }).click()
+      await expect(panel.getByText(COMPOSER_COPY.empty, { exact: true })).toBeVisible()
+    })
+  }
+
+  test('focus after a send from Send returns to the box, never the page; a refused Send keeps focus (H4)', async ({
+    page,
+  }) => {
+    const { panel, composer, send } = await openBranchWithTurn(page, 1440, 'hold')
+    await composer.fill(A11D_QUESTION)
+    await composer.focus()
+    await page.keyboard.press('Tab')
+    await expect(send).toBeFocused()
+
+    await page.keyboard.press('Enter')
+
+    await expect(send).toHaveAttribute('aria-busy', 'true')
+    await expect(composer).toBeFocused()
+    expect(await page.evaluate(() => document.activeElement === document.body)).toBe(false)
+
+    // C4: Send is busy, still focusable; activating it refuses and focus stays on it.
+    await composer.fill('A second question')
+    await page.keyboard.press('Tab')
+    await expect(send).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(send).toBeFocused()
+    await expect(panel.getByRole('alert', { name: 'Conversation alerts' })).toHaveText(COMPOSER_COPY.replyInFlight)
+    await expect(composer).toHaveValue('A second question')
+
+    // C2: an empty box; Send says why and keeps focus when activated (never natively disabled).
+    await composer.fill('')
+    await page.keyboard.press('Tab')
+    await expect(send).toBeFocused()
+    await page.keyboard.press('Space')
+    await expect(send).toBeFocused()
+  })
+
+  test('target sizes: the reply and inherited controls, Send, the load Retry (24×24)', async ({ page }) => {
+    test.setTimeout(90_000)
+    for (const width of [390, 1440]) {
+      const { panel, send } = await openBranchWithTurn(page, width, 'generating')
+      await expectTargetSize(panel.getByRole('button', { name: 'Branch from this reply', exact: true }), `Branch from this reply at ${width}px`)
+      await expectTargetSize(panel.getByRole('button', { name: /^Inherited history/ }), `inherited toggle at ${width}px`)
+      await expectTargetSize(send, `Send (C2) at ${width}px`)
+      await page.unrouteAll({ behavior: 'ignoreErrors' })
+
+      const failed = await openBranchWithTurn(page, width, 'generating', { loadFails: true })
+      // The client retries a failed query (with back-off) before it shows the failure.
+      await expect(panelText(failed.panel, /^Failed to load messages:/)).toBeVisible({ timeout: 20_000 })
+      await expectTargetSize(failed.panel.getByRole('button', { name: 'Retry', exact: true }), `load Retry at ${width}px`)
+      await expectNoShellOverflow(page, `load failed (C1) ${width}px`)
+      await evidenceScreenshot(page, width, 'a11d-c1-load-failed')
+      await page.unrouteAll({ behavior: 'ignoreErrors' })
+    }
+  })
+
+  test('contrast: the new captions and notes clear 4.5:1 (WCAG 1.4.3)', async ({ page }) => {
+    test.setTimeout(90_000)
+    const idle = await openBranchWithTurn(page, 1440, 'reply-failed')
+    await expectContrast(panelText(idle.panel, /^Branched from “/), 'branch-point row')
+    await expectContrast(idle.panel.getByRole('button', { name: /^Inherited history/ }), 'inherited-history toggle')
+    await expectContrast(panelText(idle.panel, 'Start from the value a team gets'), 'inherited reply text')
+    await expectContrast(panelText(idle.panel, COMPOSER_COPY.empty), "Send's reason (C2)")
+    // Hidden until hover on every reply (r1-20): measured revealed, under the pointer.
+    const replyControl = idle.panel.getByRole('button', { name: 'Branch from this reply', exact: true })
+    await replyControl.hover()
+    await expect(replyControl).toHaveCSS('opacity', '1')
+    await expectContrast(replyControl, 'Branch from this reply')
+
+    await idle.composer.fill(A11D_QUESTION)
+    await idle.composer.press('Enter')
+    await expectContrast(panelText(idle.panel, COMPOSER_COPY.replyFailed), 'reply-failed note (C7)')
+
+    await idle.panel.getByRole('button', { name: 'Branch from this reply', exact: true }).click()
+    await expectContrast(page.getByText(COMPOSER_COPY.emptyFollowup), "menu Branch's reason (M1)")
+    await expectContrast(followupMenu(page).getByRole('button', { name: /\?$/ }).first(), 'suggestion chip')
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+
+    const failed = await openBranchWithTurn(page, 1440, 'send-failed')
+    await failed.composer.fill(A11D_QUESTION)
+    await failed.composer.press('Enter')
+    await expectContrast(panelText(failed.panel, COMPOSER_COPY.notSent), '"Not sent" (C6)')
+    await expectContrast(panelText(failed.panel, /^Couldn't send/), 'status line (C6)')
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+
+    const held = await openBranchWithTurn(page, 1440, 'hold')
+    await held.composer.fill(A11D_QUESTION)
+    await held.composer.press('Enter')
+    await expectContrast(panelText(held.panel, /^Sending…/), 'status line (C4)')
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+
+    const lost = await openBranchWithTurn(page, 1440, 'stream-lost')
+    await lost.composer.fill(A11D_QUESTION)
+    await lost.composer.press('Enter')
+    await expectContrast(panelText(lost.panel, COMPOSER_COPY.streamLost), 'status line (C13)')
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+
+    const loadFailed = await openBranchWithTurn(page, 1440, 'hold', { loadFails: true })
+    await expect(panelText(loadFailed.panel, /^Failed to load messages:/)).toBeVisible({ timeout: 20_000 })
+    await expectContrast(panelText(loadFailed.panel, /^Failed to load messages:/), 'load failure (C1)')
+  })
+
+  // Review F4: the threshold must not remove the conclusion from the default
+  // layout (A11a showed it there). The default 560px docked panel's header
+  // content box is about 527px, so it clears 32rem (512px).
+  test('header: the conclusion shows in the default docked panel at 1440', async ({ page }) => {
+    const { panel } = await openMergeableBranch(page, 1440)
+    const panelWidth = (await panel.boundingBox())?.width ?? 0
+    expect(panelWidth, 'default docked width').toBeGreaterThanOrEqual(550)
+    expect(panelWidth, 'default docked width').toBeLessThanOrEqual(570)
+    const conclusion = panel.locator('header').locator('p[title]')
+    await expect(conclusion, 'conclusion at the default docked width').toBeVisible()
+    await expectNoShellOverflow(page, 'header at the default docked width')
+  })
+
+  // Walk W1: a whole-reply branch takes the reply's opening words as its topic,
+  // so most branch topics are long. Beside Merge (or Generating…, or Cancel
+  // merge) and Close, the long topic once left the conclusion 0px wide:
+  // invisible, yet still read by a screen reader. Whenever it shows, both it
+  // and the topic keep a readable width.
+  test('header: a long branch topic leaves the conclusion a usable width beside the merge controls at 1440', async ({
+    page,
+  }) => {
+    const LONG_TOPIC = 'Starting now can work if you keep the first release small and protect the time to make it'
+    const backend = createMergeFixtures()
+    const nodesByWorkspace = backend.fixtures.nodesByWorkspace
+    backend.fixtures.nodesByWorkspace = (input) =>
+      (nodesByWorkspace(input) as Array<{ id: string; title: string }>).map((node) =>
+        node.id === 'n-branch' ? { ...node, title: LONG_TOPIC } : node,
+      )
+    await mockAuthenticated(page, { workspaces: POPULATED, fixtures: backend.fixtures })
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto(PATHS.root)
+    await page.waitForLoadState('networkidle')
+    const tree = page.getByRole('tree', { name: 'Discussion tree' })
+    await tree.getByRole('button', { name: `Open ${LONG_TOPIC}` }).click()
+    const panel = page.getByRole('complementary', { name: 'Conversation' })
+    await expect(panel.getByRole('group', { name: 'Branch provenance' })).toBeVisible()
+    const header = panel.locator('header')
+    const topic = header.getByRole('heading', { level: 2, name: LONG_TOPIC })
+    const conclusion = header.locator('p[title]')
+
+    const expectBothReadable = async (state: string) => {
+      await expect(conclusion, `conclusion beside ${state}`).toBeVisible()
+      const conclusionWidth = (await conclusion.boundingBox())?.width ?? 0
+      const topicWidth = (await topic.boundingBox())?.width ?? 0
+      expect(conclusionWidth, `conclusion width beside ${state}`).toBeGreaterThanOrEqual(120)
+      expect(topicWidth, `topic width beside ${state}`).toBeGreaterThanOrEqual(120)
+      await expectNoShellOverflow(page, `header beside ${state}`)
+    }
+
+    const merge = panel.getByRole('button', MERGE_BUTTON)
+    await expect(merge).toHaveText('Merge')
+    await expectBothReadable('Merge')
+
+    const release = backend.hold('initiateNodeMerge')
+    await merge.click()
+    await expect(merge).toHaveText('Generating…')
+    await expectBothReadable('Generating…')
+
+    release()
+    await expect(panel.getByRole('button', CANCEL_MERGE_BUTTON)).toBeVisible()
+    await expectBothReadable('Cancel merge')
+  })
+
+  // R1-7: the conclusion shows only when the header is at least 32rem wide,
+  // whatever the viewport. At lg, docked at ~400px and at 300px, it is hidden
+  // and the topic is never narrower than it; fullscreen at lg shows it.
+  test('header: the conclusion follows the header width, not the viewport (docked 400 and 300 at lg)', async ({
+    page,
+  }) => {
+    const { panel } = await openMergeableBranch(page, LG)
+    const header = panel.locator('header')
+    const topic = header.getByRole('heading', { level: 2 })
+    const conclusion = header.locator('p[title]')
+    for (const target of [400, 300]) {
+      const width = await resizePanelTo(page, target)
+      expect(width, `docked width for ${target}`).toBeLessThanOrEqual(target)
+      await expect(conclusion, `conclusion at a ${width}px docked panel`).toBeHidden()
+      const topicBox = await topic.boundingBox()
+      const conclusionWidth = (await conclusion.boundingBox())?.width ?? 0
+      expect(topicBox?.width ?? 0, `topic box at ${width}px`).toBeGreaterThanOrEqual(conclusionWidth)
+      await expectNoShellOverflow(page, `header at a ${width}px docked panel`)
+    }
+    await panel.getByRole('button', { name: 'Toggle fullscreen conversation panel' }).click()
+    await expect(conclusion, 'conclusion in a fullscreen panel at lg').toBeVisible()
+  })
+})
+
 test.describe('reflow contract (ADR-0004) — guided first run (A09)', () => {
   for (const { name, width } of ALL_WIDTHS) {
     test(`welcome (W0) at ${name} (${width}px)`, async ({ page }) => {
@@ -1932,6 +2455,141 @@ test.describe('reflow contract (ADR-0004) — guided first run (A09)', () => {
   }
 })
 
+/**
+ * A11d, A09 R1 item 16 (owner, 2026-10-04) and r1-20 (owner, 2026-10-06):
+ * one "Branch from this reply" per reply, hidden until hover on every reply,
+ * the last one too; hover or keyboard focus within the reply reveals it.
+ * Hidden by opacity only, so the control keeps its name, its box and its
+ * place in the Tab order. A device with a touchscreen always shows it. The
+ * guided example's root has two replies, so it is the case under test.
+ */
+test.describe('"Branch from this reply" reveal (A11d; A09 R1 item 16)', () => {
+  for (const width of [1440, 390]) {
+    test(`one control per reply; hover and Tab reveal each reply's, the last one's too, at ${width}px`, async ({ page }) => {
+      const { panel } = await openGuidedExample(page, width, 1)
+      // The guide's way back opens the root, as step 1's own case does.
+      await guideRegionOf(page).getByRole('button', { name: GUIDE_ACTION_LABELS['open-main-topic'], exact: true }).click()
+      await expect(panel.getByRole('heading', { name: GUIDED_ROOT_TITLE })).toBeVisible()
+      const branchName = { name: PRODUCT_LABELS.BRANCH_FROM_REPLY, exact: true } as const
+
+      // One control per reply, under the A09 name the guide and the journey use.
+      const rows = panel.locator('[data-reply-id]')
+      await expect(rows).toHaveCount(2)
+      for (const row of await rows.all()) {
+        await expect(row.getByRole('button')).toHaveCount(1)
+        await expect(row.getByRole('button', branchName)).toHaveCount(1)
+      }
+      const [earlierRow, lastRow] = [rows.first(), rows.last()]
+      const earlier = earlierRow.getByRole('button', branchName)
+      // A09's locator (the guide's step 1 and the journey): the last control by name is the last reply's.
+      const last = panel.getByRole('button', branchName).last()
+      expect(await last.evaluate((el) => el.closest('[data-reply-id]')?.getAttribute('data-reply-id'))).toBe(
+        await lastRow.getAttribute('data-reply-id'),
+      )
+
+      // At rest, the pointer off the replies: neither control shows, the last one included.
+      await panel.getByRole('heading', { name: GUIDED_ROOT_TITLE }).hover()
+      await expect(earlier).toHaveCSS('opacity', '0')
+      await expect(last).toHaveCSS('opacity', '0')
+      // Hidden by opacity only: still laid out, a 24×24 target, and in the accessibility tree.
+      for (const control of [earlier, last]) {
+        await expect(control).toBeVisible()
+        await expectTargetSize(control, `hidden Branch from this reply at ${width}px`)
+      }
+
+      // Hover reveals each reply's own; moving away hides it again.
+      await lastRow.locator('p').first().hover()
+      await expect(last).toHaveCSS('opacity', '1')
+      await expect(earlier).toHaveCSS('opacity', '0')
+      await expectContrast(last, `revealed last Branch from this reply at ${width}px`)
+      await earlierRow.locator('p').first().hover()
+      await expect(earlier).toHaveCSS('opacity', '1')
+      await expect(last).toHaveCSS('opacity', '0')
+      await expectContrast(earlier, `revealed Branch from this reply at ${width}px`)
+      await panel.getByRole('heading', { name: GUIDED_ROOT_TITLE }).hover()
+      await expect(earlier).toHaveCSS('opacity', '0')
+
+      // Tab reveals each, with the focus ring: from the box, walk back by keyboard to the last, then the earlier.
+      await panel.getByRole('textbox', { name: 'Message' }).focus()
+      for (const control of [last, earlier]) {
+        for (let presses = 0; presses < 12; presses += 1) {
+          if (await control.evaluate((el) => el === document.activeElement)) break
+          await page.keyboard.press('Shift+Tab')
+        }
+        await expect(control).toBeFocused()
+        await expect(control).toHaveCSS('opacity', '1')
+        expect(await control.evaluate((el) => getComputedStyle(el).boxShadow), 'focus ring').not.toBe('none')
+      }
+      await evidenceScreenshot(page, width, 'a11d-branch-reveal-focus')
+
+      // Enter on the revealed control opens the follow-up menu.
+      await page.keyboard.press('Enter')
+      await expect(page.getByRole('button', { name: 'Close selection menu' })).toBeVisible()
+    })
+  }
+
+  // A hybrid device: the primary pointer hovers (a trackpad), the screen is
+  // touch (walk W2, review F16-1); `hover: none` misses it. Chromium cannot
+  // emulate that pair (`hasTouch` makes the primary pointer coarse too, and
+  // CDP's media emulation ignores `any-pointer`), so the page's own
+  // `(any-pointer: coarse)` rules are applied as if the query matched.
+  test('a device with a touchscreen beside a hovering pointer shows every control at 1440px', async ({ page }) => {
+    const { panel } = await openGuidedExample(page, 1440, 1)
+    await guideRegionOf(page).getByRole('button', { name: GUIDE_ACTION_LABELS['open-main-topic'], exact: true }).click()
+    await expect(panel.getByRole('heading', { name: GUIDED_ROOT_TITLE })).toBeVisible()
+    await panel.getByRole('heading', { name: GUIDED_ROOT_TITLE }).hover()
+    const controls = panel.getByRole('button', { name: PRODUCT_LABELS.BRANCH_FROM_REPLY, exact: true })
+    await expect(controls).toHaveCount(2)
+    for (const control of await controls.all()) await expect(control).toHaveCSS('opacity', '0')
+
+    const applied = await page.evaluate(() => {
+      const rules: string[] = []
+      const collect = (list: CSSRuleList) => {
+        for (const rule of Array.from(list)) {
+          if (rule instanceof CSSMediaRule && /any-pointer:\s*coarse/.test(rule.conditionText)) {
+            const inner = Array.from(rule.cssRules).map((nested) => nested.cssText).join('\n')
+            const parent = rule.parentRule
+            rules.push(parent instanceof CSSStyleRule ? `${parent.selectorText} { ${inner} }` : inner)
+          } else if ('cssRules' in rule) {
+            collect((rule as CSSGroupingRule).cssRules)
+          }
+        }
+      }
+      for (const sheet of Array.from(document.styleSheets)) collect(sheet.cssRules)
+      const style = document.createElement('style')
+      style.textContent = rules.join('\n')
+      document.head.append(style)
+      return rules.length
+    })
+    expect(applied, 'the page has (any-pointer: coarse) rules').toBeGreaterThan(0)
+    for (const control of await controls.all()) await expect(control).toHaveCSS('opacity', '1')
+  })
+
+  // Nothing on a touch screen can hover, so there every reply shows its control.
+  test.describe('on a touch device (hover: none)', () => {
+    test.use({
+      hasTouch: true,
+      isMobile: true,
+      userAgent:
+        'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0 Mobile Safari/537.36',
+    })
+
+    test('every reply, the last one too, shows its control at 390px, and a tap on an earlier one opens the menu', async ({ page }) => {
+      const { panel } = await openGuidedExample(page, 390, 1)
+      expect(await page.evaluate(() => matchMedia('(hover: none)').matches), 'the device reports no hover').toBe(true)
+      await guideRegionOf(page).getByRole('button', { name: GUIDE_ACTION_LABELS['open-main-topic'], exact: true }).click()
+      await expect(panel.getByRole('heading', { name: GUIDED_ROOT_TITLE })).toBeVisible()
+
+      const controls = panel.getByRole('button', { name: PRODUCT_LABELS.BRANCH_FROM_REPLY, exact: true })
+      await expect(controls).toHaveCount(2)
+      for (const control of await controls.all()) await expect(control).toHaveCSS('opacity', '1')
+
+      await controls.first().tap()
+      await expect(page.getByRole('button', { name: 'Close selection menu' })).toBeVisible()
+    })
+  })
+})
+
 test.describe('section deep-links (A06) — scroll and focus, across routes', () => {
   test('a section link on /login lands on /, scrolls to the section and focuses it', async ({
     page,
@@ -2050,6 +2708,29 @@ test.describe('reflow harness self-check (ADR-0004) — these must be able to fa
     ).toContain('aside[Conversation]')
 
     await page.evaluate(() => document.getElementById('__seeded_open_node')?.remove())
+    expect(await shellRegionOverflow(page)).toEqual([])
+  })
+
+  // A11d: the conversation cases' overflow check can see a composer that does not wrap.
+  test('a seeded wide element in the composer is detected as overflow at 390', async ({ page }) => {
+    const { composer } = await openBranchWithTurn(page, 390, 'hold')
+    expect(await shellRegionOverflow(page)).toEqual([])
+
+    await composer.evaluate((el) => {
+      const seed = document.createElement('div')
+      seed.id = '__seeded_composer'
+      seed.style.width = '1200px'
+      seed.style.height = '10px'
+      seed.style.flexShrink = '0'
+      el.closest('form')?.appendChild(seed)
+    })
+
+    expect(
+      (await shellRegionOverflow(page)).join(' '),
+      'harness failed to detect a 1200px element inside the composer at 390px',
+    ).toContain('aside[Conversation]')
+
+    await page.evaluate(() => document.getElementById('__seeded_composer')?.remove())
     expect(await shellRegionOverflow(page)).toEqual([])
   })
 

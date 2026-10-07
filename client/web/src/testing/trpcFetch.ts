@@ -37,6 +37,7 @@ export const trpcFetch = (handlers: Handlers, calls: string[] = []): typeof fetc
           return { result: { data: handler ? await handler(inputValue) : [] } }
         } catch (e) {
           const message = e instanceof Error ? e.message : String(e)
+          if ((e as { trpcCode?: string }).trpcCode === 'CONFLICT') return { error: { message, code: -32009, data: { code: 'CONFLICT', httpStatus: 409, path: procedure } } }
           if ((e as { trpcCode?: string }).trpcCode === 'UNAUTHORIZED') {
             return { error: { message, code: -32001, data: { code: 'UNAUTHORIZED', httpStatus: 401, path: procedure } } }
           }
