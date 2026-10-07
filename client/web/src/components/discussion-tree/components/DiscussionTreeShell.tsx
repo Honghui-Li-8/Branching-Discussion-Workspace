@@ -5,13 +5,6 @@ type DiscussionTreeShellProps = {
   workspaceTitle: string
   /** Below `lg` (A12a): the region bar carries the heading, and no minimum height applies. */
   isNarrow: boolean
-  /**
-   * A13 stage 2 (A12a impl review L3): whether the tree region is on screen.
-   * The section is a named region only then; in the list or conversation state
-   * at narrow its only own content is the tree's status region, and a name
-   * would list an empty landmark.
-   */
-  isTreeShown: boolean
   children: ReactNode
 }
 
@@ -22,7 +15,7 @@ type DiscussionTreeShellProps = {
  * heading for assistive tech at `lg` and above; sighted users read it from the
  * selected row in the sidebar.
  */
-export const DiscussionTreeShell = ({ workspaceTitle, isNarrow, isTreeShown, children }: DiscussionTreeShellProps) => {
+export const DiscussionTreeShell = ({ workspaceTitle, isNarrow, children }: DiscussionTreeShellProps) => {
   return (
     // Never inert (A12a spec §3): it holds the tree-level status region, which
     // must be spoken whichever region is on screen.
@@ -33,8 +26,9 @@ export const DiscussionTreeShell = ({ workspaceTitle, isNarrow, isTreeShown, chi
         // fills the screen: a short viewport must not push content out of it.
         isNarrow ? 'min-h-0' : 'min-h-96 lg:min-h-0',
       )}
-      aria-label={isTreeShown ? 'Discussion tree view' : undefined}
-      // The tree view's box, for layout checks that do not depend on its name.
+      // Unnamed, so not a landmark (A13 review M1): it holds the conversation
+      // panel too, and the tree region inside it is the named one. Found by
+      // this data hook for layout checks.
       data-tree-view=""
     >
       {/* At narrow the region bar shows the workspace name as the page's `h1`. */}

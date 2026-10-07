@@ -14,6 +14,13 @@ type TreeCanvasScrollAreaProps = {
    */
   regionProps?: { 'data-region': string; inert: boolean }
   hidden?: boolean
+  /**
+   * A13 stage 2 (review M1): the tree region's landmark name. This box, not the
+   * tree view's section, is the landmark: it holds the tree alone, so at wide
+   * the conversation panel is its sibling in `main`, not nested in it. Named
+   * only while shown, so a hidden region never lists an empty landmark.
+   */
+  label?: string
   children: ReactNode
 }
 
@@ -29,14 +36,19 @@ export const TreeCanvasScrollArea = ({
   overlay,
   regionProps,
   hidden = false,
+  label,
   children,
 }: TreeCanvasScrollAreaProps) => {
   return (
-    <div {...regionProps} className={cn('relative flex min-h-0 min-w-0 flex-1 overflow-hidden', hidden && REGION_HIDDEN_CLASS)}>
+    <section
+      {...regionProps}
+      aria-label={hidden ? undefined : label}
+      className={cn('relative flex min-h-0 min-w-0 flex-1 overflow-hidden', hidden && REGION_HIDDEN_CLASS)}
+    >
       <div ref={scrollAreaRef} className="isolate h-full min-h-0 min-w-0 flex-1 overflow-auto">
         {children}
       </div>
       {overlay}
-    </div>
+    </section>
   )
 }

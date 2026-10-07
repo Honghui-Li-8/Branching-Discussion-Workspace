@@ -181,7 +181,6 @@ const scrollConversationToEnd = async (page: Page) => {
   expect(scrolled, 'the message list should overflow and scroll at this width').toBe(true)
 }
 
-
 // A13 stage 2 (slice 5): the opt-in browser audit of each case's final state at
 // 390 and 1440. Returns at once unless A13_BROWSER_AXE=1; asserts nothing.
 test.afterEach(auditAfterEach)
@@ -1747,13 +1746,14 @@ const contrastOf = (locator: ReturnType<Page['getByRole']>) =>
       return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
     }
     const [light, dark] = [luminance(text), luminance(background)].sort((x, y) => y - x)
-    return Math.round(((light + 0.05) / (dark + 0.05)) * 100) / 100
+    // Unrounded (review L7): 4.495:1 must not pass a 4.5:1 bar; the annotation rounds.
+    return (light + 0.05) / (dark + 0.05)
   })
 
 const expectContrast = async (locator: ReturnType<Page['getByRole']>, label: string) => {
   await expect(locator, `${label} is on screen`).toBeVisible()
   const ratio = await contrastOf(locator)
-  test.info().annotations.push({ type: 'contrast', description: `${label}: ${ratio}:1` })
+  test.info().annotations.push({ type: 'contrast', description: `${label}: ${Math.round(ratio * 100) / 100}:1` })
   expect(ratio, `${label} contrast (WCAG 1.4.3, 4.5:1)`).toBeGreaterThanOrEqual(4.5)
 }
 
@@ -3114,6 +3114,109 @@ test.describe('links in running text are underlined (A13 stage 2, A08b)', () => 
       await expect(link).toBeVisible()
       const decoration = await link.evaluate((el) => getComputedStyle(el).textDecorationLine)
       expect(decoration, `terms contact link at ${width}px`).toContain('underline')
+    })
+  }
+})
+
+/**
+ * A13 stage 2 (review M2; record B-06, B-07): keyboard focus never rests where
+ * a screen reader says nothing. The browser audit leaves two `aria-hidden-focus`
+ * classes, disposed as per-element false positives because of what Tab does:
+ * - B-06, the follow-up menu: `@floating-ui/react`'s focus guards are
+ *   `aria-hidden` and `tabindex=0` by design and pass focus on as it arrives.
+ *   The menu is not modal (A11d; its keyboard model is A11e's): Tab from its
+ *   last control closes it and lands on "Branch from this reply", Shift+Tab
+ *   from its first leaves it open and lands back in the panel. So each press is
+ *   checked until focus leaves the menu, and the first landing outside too.
+ * - B-07, the sidebar's Radix menus: while one is open, `hideOthers` hides the
+ *   shell, and the menu holds Tab and Shift+Tab, so focus stays in the menu.
+ * After every press, focus is on an element (never `body`), not a focus guard,
+ * and under no `aria-hidden` ancestor. Required, at 1440 and 390, so a library
+ * upgrade that breaks a guard's hand-off or the menu's hold fails here.
+ */
+type FocusRead = { label: string; body: boolean; guard: boolean; ariaHidden: boolean; inside: boolean }
+const readFocus = (page: Page, container: string) =>
+  page.evaluate((selector): FocusRead => {
+    const active = document.activeElement
+    const label = active
+      ? `${active.tagName.toLowerCase()} "${active.getAttribute('aria-label') ?? active.getAttribute('placeholder') ?? (active.textContent ?? '').trim().slice(0, 40)}"`
+      : 'nothing'
+    return {
+      label,
+      body: active === null || active === document.body,
+      guard: active?.matches('[data-floating-ui-focus-guard], [data-radix-focus-guard]') ?? false,
+      ariaHidden: active?.closest('[aria-hidden="true"]') != null,
+      inside: active?.closest(selector) != null,
+    }
+  }, container)
+const expectSpokenFocus = (read: FocusRead, label: string) => {
+  expect(read.body, `${label}: focus is on an element, not body (${read.label})`).toBe(false)
+  expect(read.guard, `${label}: focus does not rest on a focus guard (${read.label})`).toBe(false)
+  expect(read.ariaHidden, `${label}: focus is under no aria-hidden ancestor (${read.label})`).toBe(false)
+}
+
+test.describe('keyboard focus in open menus is never silent (A13 stage 2, review M2)', () => {
+  const PRESSES = { followup: 14, sidebar: 6 }
+  /** The follow-up menu's popup: the floating-ui portal around its close control. */
+  const FOLLOWUP = '[data-floating-ui-portal]'
+  const closeMenu = { name: 'Close selection menu' } as const
+
+  for (const width of [1440, 390]) {
+    for (const key of ['Tab', 'Shift+Tab'] as const) {
+      test(`follow-up menu (B-06), ${key} until focus leaves it, at ${width}px`, async ({ page }) => {
+        const { panel } = await openMergeableBranch(page, width)
+        await panel.getByRole('button', { name: 'Branch from this reply', exact: true }).click()
+        await expect(page.getByRole('button', closeMenu)).toBeVisible()
+        await expect(page.getByPlaceholder('Ask a follow-up question to explore this further…')).toBeFocused()
+        await expect(page.locator(`${FOLLOWUP} [data-floating-ui-focus-guard]`).first(), 'the guards are rendered').toBeAttached()
+
+        const trail: string[] = []
+        let left: FocusRead | null = null
+        for (let press = 1; press <= PRESSES.followup && !left; press += 1) {
+          await page.keyboard.press(key)
+          const read = await readFocus(page, FOLLOWUP)
+          trail.push(read.label)
+          expectSpokenFocus(read, `${key} ×${press} at ${width}px`)
+          if (!read.inside) left = read
+        }
+        test.info().annotations.push({ type: 'focus trail', description: `${key} at ${width}px: ${trail.join(' → ')}` })
+        expect(left, `${key} leaves the non-modal menu within ${PRESSES.followup} presses`).not.toBeNull()
+        if (key === 'Tab') {
+          // The end guard's hand-off: back to the control that opened the menu, which closes.
+          await expect(panel.getByRole('button', { name: 'Branch from this reply', exact: true })).toBeFocused()
+          await expect(page.getByRole('button', closeMenu)).toHaveCount(0)
+        } else {
+          // The start guard's hand-off: the previous control in the panel.
+          expect(await panel.evaluate((element) => element.contains(document.activeElement)), 'Shift+Tab lands in the panel').toBe(true)
+        }
+      })
+    }
+
+    test(`sidebar menus (B-07): Tab and Shift+Tab stay in the open menu at ${width}px`, async ({ page }) => {
+      await mockAuthenticated(page, { workspaces: POPULATED, fixtures: TREE_FIXTURES })
+      await page.setViewportSize({ width, height: 900 })
+      await page.goto(PATHS.root)
+      await page.waitForLoadState('networkidle')
+      const menus = [
+        { label: 'row actions menu', trigger: page.getByRole('button', { name: `Actions for ${POPULATED[0].title}`, exact: true }) },
+        { label: 'account menu', trigger: page.getByRole('button', { name: 'E2E reviewer, account menu' }) },
+      ]
+      for (const { label, trigger } of menus) {
+        await trigger.click()
+        await expect(page.getByRole('menu')).toBeVisible()
+        for (const key of ['Tab', 'Shift+Tab'] as const) {
+          for (let press = 1; press <= PRESSES.sidebar; press += 1) {
+            await page.keyboard.press(key)
+            const read = await readFocus(page, '[role="menu"]')
+            const at = `${label}, ${key} ×${press} at ${width}px`
+            expectSpokenFocus(read, at)
+            expect(read.inside, `${at}: focus stays in the menu (${read.label})`).toBe(true)
+            await expect(page.getByRole('menu'), `${at}: the menu stays open`).toBeVisible()
+          }
+        }
+        await page.keyboard.press('Escape')
+        await expect(page.getByRole('menu')).toHaveCount(0)
+      }
     })
   }
 })

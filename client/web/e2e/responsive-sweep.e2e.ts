@@ -127,7 +127,6 @@ const SIGNED_IN_PUBLIC = [
   { row: 'P12', route: 'terms', path: PATHS.terms, heading: 'Terms' },
 ] as const
 
-
 // A13 stage 2 (slice 5): the opt-in browser audit of each case's final state at
 // 390 and 1440. Returns at once unless A13_BROWSER_AXE=1; asserts nothing.
 test.afterEach(auditAfterEach)
@@ -659,6 +658,24 @@ test.describe('responsive sweep — signed-in states', () => {
       const clip = await markMenuScroller(menu)
       test.info().annotations.push({ type: 'clip box', description: clip })
       await expectOverlayInViewport(menu, `follow-up menu at ${at}`, page.locator('[data-e2e="menu-scroller"]'), { timeout: 1500 })
+
+      // A13 browser audit B-08 (axe scrollable-region-focusable, serious): a quote
+      // that overflows its box must be reachable and scrollable by keyboard, so while
+      // it scrolls it is a named, focusable region; one that fits is no Tab stop.
+      const quote = page.locator('[data-followup-quote]')
+      const scrolls = await quote.evaluate((el) => el.scrollHeight > el.clientHeight + 1)
+      // The whole reply is quoted here: it overflows at the audited widths.
+      if (width === 390 || width === 1440) expect(scrolls, `the quote scrolls at ${at}`).toBe(true)
+      if (scrolls) {
+        await expect(quote).toHaveRole('region')
+        await expect(quote).toHaveAccessibleName('Selected text')
+        await expect(quote).toHaveAttribute('tabindex', '0')
+        await quote.focus()
+        await page.keyboard.press('PageDown')
+        await expect.poll(() => quote.evaluate((el) => el.scrollTop), { message: 'the keyboard scrolls the quote' }).toBeGreaterThan(0)
+      } else {
+        await expect(quote).not.toHaveAttribute('tabindex', /.*/)
+      }
     })
 
     if (narrow) {

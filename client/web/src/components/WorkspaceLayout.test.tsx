@@ -304,6 +304,63 @@ describe('signed-in shell layout (A10)', () => {
     await waitFor(() => expect(document.activeElement).toBe(row))
   })
 
+  describe('focus after a confirmed delete (A13 stage 2, 7b)', () => {
+    const THIRD = { id: 'w3', title: 'Pricing Research', summary: null }
+    /** A list the delete really shortens, so the deleted row unmounts as it would on the server's answer. */
+    const renderDeletable = (initial: Array<{ id: string; title: string; summary: string | null }>) => {
+      let rows = initial
+      return renderWithProviders(<WorkspaceLayout />, {
+        authStatus: 'authenticated',
+        fetchImpl: trpcFetch({
+          workspacesList: () => rows,
+          workspaceDelete: (input) => {
+            const { id } = input as { id: string }
+            rows = rows.filter((row) => row.id !== id)
+            return { id }
+          },
+        }),
+      })
+    }
+    const deleteFrom = async (title: string, via: 'menu' | 'context menu') => {
+      if (via === 'menu') {
+        const trigger = await within(sidebar()).findByRole('button', { name: `Actions for ${title}` })
+        act(() => trigger.focus())
+        fireEvent.keyDown(trigger, { key: 'Enter' })
+      } else {
+        const row = await within(sidebar()).findByRole('button', { name: rowName({ title }) })
+        act(() => row.focus())
+        fireEvent.contextMenu(row)
+      }
+      fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: /delete/i }))
+      fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Delete' }))
+      await waitFor(() => expect(within(sidebar()).queryByRole('button', { name: rowName({ title }) })).toBeNull())
+    }
+
+    it('from the actions menu, the active row: focus goes to the next row', async () => {
+      renderDeletable([...WORKSPACES, THIRD])
+      await deleteFrom(WORKSPACES[0].title, 'menu')
+      await waitFor(() =>
+        expect(document.activeElement).toBe(within(sidebar()).getByRole('button', { name: rowName(WORKSPACES[1]) })),
+      )
+    })
+
+    it('from the context menu, the last row: focus goes to the previous row', async () => {
+      renderDeletable([...WORKSPACES, THIRD])
+      await deleteFrom(THIRD.title, 'context menu')
+      await waitFor(() =>
+        expect(document.activeElement).toBe(within(sidebar()).getByRole('button', { name: rowName(WORKSPACES[1]) })),
+      )
+    })
+
+    it('the only row: focus goes to the create control', async () => {
+      renderDeletable([WORKSPACES[0]])
+      await deleteFrom(WORKSPACES[0].title, 'menu')
+      await waitFor(() =>
+        expect(document.activeElement).toBe(within(sidebar()).getByRole('button', { name: 'Create workspace' })),
+      )
+    })
+  })
+
   it('rename and delete failures: the row keeps its value, the newest failure is shown, a success clears it', async () => {
     let renameFails = true
     const { container } = renderWithProviders(<WorkspaceLayout />, {
@@ -1292,6 +1349,34 @@ describe('narrow shell: one region at a time (A12a)', () => {
       fireEvent.click(blank)
 
       const heading = await screen.findByRole('heading', { level: 1, name: /^New Workspace 3/ }, { timeout: 4000 })
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Create workspace' })).toBeNull())
+      await flushTimers()
+
+      expectFocusOn(heading)
+    })
+
+    it('an example create from the popover also focuses the new tree’s heading (A13 7d)', async () => {
+      const list = [...WORKSPACES]
+      renderWithProviders(<WorkspaceLayout />, {
+        authStatus: 'authenticated',
+        fetchImpl: trpcFetch({
+          workspacesList: () => list,
+          workspaceCreateFromExample: () => {
+            const created = { id: 'w3', title: 'Example: pick a database', summary: null }
+            list.push(created)
+            return created
+          },
+        }),
+      })
+      await within(sidebar()).findByRole('button', { name: rowName(WORKSPACES[0]) })
+      fireEvent.click(within(sidebar()).getByRole('button', { name: 'Create workspace' }))
+      const example = within(await screen.findByRole('dialog', { name: 'Create workspace' })).getByRole('button', {
+        name: /choose a database/i,
+      })
+      act(() => example.focus())
+      fireEvent.click(example)
+
+      const heading = await screen.findByRole('heading', { level: 1, name: 'Example: pick a database' }, { timeout: 4000 })
       await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Create workspace' })).toBeNull())
       await flushTimers()
 

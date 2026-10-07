@@ -3,8 +3,7 @@ import { useAppSelector } from '../../store/hooks'
 import { selectLayoutMode, selectRegion, type ShellRegion } from '../../store/slices/appShellSlice'
 import { Link, focusHashTarget } from '../ui/link'
 import { zIndex } from '../../theme/zIndex'
-
-const isExposed = (element: Element) => element.closest('[inert]') === null
+import { exposedHeading, isExposed } from './focusTargets'
 
 /**
  * Where "Skip to content" lands at narrow (A13 stage 2; A12a spec §7's entry
@@ -20,7 +19,7 @@ const narrowSkipTarget = (shell: Element, region: ShellRegion): HTMLElement | nu
     const panel = shell.querySelector<HTMLElement>('[data-conversation-panel]')
     if (panel && isExposed(panel)) return panel
   }
-  return Array.from(shell.querySelectorAll<HTMLElement>('h1')).find(isExposed) ?? null
+  return exposedHeading(shell)
 }
 
 /**

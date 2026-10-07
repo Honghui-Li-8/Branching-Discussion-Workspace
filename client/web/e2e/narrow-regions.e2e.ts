@@ -54,6 +54,7 @@ import {
 } from './support/regions'
 import { expectNoShellOverflow, isHitAtCentre } from './support/reflow'
 import { auditAfterEach } from './support/axe'
+import { landmarkOutline } from './support/landmarks'
 
 const PANEL = { name: 'Conversation' } as const
 const SEND_FAILED = 'Assistant generation failed.'
@@ -101,21 +102,46 @@ const pageOverflow = (page: Page) =>
     return { x: doc.scrollWidth - doc.clientWidth, y: doc.scrollHeight - doc.clientHeight }
   })
 
-/**
- * A13 stage 2 (A12a impl review L3; A-T3e §4): the tree view's section is a
- * named region only while the tree region is on screen. In the list state its
- * only exposed content is the tree's status region, so a name there lists an
- * empty landmark. Read from `main`'s accessibility snapshot, which is what a
- * screen reader's landmark list is built from (a role query cannot tell a named
- * `section` from an unnamed one the way AT does).
- */
-
 // A13 stage 2 (slice 5): the opt-in browser audit of each case's final state at
 // 390 and 1440. Returns at once unless A13_BROWSER_AXE=1; asserts nothing.
 test.afterEach(auditAfterEach)
 
-test.describe('no empty landmark at narrow (A13 stage 2)', () => {
+/**
+ * A13 stage 2 (A12a impl review L3; A-T3e §4): the tree is a named region only
+ * while the tree region is on screen. In the list state the tree view's only
+ * exposed content is its status region, so a name there lists an empty
+ * landmark. Read from `main`'s accessibility snapshot, which is what a screen
+ * reader's landmark list is built from (a role query cannot tell a named
+ * `section` from an unnamed one the way AT does).
+ *
+ * Review M1: each state's whole landmark outline, with the landmark each one
+ * sits in, so a region nested in another fails (at 1440 the conversation was
+ * inside the tree's region, and VoiceOver read it as part of the tree).
+ */
+test.describe('landmark outline: no empty landmark, none nested (A13 stage 2)', () => {
   const TREE_VIEW_REGION = 'region "Discussion tree view"'
+  const OUTLINE: Record<ShellRegion, string[]> = {
+    workspaces: ['navigation "Workspace navigation" in (top)', 'main "Workspace" in (top)'],
+    tree: ['main "Workspace" in (top)', 'region "Discussion tree view" in main "Workspace"'],
+    conversation: ['main "Workspace" in (top)', 'region "Conversation" in main "Workspace"'],
+  }
+
+  test('1440 × 900, a node open: navigation, main, and the tree and conversation as siblings in main', async ({ page }) => {
+    await mockAuthenticated(page, { workspaces: POPULATED, fixtures: TREE_FIXTURES })
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto(PATHS.root)
+    await page.waitForLoadState('networkidle')
+    await page.getByRole('tree', TREE_LOCATOR).getByRole('button', { name: 'Open Pricing strategy', exact: true }).click()
+    await expect(page.getByRole('region', PANEL)).toBeVisible()
+
+    expect(await landmarkOutline(page)).toEqual([
+      'navigation "Workspace navigation" in (top)',
+      'main "Workspace" in (top)',
+      'region "Discussion tree view" in main "Workspace"',
+      'region "Conversation" in main "Workspace"',
+    ])
+  })
+
   for (const region of ['workspaces', 'tree', 'conversation'] as const) {
     test(`390 × 844, ${region} region: the tree view is a named region only while the tree is shown`, async ({
       page,
@@ -137,6 +163,7 @@ test.describe('no empty landmark at narrow (A13 stage 2)', () => {
       const snapshot = await page.getByRole('main').ariaSnapshot()
       if (region === 'tree') expect(snapshot).toContain(TREE_VIEW_REGION)
       else expect(snapshot, `${region}: no empty or hidden tree landmark`).not.toContain(TREE_VIEW_REGION)
+      expect(await landmarkOutline(page), `${region}: the whole landmark outline`).toEqual(OUTLINE[region])
     })
   }
 })
@@ -803,8 +830,11 @@ const followupMenuFit = (page: Page) =>
     })
 
 /** Signs in at `size`, opens the root's conversation and waits for its reply's annotations (review M1). */
-const openRootForBranching = async (page: Page, size: { width: number; height: number }) => {
-  const { state, fixtures } = createBranchingBackend()
+const openRootForBranching = async (
+  page: Page,
+  size: { width: number; height: number },
+  { state, fixtures } = createBranchingBackend(),
+) => {
   await mockAuthenticated(page, { workspaces: POPULATED, fixtures })
   await page.setViewportSize(size)
   await page.goto(PATHS.root)
@@ -860,6 +890,136 @@ test.describe('the follow-up menu fits a short list (A11d × A12a, 844 × 390)',
       await expect.poll(async () => (await followupMenuFit(page)).inside, { message: 'menu inside the list' }).toBe(true)
       const fit = await followupMenuFit(page)
       expect(fit.scrolls, `menu ${fit.height}px in a ${fit.listHeight}px list scrolls`).toBe(false)
+    })
+  }
+})
+
+/**
+ * A13 stage 2, 7a (A12a R2-29): between Branch and the new branch's panel, the
+ * child is open but not yet in the tree, so no panel renders and the parent's
+ * panel — the follow-up menu's Branch with it — is gone. Focus holds on a
+ * target that survives the swap: the region bar's `h1` at narrow, the parent's
+ * card at wide; the child's panel takes it once the refetch brings the child.
+ * The refetch is held here so the gap lasts long enough to observe. Every
+ * frame is sampled from the moment the parent's panel is gone, so a single
+ * frame on `body` or under `[inert]` fails. The request's own busy state,
+ * before that, is not 7a's: the busy Branch is natively `disabled` and drops
+ * focus there (routed item 16, A11e's, built after R2; recorded in the A13
+ * record).
+ */
+const startLostFocusProbe = (page: Page) =>
+  page.evaluate(() => {
+    const probe = window as unknown as { __lostFocus: string[] }
+    probe.__lostFocus = []
+    let parentPanelGone = false
+    const sample = () => {
+      parentPanelGone ||= document.querySelector('[data-conversation-panel]') === null
+      const active = document.activeElement
+      if (!parentPanelGone) {
+        // The parent's panel is still up: the request is in flight.
+      } else if (!active || active === document.body) probe.__lostFocus.push('body')
+      else if (active.closest('[inert]')) probe.__lostFocus.push(`inert ${active.tagName.toLowerCase()}`)
+      requestAnimationFrame(sample)
+    }
+    requestAnimationFrame(sample)
+  })
+const lostFocusFrames = (page: Page) =>
+  page.evaluate(() => [...new Set((window as unknown as { __lostFocus: string[] }).__lostFocus)])
+
+test.describe('focus while a new branch opens (A13 stage 2, 7a; A12a R2-29)', () => {
+  for (const size of [DESKTOP, PORTRAIT_390]) {
+    test(`${size.width} × ${size.height}: focus is never on body or inside inert from Branch to the new panel`, async ({
+      page,
+    }) => {
+      const backend = createBranchingBackend()
+      const nodes = backend.fixtures.nodesByWorkspace
+      let releaseRefetch!: () => void
+      const refetchHeld = new Promise<void>((resolve) => (releaseRefetch = resolve))
+      backend.fixtures.nodesByWorkspace = async (input) => {
+        if (backend.state.branched) await refetchHeld
+        return nodes(input)
+      }
+      const { panel, state, openMenu } = await openRootForBranching(page, size, backend)
+      const tree = page.getByRole('tree', TREE_LOCATOR)
+
+      await openMenu.focus()
+      await page.keyboard.press('Enter')
+      await expect(page.getByPlaceholder(FOLLOWUP_PLACEHOLDER)).toBeFocused()
+      await page.keyboard.type(BRANCH_FOLLOWUP)
+      await page.keyboard.press('Tab')
+      await expect(page.getByRole('button', { name: 'Branch', exact: true })).toBeFocused()
+
+      await startLostFocusProbe(page)
+      await page.keyboard.press('Enter')
+      await expect.poll(() => state.branchCalls, { message: 'branch requested' }).toBe(1)
+
+      // The gap: the child is open, its node not yet in the tree, so no panel.
+      await expect(page.getByRole('region', PANEL_LOCATOR)).toHaveCount(0)
+      if (size.width < DESKTOP.width) {
+        await expect(page.getByRole('heading', { level: 1, name: POPULATED[0].title, exact: true })).toBeFocused()
+      } else {
+        const parentCard = tree.getByRole('treeitem', { name: 'Pricing strategy' })
+        await expect(parentCard).toBeFocused()
+        await expect(parentCard).toHaveAccessibleDescription(/Creating branch/)
+        // Through the tree's roving tab stop: still one entry Tab stop.
+        await expect(tree.locator('[role="treeitem"][tabindex="0"]')).toHaveCount(1)
+        await expect(parentCard).toHaveAttribute('tabindex', '0')
+      }
+
+      releaseRefetch()
+      await expect(panel.getByRole('heading', { name: 'Pricing branch' })).toBeVisible()
+      await expect(panel).toBeFocused()
+      if (size.width >= DESKTOP.width) {
+        // Once the child is in the tree, the tab stop follows the open node again (A11a).
+        await expect(tree.getByRole('treeitem', { name: 'Pricing branch' })).toHaveAttribute('tabindex', '0')
+      }
+      expect(await lostFocusFrames(page), 'frames with focus on body or under inert').toEqual([])
+    })
+  }
+})
+
+/**
+ * A13 stage 2, 7b: a confirmed delete unmounts the row whose control had focus.
+ * Focus goes to the nearest surviving control — the next row, else the
+ * previous one, else the create control — and is never on `body` or under
+ * `[inert]` on the way, at the design width and at 390 (the list region).
+ */
+test.describe('focus after a confirmed delete (A13 stage 2, 7b)', () => {
+  for (const size of [DESKTOP, PORTRAIT_390]) {
+    test(`${size.width} × ${size.height}: deleting the active workspace puts focus on the next row`, async ({ page }) => {
+      let rows: MockWorkspace[] = [...POPULATED, OTHER_WORKSPACE]
+      await mockAuthenticated(page, {
+        workspaces: rows,
+        fixtures: {
+          ...TREE_FIXTURES,
+          workspacesList: () => rows,
+          workspaceDelete: (input) => {
+            const { id } = input as { id: string }
+            rows = rows.filter((row) => row.id !== id)
+            return { id }
+          },
+        },
+      })
+      await page.setViewportSize(size)
+      await page.goto(PATHS.root)
+      await page.waitForLoadState('networkidle')
+      const sidebar = page.getByRole('navigation', { name: 'Workspace navigation' })
+      const deleted = sidebar.getByRole('button', POPULATED_ROW)
+      await expect(deleted).toHaveAttribute('aria-current', 'true')
+
+      const actions = sidebar.getByRole('button', { name: `Actions for ${POPULATED[0].title}`, exact: true })
+      await actions.focus()
+      await page.keyboard.press('Enter')
+      await page.getByRole('menuitem', { name: /delete/i }).click()
+      const dialog = page.getByRole('alertdialog')
+      await expect(dialog).toBeVisible()
+      await startLostFocusProbe(page)
+      await dialog.getByRole('button', { name: 'Delete', exact: true }).click()
+
+      await expect(deleted).toHaveCount(0)
+      await expect(sidebar.getByRole('button', { name: new RegExp(`^${OTHER_WORKSPACE.title}`) })).toBeFocused()
+      await expectFocusPlaced(page, `${size.width}, after the delete`)
+      expect(await lostFocusFrames(page), 'frames with focus on body or under inert').toEqual([])
     })
   }
 })

@@ -45,7 +45,9 @@ import { STREAM_SILENCE_TIMEOUT_MS } from '../discussion-tree/hooks/useNodeConve
 import { renderWithProviders } from '../../testing/renderWithProviders'
 import { trpcFetch } from '../../testing/trpcFetch'
 import { seriousViolations } from '../../testing/axe'
-import { landmarkNames } from '../../testing/landmarks'
+import { landmarkNames, landmarkOutline } from '../../testing/landmarks'
+import { installMatchMedia, type MatchMediaControl } from '../../testing/matchMedia'
+import { showRegion } from '../../store/slices/appShellSlice'
 import { MERGE_FLOW_TEXT } from '../merge/mergeFlowState'
 import { COMPOSER_TEXT, sendFailedText } from './composerState'
 import { ConversationStatusLine } from './ConversationStatusLine'
@@ -1549,6 +1551,54 @@ describe('conversation-flow seam (A11d)', () => {
       // No guide shown here: the guide strip stays mounted for its live region,
       // unnamed, so it is not a landmark (a named "Guide" region while it shows something).
       expect(landmarkNames('region')).toEqual(['Discussion tree view', 'Conversation'])
+      // Review M1: the tree and the conversation are siblings in `main`, so the
+      // tree region ends before the conversation starts.
+      expect(landmarkOutline()).toEqual([
+        'navigation "Workspace navigation" in (top)',
+        'main "Workspace" in (top)',
+        'region "Discussion tree view" in main "Workspace"',
+        'region "Conversation" in main "Workspace"',
+      ])
+    })
+
+    describe('narrow (A12a: one region at a time)', () => {
+      let media: MatchMediaControl
+      beforeEach(() => {
+        media = installMatchMedia({ wide: false })
+      })
+      afterEach(() => {
+        media.restore()
+      })
+
+      it('each region: the exact landmark outline, none nested in another', async () => {
+        const backend = createConversationBackend(createMergeBackend(APP_BRANCH))
+        const { store } = renderWithProviders(<WorkspaceLayout />, {
+          authStatus: 'authenticated',
+          fetchImpl: trpcFetch(backend.handlers),
+        })
+        await waitFor(() => expect(store.getState().appShell.activeWorkspaceId).not.toBeNull())
+
+        // Landing is the list (A12a R2-7).
+        expect(store.getState().appShell.layoutMode).toBe('narrow')
+        expect(landmarkOutline()).toEqual(['navigation "Workspace navigation" in (top)', 'main "Workspace" in (top)'])
+
+        act(() => {
+          store.dispatch(showRegion('tree'))
+        })
+        const card = await within(await screen.findByRole('region', { name: 'Discussion tree view' })).findByRole(
+          'treeitem',
+          { name: ROOT_TITLE },
+        )
+        expect(landmarkOutline()).toEqual([
+          'main "Workspace" in (top)',
+          'region "Discussion tree view" in main "Workspace"',
+        ])
+
+        fireEvent.click(within(card).getByRole('button', { name: `Open ${ROOT_TITLE}` }))
+        await waitFor(() => expect(within(conversationRegion()).getAllByText(ROOT_REPLY_TEXT)).not.toHaveLength(0))
+        expect(store.getState().appShell.region).toBe('conversation')
+        expect(landmarkOutline()).toEqual(['main "Workspace" in (top)', 'region "Conversation" in main "Workspace"'])
+      })
     })
   })
 })

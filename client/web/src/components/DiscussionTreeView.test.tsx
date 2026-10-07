@@ -141,10 +141,10 @@ const renderTree = (rows: NodeRow[], fetchImpl?: typeof fetch) =>
   })
 
 /**
- * The tree view's section, found by its data hook: since A13 stage 2 it is a
- * named region only while the tree region is shown, so at narrow in the list
- * or conversation state a role query cannot find it (asserted below, in
- * "never under inert, in any region").
+ * The tree view's section, found by its data hook: it is never a landmark
+ * itself. The tree region inside it is named only while it is shown, so at
+ * narrow in the list or conversation state a role query cannot find it
+ * (asserted below, in "never under inert, in any region").
  */
 const treeRegion = () => {
   const section = document.querySelector<HTMLElement>('section[data-tree-view]')
@@ -859,6 +859,37 @@ describe('discussion tree seam (A11a)', () => {
       expect(document.activeElement).toBe(panel())
     })
 
+    it('while the created branch is awaited, focus holds on the parent’s card, the tree’s one tab stop (A13 7a)', async () => {
+      let rows = WIDE
+      const { queryClient } = renderTree(
+        WIDE,
+        trpcFetch({ workspacesList: () => [WORKSPACE], nodesByWorkspace: () => rows }),
+      )
+      await findCard('Wide child 3')
+      openFromTree('Wide child 3')
+      // Confirmed from the follow-up menu, then created: the parent is marked and the child awaited.
+      fireEvent.click(await screen.findByRole('button', { name: 'Stub: confirm branch' }))
+      const created = screen.getByRole('button', { name: 'Stub: branch created' })
+      act(() => created.focus())
+
+      fireEvent.click(created)
+
+      // The gap: the child is open but not in the tree, so the panel is gone.
+      expect(screen.queryByRole('region', { name: 'Conversation (stub)' })).toBeNull()
+      const parent = card('Wide child 3')
+      expect(document.activeElement).toBe(parent)
+      const cardStops = () => tabStops(document.body).filter((stop) => stop.getAttribute('role') === 'treeitem')
+      expect(cardStops()).toEqual([parent])
+
+      rows = [...WIDE, nodeRow({ id: NEW_CHILD_ID, parent: 'w3', depth: 2, title: 'New branch', at: 99 })]
+      await act(() => queryClient.invalidateQueries({ queryKey: [['nodesByWorkspace']] }))
+
+      await waitFor(() => expect(panel().textContent).toBe('New branch'))
+      expect(document.activeElement).toBe(panel())
+      // The parent held the tab stop for the wait only: it follows the open node again (A11a).
+      expect(cardStops()).toEqual([card('New branch')])
+    })
+
     it('the request is one-shot: later opens from the tree leave focus where it is', async () => {
       renderTree(DEEP)
       await findCard('Deep level 2')
@@ -1032,6 +1063,19 @@ describe('discussion tree seam (A11a)', () => {
       expect(expandable.length).toBeGreaterThan(0)
       expect(expandable.every((element) => element.tagName === 'BUTTON')).toBe(true)
       expect(await seriousViolations(container)).toHaveLength(0)
+    })
+
+    it('no expand or collapse keys: Right, Left, *, + and - fold, unfold and open nothing (A13 7d)', async () => {
+      const { store } = renderTree(POPULATED)
+      const root = await findCard('Intro root')
+      const before = cards().map(titleOf)
+      for (const key of ['ArrowRight', 'ArrowLeft', '*', '+', '-']) {
+        act(() => root.focus())
+        press(key)
+        expect(cards().map(titleOf)).toEqual(before)
+        expect(within(card('Intro root')).getByRole('button', { name: '1 folded node' })).toBeTruthy()
+        expect(store.getState().appShell.openNodeId).toBeNull()
+      }
     })
 
     it('an open from the Outline moves the tab stop without taking focus; a canvas open marks the Outline row', async () => {
@@ -1487,9 +1531,11 @@ describe('discussion tree seam (A11a)', () => {
         expect(store.getState().appShell.region).toBe(region)
         expect(isHidden(statusRegion())).toBe(false)
         expect(isHidden(treeRegion())).toBe(false)
-        // A13 stage 2: a named landmark only while the tree is on screen.
+        // A13 stage 2: a named landmark only while the tree is on screen, and
+        // it is the tree region's own box, not the view that also holds the
+        // conversation (review M1).
         expect(screen.queryAllByRole('region', { name: 'Discussion tree view' })).toEqual(
-          region === 'tree' ? [treeRegion()] : [],
+          region === 'tree' ? [treeRegion().querySelector('[data-region="tree"]')] : [],
         )
       }
       // While the list is on screen, both of the view's own regions are hidden.

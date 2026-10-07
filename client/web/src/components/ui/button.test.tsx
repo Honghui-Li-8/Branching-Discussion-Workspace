@@ -81,6 +81,34 @@ describe('Button (A13)', () => {
     expect((screen.getByRole('button') as HTMLButtonElement).disabled).toBe(true)
   })
 
+  // Review L1: the pointer no longer passes through a pending button, so the
+  // variant's hover and active fills would show at 50% opacity beside the wait
+  // cursor. Read from the class list: jsdom applies no hover styles.
+  it.each(['primary', 'secondary', 'ghost', 'destructive'] as const)(
+    'a pending %s button keeps its resting fill on hover and press',
+    (variant) => {
+      const fills = (pending: boolean) => {
+        const { unmount } = render(
+          <Button variant={variant} pending={pending}>
+            Create workspace
+          </Button>,
+        )
+        const tokens = screen.getByRole('button').className.split(/\s+/)
+        unmount()
+        const rest = tokens.find((token) => /^bg-/.test(token))?.slice('bg-'.length) ?? 'transparent'
+        const of = (state: string) => tokens.find((token) => token.startsWith(`${state}:bg-`))?.slice(`${state}:bg-`.length)
+        return { rest, hover: of('hover'), active: of('active') }
+      }
+      // Not vacuous: idle, hover changes the fill.
+      const idle = fills(false)
+      expect(idle.hover).not.toBe(idle.rest)
+
+      const pending = fills(true)
+      expect(pending.hover).toBe(pending.rest)
+      expect(pending.active).toBe(pending.rest)
+    },
+  )
+
   describe('a pending button cannot be activated again', () => {
     it('a second click is a no-op: the action runs once', () => {
       const onAction = jest.fn()

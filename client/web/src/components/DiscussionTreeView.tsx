@@ -1,4 +1,4 @@
-import { useMemo, useRef, type Ref } from 'react'
+import { useEffectEvent, useLayoutEffect, useMemo, useRef, type Ref } from 'react'
 import { NodeConversationPanel } from './NodeConversationPanel'
 import { NoActiveWorkspace } from './NoActiveWorkspace'
 import { useAppDispatch, useAppSelector } from '../store/hooks'
@@ -20,6 +20,7 @@ import { zIndex } from '../theme/zIndex'
 import { cn } from '../lib/utils'
 import { REGION_HIDDEN_CLASS, useIsNarrow, useRegionVisibility } from './shell/useRegionVisibility'
 import { isFocusInStrip, isFocusStranded, useRegionMove } from './shell/useRegionMove'
+import { exposedHeading, isFocusLost } from './shell/focusTargets'
 
 /**
  * A12a spec §9 (the cheap half of L8): at narrow the conversation region is on
@@ -125,12 +126,48 @@ const WorkspaceTreeCanvas = ({ activeWorkspace }: WorkspaceTreeCanvasProps) => {
     isNarrow && Boolean(ui.conversationNodeId) && !isTreeLoading && !conversationNode && !isAwaitedBranchChild
   const unavailableBackRef = useRef<HTMLButtonElement | null>(null)
 
+  const findCard = (nodeId: string | null | undefined) =>
+    nodeId
+      ? Array.from(scrollAreaRef.current?.querySelectorAll<HTMLElement>('[role="treeitem"]') ?? []).find(
+          (card) => card.dataset.nodeId === nodeId,
+        )
+      : undefined
+
   /** The card a keyboard user returns to: the open node's, else the tree's tab stop. */
-  const findReturnCard = () => {
-    const cards = Array.from(scrollAreaRef.current?.querySelectorAll<HTMLElement>('[role="treeitem"]') ?? [])
-    const byId = (nodeId: string | null) => (nodeId ? cards.find((card) => card.dataset.nodeId === nodeId) : undefined)
-    return byId(ui.conversationNodeId) ?? byId(tabStopNodeId)
-  }
+  const findReturnCard = () => findCard(ui.conversationNodeId) ?? findCard(tabStopNodeId)
+
+  // A13 stage 2, 7a (A12a R2-29): while a created branch's node is awaited, no
+  // panel renders, and the parent's panel has gone with the Branch control that
+  // had focus, so focus would sit on `body` until the child's panel takes it
+  // (its focus request, unchanged). It holds on a target that survives the swap,
+  // chosen here and nowhere else: at narrow the region bar's `h1` (the skip
+  // link's narrow target, `focusTargets`), at wide the parent's card, through the
+  // tree's roving tab stop (its focus handler), so the tree keeps one Tab stop.
+  // Only when focus was lost: a user who moved on keeps their place. An approved
+  // "Opening the branch…" placeholder (R2-29, the owner's) would be returned here.
+  const isAwaitingBranchChild = isAwaitedBranchChild && !conversationNode
+  const branchOpeningFocusTarget = (): HTMLElement | null =>
+    isNarrow
+      ? exposedHeading(canvasRef.current?.closest('main') ?? document)
+      : (findCard(branchPending?.parentNodeId) ?? null)
+  const parentHeldTabStopRef = useRef(false)
+  const holdFocusWhileBranchOpens = useEffectEvent(() => {
+    if (!isFocusLost()) return
+    const target = branchOpeningFocusTarget()
+    target?.focus({ preventScroll: true })
+    parentHeldTabStopRef.current = !isNarrow && target !== null
+  })
+  // The parent held the tab stop only for the wait: once the child is in the
+  // tree, the stop follows the open node again (A11a), as for any other open.
+  const releaseHeldTabStop = useEffectEvent(() => {
+    if (!parentHeldTabStopRef.current) return
+    parentHeldTabStopRef.current = false
+    if (ui.conversationNodeId) ui.focusNode(ui.conversationNodeId)
+  })
+  useLayoutEffect(() => {
+    if (isAwaitingBranchChild) holdFocusWhileBranchOpens()
+    else releaseHeldTabStop()
+  }, [isAwaitingBranchChild])
 
   // Narrow focus coordinator (A12a spec §6–7), for the two regions this view holds.
   // - Into the conversation, for any reason — an open from the tree or the Outline,
@@ -158,12 +195,13 @@ const WorkspaceTreeCanvas = ({ activeWorkspace }: WorkspaceTreeCanvasProps) => {
   })
 
   return (
-    <DiscussionTreeShell workspaceTitle={activeWorkspace.title} isNarrow={isNarrow} isTreeShown={!treeRegion.hidden}>
+    <DiscussionTreeShell workspaceTitle={activeWorkspace.title} isNarrow={isNarrow}>
       <TreeCanvasFrame canvasRef={canvasRef}>
         <TreeCanvasScrollArea
           scrollAreaRef={scrollAreaRef}
           regionProps={treeRegion.regionProps}
           hidden={treeRegion.hidden}
+          label="Discussion tree view"
           overlay={
             // Recenter (A11a): in the tree region but outside the tree, so it is its own tab
             // stop after the tree's. Absent, not disabled, while nothing is open: there is no

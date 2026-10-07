@@ -36,10 +36,23 @@ export const buttonVariants = cva(
         // No `pointer-events-none`: the click guard below already blocks
         // activation, so the button stays hit-testable (the reachability
         // scan, and a pointer, find it) and the wait cursor actually shows.
+        // Its hover and active fills are held at rest (compound variants below).
+        // Two paths stay outside the click guard: handlers other than
+        // `onClick` that a Radix `asChild` trigger merges in (menu and popover
+        // triggers open on pointerdown/keydown), and `form.requestSubmit()`.
+        // No consumer uses either; a pending trigger would need its own guard.
         true: 'relative cursor-wait opacity-50',
         false: '',
       },
     },
+    // A13 review L1: a pending button does not react to the pointer, so its
+    // hover and active fills are its resting fill.
+    compoundVariants: [
+      { variant: 'primary', pending: true, className: 'hover:bg-accent-hover active:bg-accent-hover' },
+      { variant: 'secondary', pending: true, className: 'hover:bg-bg-default active:bg-bg-default' },
+      { variant: 'ghost', pending: true, className: 'hover:bg-transparent active:bg-transparent' },
+      { variant: 'destructive', pending: true, className: 'hover:bg-error-default active:bg-error-default' },
+    ],
     defaultVariants: {
       variant: 'primary',
       size: 'md',
