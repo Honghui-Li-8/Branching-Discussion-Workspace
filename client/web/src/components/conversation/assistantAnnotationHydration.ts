@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 
 /** The slice of the annotator that hydration writes to. */
 export type HydratableAnnotator<A> = {
@@ -23,6 +23,10 @@ type UseAnnotationHydrationParams<A> = {
  * landing while the follow-up menu is open would delete the selection the menu belongs to
  * ("Branch from this reply" and the end of a drag both add one and select it) and close the
  * menu. The latest answer is applied as soon as the selection clears.
+ *
+ * A selection that clears with nothing held back replaces nothing (review F3): the long-press
+ * Suggest path, and Delete, clear the selection before the server answers, and replacing with
+ * the stale list would hide, or redraw, a highlight until that answer lands.
  */
 export const useAnnotationHydration = <A>({
   annotator,
@@ -30,11 +34,20 @@ export const useAnnotationHydration = <A>({
   suspend,
   selectionActive,
 }: UseAnnotationHydrationParams<A>) => {
+  // Set by any change that applied before the selection hold (the annotator, the list, the
+  // branch settling); cleared once applied. Declared first, so it runs first in a commit.
+  const hasUnappliedRef = useRef(false)
+
   useEffect(() => {
-    if (!annotator || suspend || selectionActive) {
+    hasUnappliedRef.current = true
+  }, [annotator, initialAnnotations, suspend])
+
+  useEffect(() => {
+    if (!annotator || suspend || selectionActive || !hasUnappliedRef.current) {
       return
     }
 
+    hasUnappliedRef.current = false
     annotator.setAnnotations(initialAnnotations, true)
   }, [annotator, initialAnnotations, suspend, selectionActive])
 }

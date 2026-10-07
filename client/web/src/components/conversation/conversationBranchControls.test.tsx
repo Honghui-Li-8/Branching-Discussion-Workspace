@@ -282,36 +282,43 @@ describe('"Branch from this reply" reveal (A11d; A09 R1 item 16)', () => {
     expect(await seriousViolations(container)).toEqual([])
   })
 
-  test('earlier replies hide the control until the reply is hovered or holds focus', () => {
+  // Owner, r1-20 (2026-10-06): "Hidden until hover on every reply, the last one too".
+  test('every reply, the last one too, hides the control until the reply is hovered or holds focus', () => {
     renderMessages({ messages: [USER_MESSAGE, OWN_REPLY_A, USER_MESSAGE_2, OWN_REPLY_B, USER_MESSAGE_3, OWN_REPLY_C] })
 
-    for (const reply of [OWN_REPLY_A, OWN_REPLY_B]) {
+    for (const reply of REPLIES) {
       const control = branchControlOf(reply)
       expect(control.classList.contains(HIDDEN_CLASS)).toBe(true)
       for (const reveal of REVEAL_CLASSES) expect(control.classList.contains(reveal)).toBe(true)
-      // Focus reveals it with its ring; a device without hover always shows it.
+      // Focus reveals it with its ring.
       expect(control.classList.contains('focus-visible:opacity-100')).toBe(true)
       expect(control.classList.contains('focus-visible:ring-focus')).toBe(true)
-      expect(control.classList.contains('[@media(hover:none)]:opacity-100')).toBe(true)
     }
   })
 
-  test('the last reply keeps its control visible', () => {
-    renderMessages({ messages: [USER_MESSAGE, OWN_REPLY_A, USER_MESSAGE_2, OWN_REPLY_B, USER_MESSAGE_3, OWN_REPLY_C] })
-
-    const last = branchControlOf(OWN_REPLY_C)
-    expect(last.classList.contains(HIDDEN_CLASS)).toBe(false)
-    for (const reveal of REVEAL_CLASSES) expect(last.classList.contains(reveal)).toBe(false)
-  })
-
-  test('the last reply that can branch counts as last when a streaming reply follows it', () => {
+  test('the last reply hides its control too when a streaming reply follows it', () => {
     renderMessages({ messages: [USER_MESSAGE, OWN_REPLY_A, USER_MESSAGE_2, OWN_REPLY_B, STREAMING_REPLY] })
 
     expect(branchControlOf(OWN_REPLY_A).classList.contains(HIDDEN_CLASS)).toBe(true)
-    expect(branchControlOf(OWN_REPLY_B).classList.contains(HIDDEN_CLASS)).toBe(false)
+    expect(branchControlOf(OWN_REPLY_B).classList.contains(HIDDEN_CLASS)).toBe(true)
   })
 
-  test('a hidden control stays focusable and in the Tab order, and Enter activates it', () => {
+  // Walk W2 / review F16-1: `hover: none` is the primary pointer only, so a
+  // touchscreen laptop (a mouse that hovers, a screen that cannot) also shows it.
+  test('a touch device, or any device with a touchscreen, always shows the control', () => {
+    renderMessages({ messages: [USER_MESSAGE, OWN_REPLY_A, USER_MESSAGE_2, OWN_REPLY_B] })
+
+    for (const reply of [OWN_REPLY_A, OWN_REPLY_B]) {
+      const control = branchControlOf(reply)
+      expect(control.classList.contains('[@media(hover:none)]:opacity-100')).toBe(true)
+      expect(control.classList.contains('[@media(any-pointer:coarse)]:opacity-100')).toBe(true)
+    }
+  })
+
+  // jsdom gives a native button no Enter-to-click activation, so a keyDown here
+  // would prove nothing (review F16-4). The real Enter press on a revealed
+  // control is the e2e "hover and Tab reveal an earlier reply's" case.
+  test('a hidden control stays focusable and in the Tab order, and a click activates it', () => {
     renderMessages({ messages: [USER_MESSAGE, OWN_REPLY_A, USER_MESSAGE_2, OWN_REPLY_B] })
     const hidden = branchControlOf(OWN_REPLY_A)
     expect(hidden.classList.contains(HIDDEN_CLASS)).toBe(true)
@@ -329,7 +336,6 @@ describe('"Branch from this reply" reveal (A11d; A09 R1 item 16)', () => {
     // The focused control sits inside the row that reveals it.
     expect(replyRow(OWN_REPLY_A).contains(document.activeElement)).toBe(true)
 
-    fireEvent.keyDown(hidden, { key: 'Enter', code: 'Enter' })
     fireEvent.click(hidden)
     expect(mockSelectWholeReply).toHaveBeenCalledTimes(1)
   })

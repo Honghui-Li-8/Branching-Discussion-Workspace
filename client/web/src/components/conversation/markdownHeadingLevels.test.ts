@@ -68,6 +68,16 @@ describe('markdownHeadingLevels', () => {
     ])
   })
 
+  // Review F8: a counted comment would push the real ## down and skip a level.
+  it('ignores a # inside a fence opened on a list-item or quote line', () => {
+    const listed = ['- Install:', '- ```bash', '  # install the CLI', '  ```', '', '## Run'].join('\n')
+    const quoted = ['> ```', '> # a comment', '> ```', '', '## Run'].join('\n')
+
+    expect(usedHeadingLevels(listed)).toEqual([2])
+    expect(usedHeadingLevels(quoted)).toEqual([2])
+    expect(renderedLevels(listed)).toEqual([[2, 3]])
+  })
+
   it('counts only real ATX headings: a space or the line end after the #s, at most three spaces before', () => {
     const source = '#hashtag\n\n    # indented code\n\n#5 is a number\n\n   ## Real\n\n###'
 

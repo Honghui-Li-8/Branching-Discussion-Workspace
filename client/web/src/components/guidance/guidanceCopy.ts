@@ -50,9 +50,10 @@ export const OFFER_TEXT = 'New here? Try the guided example — about three minu
 
 export const STEP_COPY: Record<GuideStep, CopyPart[]> = {
   1: [
-    'The last reply raises a question worth its own conversation. Choose ',
+    // A11d r1-20: the control is hidden until its reply is hovered or focused.
+    'The last reply raises a question worth its own conversation. Hover over it, or Tab to it, to show ',
     label(PRODUCT_LABELS.BRANCH_FROM_REPLY),
-    ' under it, type a follow-up — for example ',
+    '; choose it, type a follow-up — for example ',
     { example: SUGGESTED_FOLLOW_UP },
     ' — and choose ',
     label(PRODUCT_LABELS.BRANCH),

@@ -292,6 +292,7 @@ export const AssistantSelectionMenu = ({
   // falls back to the viewport.
   return (
     <div
+      data-followup-menu=""
       className="relative w-[calc(100cqi-1.25rem)] min-w-0 max-w-prose overflow-hidden rounded-lg border border-border-strong bg-bg-default shadow-overlay"
     >
       {/* × — dismiss only, no deletion (deletion is 5 s long-press on Branch) */}

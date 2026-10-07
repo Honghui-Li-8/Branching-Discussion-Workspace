@@ -23,6 +23,14 @@ type NodeMessage = RouterOutputs['messagesByNode'][number]
 
 const STREAM_COMPLETE_FALLBACK_MS = 750
 const STREAM_POSTPROCESS_WINDOW_MS = 15_000
+/**
+ * How long a turn in flight may go without a stream event before it is ended
+ * as lost (C13, review F2). The server's heartbeats are SSE comments, which
+ * never reach script, so a turn whose generator died (a restart mid-reply)
+ * looks like an open, or endlessly reconnecting, silent stream. Above the
+ * longest expected gap between stage events; the value is the owner's at R1.
+ */
+export const STREAM_SILENCE_TIMEOUT_MS = 120_000
 /** The reducer's error text for a turn whose stream closed for good before it ended (C13; draft copy, R1-4/R1-10). */
 export const STREAM_LOST_MESSAGE = 'Reply status unknown.'
 
@@ -105,7 +113,8 @@ type PendingMessage = {
  * How the last turn ended, when it did not end with a reply:
  * - `send_failed`: the send failed before the server saved the message (C6, C10);
  * - `reply_failed`: the message was saved and its reply failed (C7, C9);
- * - `stream_lost`: the reply stream closed for good before the turn ended (C13).
+ * - `stream_lost`: the reply stream closed for good before the turn ended
+ *   (C13), until the refetched thread shows that turn's reply.
  */
 export type ConversationTurnOutcome = 'send_failed' | 'reply_failed' | 'stream_lost'
 
@@ -155,6 +164,11 @@ type UseNodeConversationResult = {
  * cleanup closes it, so the development double mount reconnects; reducer
  * binding is idempotent on reducer state, not on a ref; and the follow-up
  * overlay is derived during render. No effect calls a state setter.
+ *
+ * Known gap, development only (review F12): a Fast Refresh during a normal
+ * send's reply runs the unmount cleanup, which closes that turn's stream and
+ * its silence bound; only the bootstrap stream has an effect that reconnects,
+ * so the composer waits until the node changes or the page reloads.
  */
 export const useNodeConversation = ({
   nodeId,
@@ -171,6 +185,9 @@ export const useNodeConversation = ({
   // How the last turn this instance sent or streamed ended; set only in send
   // callbacks and stream listeners. A bootstrap's own failure is derived below.
   const [turnOutcome, setTurnOutcome] = useState<ConversationTurnOutcome | null>(null)
+  // The turn whose stream was lost (C13), set with that outcome: once the
+  // refetch shows its reply, its status is known again (review F13).
+  const [lostTurnId, setLostTurnId] = useState<string | null>(null)
   const [streamState, dispatchStreamAction] = useReducer(
     conversationStreamReducer,
     initialConversationStreamState,
@@ -184,6 +201,8 @@ export const useNodeConversation = ({
   // render-time `isPending` is stale for a second activation in the same tick.
   const sendInFlightRef = useRef(false)
   const postprocessWindowTimerRef = useRef<number | null>(null)
+  // The open stream's silence bound (STREAM_SILENCE_TIMEOUT_MS), re-armed by every event.
+  const silenceTimerRef = useRef<number | null>(null)
 
   const messagesQuery = trpc.messagesByNode.useQuery(
     { nodeId: nodeId ?? '' },
@@ -246,6 +265,11 @@ export const useNodeConversation = ({
       window.clearTimeout(postprocessWindowTimerRef.current)
       postprocessWindowTimerRef.current = null
     }
+
+    if (silenceTimerRef.current !== null) {
+      window.clearTimeout(silenceTimerRef.current)
+      silenceTimerRef.current = null
+    }
   }
 
   /** Closes the open turn stream; with `onlyTurnId`, only when that turn's stream is the open one. */
@@ -276,6 +300,39 @@ export const useNodeConversation = ({
     streamSourceRef.current = source
     streamTurnIdRef.current = turnId
 
+    // The stream lost for good (C13): a turn still in flight is ended as lost
+    // and the thread refetched, which shows the reply if it was saved.
+    const endLostTurn = () => {
+      if (streamSourceRef.current !== source) {
+        return
+      }
+      const latestState = streamStateRef.current
+      if (latestState.phase !== 'sending' && latestState.phase !== 'generating') {
+        return
+      }
+
+      closeTurnStream()
+      dispatchStreamAction({ type: 'sendFailed', errorMessage: STREAM_LOST_MESSAGE })
+      setTurnOutcome('stream_lost')
+      setLostTurnId(turnId)
+      if (nodeId) {
+        void invalidateNodeMessages(nodeId)
+      }
+    }
+
+    // Bounded wait (review F2): silence for STREAM_SILENCE_TIMEOUT_MS while
+    // the turn is in flight, open or reconnecting, ends it as lost.
+    const armSilenceTimer = () => {
+      if (silenceTimerRef.current !== null) {
+        window.clearTimeout(silenceTimerRef.current)
+      }
+      silenceTimerRef.current = window.setTimeout(() => {
+        silenceTimerRef.current = null
+        endLostTurn()
+      }, STREAM_SILENCE_TIMEOUT_MS)
+    }
+    armSilenceTimer()
+
     const bindEvent = (
       eventType:
         | 'turn.started'
@@ -294,6 +351,10 @@ export const useNodeConversation = ({
         const parsedEvent = parseConversationStreamEvent(event.data)
         if (!parsedEvent) {
           return
+        }
+
+        if (streamSourceRef.current === source) {
+          armSilenceTimer()
         }
 
         if (parsedEvent.type === 'message.completed' && nodeId) {
@@ -349,26 +410,17 @@ export const useNodeConversation = ({
     bindEvent('summary.completed')
     bindEvent('summary.failed')
 
-    // The stream lost for good (C13). A source that will reconnect by itself
-    // reports `error` while CONNECTING and is left alone; only CLOSED (a
-    // non-2xx answer, for one) is final. A turn still in flight is ended as
-    // lost and the thread refetched, which shows the reply if it was saved.
+    // A source that will reconnect by itself reports `error` while CONNECTING
+    // and is left alone (the silence bound still runs); only CLOSED (a non-2xx
+    // answer, for one) is final. A closed source is closed here even when its
+    // turn has already ended.
     source.addEventListener('error', () => {
       if (source.readyState !== EventSource.CLOSED || streamSourceRef.current !== source) {
         return
       }
 
+      endLostTurn()
       closeTurnStream()
-      const latestState = streamStateRef.current
-      if (latestState.phase !== 'sending' && latestState.phase !== 'generating') {
-        return
-      }
-
-      dispatchStreamAction({ type: 'sendFailed', errorMessage: STREAM_LOST_MESSAGE })
-      setTurnOutcome('stream_lost')
-      if (nodeId) {
-        void invalidateNodeMessages(nodeId)
-      }
     })
   }, [
     closeTurnStream,
@@ -608,8 +660,22 @@ export const useNodeConversation = ({
     [localMessages],
   )
 
+  // One refusal for every path that sends (Send, Enter, Retry): a send while
+  // a reply is in flight would reset the reducer, dropping that reply's draft,
+  // and close its stream (P4.3, review F1).
+  const isReplyInFlight =
+    streamState.phase === 'sending' ||
+    streamState.phase === 'generating' ||
+    bootstrapOverlay?.status === 'pending'
+
   const queueMessage = (pendingMessage: PendingMessage): boolean => {
-    if (!nodeId || !canSendMessages || sendInFlightRef.current || conversationSendMutation.isPending) {
+    if (
+      !nodeId ||
+      !canSendMessages ||
+      sendInFlightRef.current ||
+      conversationSendMutation.isPending ||
+      isReplyInFlight
+    ) {
       return false
     }
     sendInFlightRef.current = true
@@ -833,6 +899,12 @@ export const useNodeConversation = ({
           : null
       : null
 
+  // C13 resolved: the lost turn's reply is in the refetched thread.
+  const isLostReplyRecovered =
+    turnOutcome === 'stream_lost' &&
+    lostTurnId !== null &&
+    (messagesQuery.data ?? []).some((message) => message.role === 'assistant' && message.turnId === lostTurnId)
+
   const bootstrapState: BranchBootstrapState =
     bootstrapOverlay?.status === 'pending'
       ? 'live'
@@ -866,7 +938,7 @@ export const useNodeConversation = ({
     retryFailedMessage,
     dismissFailedMessage,
     refetchMessages,
-    lastOutcome: turnOutcome ?? bootstrapOutcome,
+    lastOutcome: isLostReplyRecovered ? null : (turnOutcome ?? bootstrapOutcome),
     bootstrapState,
   }
 

@@ -47,6 +47,9 @@ type MockBackendState = {
   branchTexts: string[]
   // While set, every branchAndSendFollowup response waits on it: the in-flight window.
   branchGate: Promise<void> | null
+  // messageSuggestFromSelection requests so far, and a gate its responses wait on.
+  suggestRequests: number
+  suggestGate: Promise<void> | null
   // How long every messageAnnotationsByMessage response is held: a slow network.
   listDelayMs: number
   // messageAnnotationsByMessage responses delivered to the page so far.
@@ -65,6 +68,8 @@ const createMockBackendState = (): MockBackendState => ({
   branchRequests: 0,
   branchTexts: [],
   branchGate: null,
+  suggestRequests: 0,
+  suggestGate: null,
   listDelayMs: 0,
   listAnswers: 0,
   unhandledProcedures: [],
@@ -183,6 +188,38 @@ const installMockTrpcBackend = async (page: Page, state: MockBackendState) => {
         return { result: { data: branchResult } }
       }
 
+      if (procedureName === 'messageSuggestFromSelection') {
+        state.suggestRequests += 1
+        const input = unwrapInputValue<{
+          messageId: string
+          selection: {
+            quote: string
+            startOffset?: number
+            endOffset?: number
+            selectorJson: { selector: Array<{ quote: string; start: number; end: number }> }
+          }
+        }>(rawInput)
+        const createdAt = new Date().toISOString()
+        const annotation: PersistedAnnotation = {
+          id: `mock-annotation-${state.nextAnnotationNumber}`,
+          messageId: input.messageId,
+          leadsToNodeId: null,
+          kind: 'suggestion',
+          quote: input.selection.quote,
+          startOffset: input.selection.startOffset ?? null,
+          endOffset: input.selection.endOffset ?? null,
+          selectorJson: input.selection.selectorJson,
+          createdByUserId: 'mock-user',
+          createdAt,
+          updatedAt: createdAt,
+          deletedAt: null,
+        }
+        state.nextAnnotationNumber += 1
+        const existing = state.annotationsByMessageId.get(input.messageId) ?? []
+        state.annotationsByMessageId.set(input.messageId, [...existing, annotation])
+        return { result: { data: annotation } }
+      }
+
       state.unhandledProcedures.push(procedureName)
       return {
         error: {
@@ -195,6 +232,9 @@ const installMockTrpcBackend = async (page: Page, state: MockBackendState) => {
 
     if (state.branchGate && procedureNames.includes('branchAndSendFollowup')) {
       await state.branchGate
+    }
+    if (state.suggestGate && procedureNames.includes('messageSuggestFromSelection')) {
+      await state.suggestGate
     }
     const answersList = procedureNames.includes('messageAnnotationsByMessage')
     if (answersList && state.listDelayMs > 0) {
@@ -844,5 +884,63 @@ test.describe('a late annotations answer leaves the follow-up menu open (A12a M2
     await getMenuBranchButton(page).click()
     await expect.poll(() => backendState.branchRequests).toBe(1)
     expect(backendState.branchTexts).toEqual([FOLLOWUP])
+  })
+})
+
+// Review F3: the long-press Suggest path re-kinds its annotation and clears the selection
+// before the server answers. The hydration hold (A12a M2) must not replace the annotator's
+// store on that clear, or the provisional highlight blinks out until the answer lands.
+test.describe('a long-press Suggest keeps its highlight while the server answers', () => {
+  const SUGGEST_HOLD_MS = 1200
+  let backendState: MockBackendState
+  let pageErrors: Error[]
+
+  test.beforeEach(async ({ page }) => {
+    pageErrors = []
+    page.on('pageerror', (err) => pageErrors.push(err))
+    backendState = createMockBackendState()
+    await installMockTrpcBackend(page, backendState)
+  })
+
+  test.afterEach(() => {
+    expect(backendState.unhandledProcedures).toEqual([])
+    expect(pageErrors).toHaveLength(0)
+  })
+
+  test('at 1440px, the suggestion stays highlighted through a held answer', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto('/e2e.html?fixture=markdown')
+    await expect(page.getByTestId('e2e-page-title')).toBeVisible()
+    // Hydration has run: nothing is held back for the selection to release.
+    await expect.poll(() => backendState.listAnswers).toBeGreaterThan(0)
+
+    await selectMarkdownTextAndWaitForMenu(page, QUOTE)
+    const highlights = page.locator('[data-testid="markdown-annotation-section"] .r6o-annotation')
+    await expect(highlights.first()).toBeVisible()
+
+    let releaseSuggest = () => {}
+    backendState.suggestGate = new Promise<void>((resolve) => {
+      releaseSuggest = resolve
+    })
+    const branch = getMenuBranchButton(page)
+    const box = await branch.boundingBox()
+    if (!box) throw new Error('No box for the menu Branch button.')
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    await page.mouse.down()
+    await page.waitForTimeout(2300)
+    await page.mouse.up()
+    await expect.poll(() => backendState.suggestRequests).toBe(1)
+
+    // While the answer is held, the provisional highlight never goes.
+    const samples: number[] = []
+    for (let elapsed = 0; elapsed < SUGGEST_HOLD_MS; elapsed += 100) {
+      samples.push(await highlights.count())
+      await page.waitForTimeout(100)
+    }
+    expect(samples.every((count) => count > 0), `highlights while held: ${samples.join(',')}`).toBe(true)
+
+    releaseSuggest()
+    await expect(highlights.first()).toBeVisible()
+    expect(backendState.branchRequests).toBe(0)
   })
 })

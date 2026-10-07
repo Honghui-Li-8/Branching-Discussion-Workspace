@@ -25,7 +25,7 @@ const IDLE_WITH_TEXT: ComposerInput = {
 }
 
 const T = COMPOSER_TEXT
-const STAGE = 'Generating response...'
+const STAGE = 'Generating response…'
 const enabled = { state: 'enabled' } as const
 const disabled = (reason: string) => ({ state: 'disabled', reason }) as const
 const busy = (label: string) => ({ state: 'busy', label }) as const
@@ -76,7 +76,7 @@ const MATRIX: Array<[string, Partial<ComposerInput>, Composer]> = [
   ],
   [
     'C4 sending (answered, before the first turn.status)',
-    { streamPhase: 'sending', stageLabel: 'Loading context...' },
+    { streamPhase: 'sending', stageLabel: 'Loading context…' },
     { send: busy(T.sendingLabel), refusal: refused(T.replyInFlight), status: progress(T.sendingLabel) },
   ],
   [
@@ -106,8 +106,8 @@ const MATRIX: Array<[string, Partial<ComposerInput>, Composer]> = [
   ],
   [
     'C8 bootstrap pending (before the first turn.status)',
-    { bootstrap: 'live', streamPhase: 'sending', stageLabel: 'Loading context...', hasText: false },
-    { send: disabled(T.replyInFlight), refusal: refused(T.replyInFlight), status: progress('Loading context...') },
+    { bootstrap: 'live', streamPhase: 'sending', stageLabel: 'Loading context…', hasText: false },
+    { send: disabled(T.replyInFlight), refusal: refused(T.replyInFlight), status: progress('Loading context…') },
   ],
   [
     'C8 bootstrap pending, generating, text typed meanwhile',

@@ -5,7 +5,6 @@ import type { TreeMessage } from '../../types/tree'
 import { UserConversationMessage } from './UserConversationMessage'
 import { AssistantConversationMessage } from './AssistantConversationMessage'
 import { getBranchSummaryLabelForMessage } from './branchConversationView'
-import { isPersistedMessageId } from './assistantAnnotationLogic'
 import { MergeProposalCard } from '../merge/MergeProposalCard'
 import { MergeEventMessage } from '../merge/MergeEventMessage'
 import { Button } from '../ui/button'
@@ -47,7 +46,6 @@ type MessageRowProps = {
   isFailed?: boolean
   replyFailedNote?: string | null
   readOnly?: boolean
-  isLastReply?: boolean
   conversationModel: string
   onRetryFailedMessage: (messageId: string) => void
   onDismissFailedMessage: (messageId: string) => void
@@ -67,7 +65,6 @@ const renderMessageRow = ({
   isFailed = false,
   replyFailedNote = null,
   readOnly = false,
-  isLastReply = false,
   conversationModel,
   onRetryFailedMessage,
   onDismissFailedMessage,
@@ -118,30 +115,10 @@ const renderMessageRow = ({
       key={message.id}
       message={message}
       readOnly={readOnly}
-      isLastReply={isLastReply}
       conversationModel={conversationModel}
       onBranchFollowupCreated={onBranchFollowupCreated}
     />
   )
-}
-
-/** Whether a row renders as an assistant reply (the last branch of `renderMessageRow`). */
-const isAssistantReplyRow = (message: TreeMessage) =>
-  message.role !== 'user' &&
-  !getBranchSummaryLabelForMessage(message) &&
-  message.metadata?.eventType !== STRUCTURAL_MESSAGE_TYPES.mergeProposal &&
-  message.metadata?.eventType !== STRUCTURAL_MESSAGE_TYPES.mergeEvent
-
-/**
- * The id of the node's last reply that can carry "Branch from this reply": its
- * control stays visible, earlier ones show on hover or focus (A09 R1 item 16).
- */
-const lastBranchableReplyId = (messages: TreeMessage[]): string | null => {
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const message = messages[index]
-    if (isAssistantReplyRow(message) && isPersistedMessageId(message.id)) return message.id
-  }
-  return null
 }
 
 /**
@@ -262,7 +239,6 @@ export const ConversationMessageList = ({
   conversationScrollRef,
   bottomAnchorRef,
 }: ConversationMessageListProps) => {
-  const lastReplyId = lastBranchableReplyId(messages)
   return (
     <div
       ref={conversationScrollRef}
@@ -316,7 +292,6 @@ export const ConversationMessageList = ({
                 nodeId,
                 isFailed: failedMessageIds.has(message.id),
                 replyFailedNote: replyFailedNote?.messageId === message.id ? replyFailedNote.text : null,
-                isLastReply: message.id === lastReplyId,
                 conversationModel,
                 onRetryFailedMessage,
                 onDismissFailedMessage,

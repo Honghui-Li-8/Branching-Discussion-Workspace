@@ -40,6 +40,7 @@ import type { AppRouter } from '@branching/shared'
 import { DiscussionTreeView } from '../DiscussionTreeView'
 import type { BranchFollowupBootstrap } from '../discussion-tree/hooks/useDiscussionTreeUiState'
 import { parseConversationStreamEvent } from '../discussion-tree/hooks/conversationStreamState'
+import { STREAM_SILENCE_TIMEOUT_MS } from '../discussion-tree/hooks/useNodeConversation'
 import { renderWithProviders } from '../../testing/renderWithProviders'
 import { trpcFetch } from '../../testing/trpcFetch'
 import { seriousViolations } from '../../testing/axe'
@@ -436,7 +437,11 @@ describe('conversation-flow seam (A11d)', () => {
       await turn.tokens('Churn ', 'falls.')
       expect(inThread('Churn falls.')).toHaveLength(1)
       expectSend({ reason: REPLY_WAIT })
-      expectLine(/^Generating response\.\.\. \(\d+s\)$/)
+      // Review F13 (1): the reason shows once, under Merge, and is Send's description too.
+      expect(within(panel()).queryAllByText(REPLY_WAIT).filter((element) => !element.closest(LIVE))).toHaveLength(1)
+      // Review F13 (3): the stage line ends in the ellipsis character, as "Sending…" does.
+      expectLine(/^Generating response… \(\d+s\)$/)
+      expect(within(panel()).queryAllByText(/\.\.\./)).toHaveLength(0)
       expect(politeRegion().textContent).toBe('')
       expect(await seriousViolations(container)).toHaveLength(0)
 
@@ -513,6 +518,30 @@ describe('conversation-flow seam (A11d)', () => {
       pressEnter()
       await waitFor(() => expect(backend.sends).toHaveLength(2))
       expect(backend.sends[1].text).toBe(NEXT_QUESTION)
+      await settled()
+    })
+
+    // Review F6: C2's rule holds underneath the reply wait. An empty box has
+    // nothing to keep, so Enter and Send on it are a silent no-op.
+    it('C5: Enter or Send on an empty box while the reply is generating announces nothing', async () => {
+      const { container, backend, openBranch, send, settled } = renderFlow()
+      await openBranch()
+      const first = await send(QUESTION)
+      const turn = stream(first.turnId ?? '')
+      await turn.status('generating')
+      expect(composer().value).toBe('')
+
+      pressEnter()
+      await act(async () => {
+        fireEvent.click(sendButton())
+      })
+      await act(() => new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve())))
+
+      expect(alertRegion().textContent).toBe('')
+      expect(backend.sends).toHaveLength(1)
+      expectSend({ reason: REPLY_WAIT })
+      expect(await seriousViolations(container)).toHaveLength(0)
+      await turn.complete('Churn falls.')
       await settled()
     })
 
@@ -700,6 +729,60 @@ describe('conversation-flow seam (A11d)', () => {
       expect(await seriousViolations(flow.container)).toHaveLength(0)
     })
 
+    // Review F1: Retry is a send, so it waits for a reply in flight like Send
+    // and Enter do (P4.3), and says so without moving focus off Retry.
+    it('P4.3, C5: Retry on a "Not sent" message while another reply is generating is refused; that reply keeps streaming', async () => {
+      const flow = renderFlow()
+      await failFirstSend(flow)
+      const second = await flow.send(NEXT_QUESTION)
+      const turn = stream(second.turnId ?? '')
+      await turn.status('generating')
+      await turn.tokens('Partial reply')
+      expect(inThread('Partial reply')).toHaveLength(1)
+
+      const retryButton = within(panel()).getByRole('button', { name: 'Retry' })
+      retryButton.focus()
+      retry()
+
+      await waitFor(() => expect(alertRegion().textContent).toBe(REPLY_WAIT))
+      expect(document.activeElement).toBe(retryButton)
+      expect(flow.backend.sends).toHaveLength(2)
+      expect(turn.source().closed).toBe(false)
+      expect(inThread('Partial reply')).toHaveLength(1)
+      expect(inThread(COPY.notSent)).toHaveLength(1)
+      expectSend({ reason: REPLY_WAIT })
+      expect(await seriousViolations(flow.container)).toHaveLength(0)
+
+      // The reply finishes; Retry sends now, with the message's own key.
+      await turn.complete('Partial reply.')
+      await flow.settled()
+      retry()
+      await waitFor(() => expect(flow.backend.sends[2]?.outcome).toBe('created'))
+      await flow.settled()
+      expect(flow.backend.sends[2].idempotencyKey).toBe(flow.backend.sends[0].idempotencyKey)
+      expect(inThread(COPY.notSent)).toHaveLength(0)
+    })
+
+    it('P4.3, C4: Retry on a "Not sent" message while another send is on its way is refused, not swallowed', async () => {
+      const flow = renderFlow()
+      await failFirstSend(flow)
+      const held = flow.backend.hold('conversationSend')
+      typeMessage(NEXT_QUESTION)
+      pressEnter()
+      await waitFor(() => expect(flow.backend.sends).toHaveLength(2))
+      expectSend('busy')
+
+      retry()
+
+      await waitFor(() => expect(alertRegion().textContent).toBe(REPLY_WAIT))
+      expect(flow.backend.sends).toHaveLength(2)
+      expect(inThread(COPY.notSent)).toHaveLength(1)
+      await act(async () => held.resolve())
+      await flow.settled()
+      expect(flow.backend.sends).toHaveLength(2)
+      expect(await seriousViolations(flow.container)).toHaveLength(0)
+    })
+
     /** The server saved a reply for `turnId` on `nodeId` that no stream event delivered. */
     const saveReplyOnServer = (backend: ConversationBackend, nodeId: string, turnId: string, content: string) =>
       backend.state.messagesByNode[nodeId].push({
@@ -737,13 +820,34 @@ describe('conversation-flow seam (A11d)', () => {
       expect(inThread('Churn ')).toHaveLength(0)
       expect(inThread(/Generating response/)).toHaveLength(0)
       expect(within(panel()).getByRole('button', { name: MERGE }).hasAttribute('aria-disabled')).toBe(false)
-      // C13: the line says the reply's status is unknown, announced politely; Send is free.
-      expectLine(COPY.streamLost)
+      // C13 resolved (review F13 (4)): the refetch brought the turn's reply, so
+      // its status is known and the line no longer says it is not; Send is free.
+      await waitFor(() => expect(inThread(COPY.streamLost)).toHaveLength(0))
       expect(inThread(/Failed to send message/)).toHaveLength(0)
-      await waitFor(() => expect(politeRegion().textContent).toBe(COPY.streamLost))
+      expect(politeRegion().textContent).not.toBe(COPY.streamLost)
       expectSend({ reason: COPY.empty })
       typeMessage(NEXT_QUESTION)
       expectSend('enabled')
+      expect(await seriousViolations(container)).toHaveLength(0)
+    })
+
+    it('P4.14, C13: a stream lost for good with no saved reply keeps "Reply status unknown." after the refetch', async () => {
+      const { container, calls, openBranch, send, settled } = renderFlow()
+      await openBranch()
+      const record = await send(QUESTION)
+      const turn = stream(record.turnId ?? '')
+      await turn.status('generating')
+      await turn.tokens('Churn ')
+      const readsBefore = callsTo(calls, 'messagesByNode')
+
+      await turn.fail()
+      await settled()
+
+      expect(callsTo(calls, 'messagesByNode')).toBeGreaterThan(readsBefore)
+      expect(inThread('Churn ')).toHaveLength(0)
+      expectLine(COPY.streamLost)
+      await waitFor(() => expect(politeRegion().textContent).toBe(COPY.streamLost))
+      expectSend({ reason: COPY.empty })
       expect(await seriousViolations(container)).toHaveLength(0)
     })
 
@@ -776,6 +880,108 @@ describe('conversation-flow seam (A11d)', () => {
       expect(inThread('Churn falls.')).toHaveLength(1)
       expect(within(panel()).getByRole('button', { name: MERGE }).hasAttribute('aria-disabled')).toBe(false)
       expect(await seriousViolations(container)).toHaveLength(0)
+    })
+
+    /**
+     * Holds the hook's silence timers (`STREAM_SILENCE_TIMEOUT_MS`) so a case
+     * can fire the live one; every other timer runs for real. A plain wrapper,
+     * not a jest mock: Testing Library reads a mocked `setTimeout` as fake
+     * timers.
+     */
+    const holdSilenceTimers = () => {
+      const realSetTimeout = window.setTimeout
+      const realClearTimeout = window.clearTimeout
+      const held = new Map<number, () => void>()
+      let nextId = 1_000_000
+      window.setTimeout = ((handler: TimerHandler, delay?: number, ...args: unknown[]) => {
+        if (delay !== STREAM_SILENCE_TIMEOUT_MS || typeof handler !== 'function') {
+          return realSetTimeout(handler, delay, ...args)
+        }
+        nextId += 1
+        held.set(nextId, () => handler(...args))
+        return nextId
+      }) as typeof window.setTimeout
+      window.clearTimeout = ((id?: number) => {
+        if (id !== undefined && held.delete(id)) return
+        realClearTimeout(id)
+      }) as typeof window.clearTimeout
+      return {
+        live: () => held.size,
+        fire: () =>
+          act(async () => {
+            const timers = [...held.values()]
+            held.clear()
+            timers.forEach((timer) => timer())
+          }),
+        restore: () => {
+          window.setTimeout = realSetTimeout
+          window.clearTimeout = realClearTimeout
+        },
+      }
+    }
+
+    // Review F2: a turn whose generator died leaves the stream open (or
+    // reconnecting) with heartbeats only, which never reach script. The wait
+    // is bounded: silence for STREAM_SILENCE_TIMEOUT_MS ends the turn as lost.
+    it('P4.14, C13: a stream that goes silent while reconnecting is ended as lost after the bound; Send and Merge are free', async () => {
+      const silence = holdSilenceTimers()
+      try {
+        const { container, backend, calls, openBranch, send, settled } = renderFlow()
+        await openBranch()
+        const record = await send(QUESTION)
+        const turn = stream(record.turnId ?? '')
+        await turn.status('generating')
+        await turn.tokens('Churn ')
+        await settled()
+        // Each event re-arms the one bound; it has not run out yet.
+        expect(silence.live()).toBe(1)
+        expect(inThread(/Generating response/)).toHaveLength(1)
+
+        // The server's turn died: the browser reconnects, and nothing arrives.
+        saveReplyOnServer(backend, BRANCH_ID, record.turnId ?? '', 'Churn falls.')
+        await act(async () => {
+          turn.source().reconnecting()
+        })
+        const readsBefore = callsTo(calls, 'messagesByNode')
+        await silence.fire()
+        await settled()
+
+        expect(turn.source().closed).toBe(true)
+        expect(callsTo(calls, 'messagesByNode')).toBeGreaterThan(readsBefore)
+        await waitFor(() => expect(inThread('Churn falls.')).toHaveLength(1))
+        expect(inThread(/Generating response/)).toHaveLength(0)
+        // The refetch brought the reply: no "Reply status unknown." (review F13 (4)).
+        await waitFor(() => expect(inThread(COPY.streamLost)).toHaveLength(0))
+        expect(within(panel()).getByRole('button', { name: MERGE }).hasAttribute('aria-disabled')).toBe(false)
+        typeMessage(NEXT_QUESTION)
+        expectSend('enabled')
+        expect(await seriousViolations(container)).toHaveLength(0)
+      } finally {
+        silence.restore()
+      }
+    })
+
+    it('P4.14: the silence bound does nothing once the turn has ended', async () => {
+      const silence = holdSilenceTimers()
+      try {
+        const { openBranch, send, settled } = renderFlow()
+        await openBranch()
+        const record = await send(QUESTION)
+        const turn = stream(record.turnId ?? '')
+        await turn.status('generating')
+        await turn.complete('Churn falls.')
+        await settled()
+
+        await silence.fire()
+        await settled()
+
+        expect(inThread('Churn falls.')).toHaveLength(1)
+        expect(inThread(COPY.streamLost)).toHaveLength(0)
+        await waitFor(() => expect(politeRegion().textContent).toBe(COPY.replyReady))
+        expectSend({ reason: COPY.empty })
+      } finally {
+        silence.restore()
+      }
     })
   })
 
@@ -867,6 +1073,31 @@ describe('conversation-flow seam (A11d)', () => {
       expect(await seriousViolations(container)).toHaveLength(0)
     })
 
+    // Walk W4: the conclusion is derived from the loaded messages, so a failed
+    // load does not know whether there is one; the header must not say "none".
+    it('C1: the header claims no conclusion while the messages failed to load; Retry brings it back', async () => {
+      const { backend, settled } = renderFlow()
+      backend.failNext('messagesByNode', 'Network down.')
+      const card = await within(await screen.findByRole('region', { name: 'Discussion tree view' })).findByRole(
+        'treeitem',
+        { name: ROOT_TITLE },
+      )
+      fireEvent.click(within(card).getByRole('button', { name: `Open ${ROOT_TITLE}` }))
+      await waitFor(() => expectSend({ reason: COPY.loadFailed }))
+      await settled()
+      const header = () => panel().querySelector('header')!
+      expect(within(header()).queryByText('No conclusion yet.')).toBeNull()
+      expect(header().querySelector('p[title]')).toBeNull()
+
+      fireEvent.click(within(panel()).getByRole('button', { name: 'Retry' }))
+
+      await waitFor(() => expect(inThread(ROOT_REPLY_TEXT)).toHaveLength(1))
+      await settled()
+      const conclusion = header().querySelector('p[title]')
+      expect(conclusion?.textContent).toBeTruthy()
+      expect(conclusion?.textContent).not.toBe('No conclusion yet.')
+    })
+
     it('C1 → C3: Retry on the failed load loads the messages again and frees Send (P1.6)', async () => {
       const { container, backend, calls, settled } = renderFlow()
       backend.failNext('messagesByNode', 'Network down.')
@@ -924,7 +1155,7 @@ describe('conversation-flow seam (A11d)', () => {
   })
 
   describe('the status line and its live regions', () => {
-    const LINE = { message: 'Generating response... (3s)', className: 'border-info-wash bg-info-tint text-info-strong' }
+    const LINE = { message: 'Generating response… (3s)', className: 'border-info-wash bg-info-tint text-info-strong' }
     const renderLine = (props: Partial<Parameters<typeof ConversationStatusLine>[0]>, present: boolean) => {
       const base = {
         entry: LINE,
@@ -1033,7 +1264,7 @@ describe('conversation-flow seam (A11d)', () => {
       // C8: the follow-up was sent by the branch menu, so Send waits (not busy)
       // and the line shows the stage, silently; the follow-up carries nothing (P4.9).
       expectSend({ reason: REPLY_WAIT })
-      expectLine(/^Loading context\.\.\. \(\d+s\)$/)
+      expectLine(/^Loading context… \(\d+s\)$/)
       expect(within(panel()).queryAllByText(/Sending/)).toHaveLength(0)
       expect(FakeEventSource.all(seeded.turnId)).toHaveLength(1)
       // Inside act: the status poll answers every second while the scan runs.

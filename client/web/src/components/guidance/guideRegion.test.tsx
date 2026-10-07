@@ -189,6 +189,8 @@ describe('guide region: offer, steps and completion (A09)', () => {
     })
     const step1 = await waitFor(() => stepText(STEP_1))
     await waitFor(() => expect(document.activeElement).toBe(step1))
+    // A11d r1-20: the control is hidden until hover or focus, so step 1 says how to reveal it.
+    expect(step1.textContent).toContain('Hover over it, or Tab to it, to show Branch from this reply; choose it,')
     expect(live().textContent).toBe(READY_1)
     expect(getGuidanceSession().pendingRequest).toBeNull()
     expect(currentStep()?.textContent).toBe('1. Branch')

@@ -2,6 +2,7 @@ import { type KeyboardEvent, type RefObject, type SubmitEvent, useId } from "rea
 import { Button } from "../ui/button";
 import { mergeControlAria } from "../merge/mergeFlowState";
 import type { ComposerSend } from "./composerState";
+import { DEFAULT_COMPOSER_HINT } from "./conversationComposerConstants";
 
 
 type ConversationComposerProps = {
@@ -16,8 +17,10 @@ type ConversationComposerProps = {
   conversationInputRef: RefObject<HTMLTextAreaElement | null>;
   /** Send's state, from `deriveComposer`. */
   send: ComposerSend;
-  /** The element already showing Send's reason (the panel's status line), so it is not shown twice. */
+  /** The element already showing Send's reason (the status line, or Merge's reason), so it is not shown twice. */
   sendReasonElsewhereId?: string | null;
+  /** The box's placeholder: a hint the caller sets (a suggested input or follow-up); today's text by default. */
+  hint?: string;
 };
 
 // A11d (H4): Send is never natively `disabled`, which would drop focus to the
@@ -38,6 +41,7 @@ export const ConversationComposer = ({
   conversationInputRef,
   send,
   sendReasonElsewhereId = null,
+  hint = DEFAULT_COMPOSER_HINT,
 }: ConversationComposerProps) => {
   // Model picker UI is intentionally disabled for initial plumbing.
   // Keep these references to preserve wiring and satisfy strict TS no-unused checks.
@@ -63,7 +67,7 @@ export const ConversationComposer = ({
           onKeyDown={onConversationKeyDown}
           aria-label="Message"
           className="min-h-6 max-h-60 w-full resize-none rounded-md border border-border-default bg-bg-subtle px-3 py-2 text-body leading-6 text-text-default transition-colors focus:border-accent-default focus:bg-bg-default focus:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2"
-          placeholder="Message..."
+          placeholder={hint}
           rows={1}
         />
         <Button
@@ -75,8 +79,14 @@ export const ConversationComposer = ({
           Send
         </Button>
       </div>
+      {/* Not shown while the follow-up menu is open: its own "Type a
+          follow-up first." sits just above, and the menu is where the user is
+          (review F13). Still Send's description. */}
       {showsReason ? (
-        <p id={reasonId} className="m-0 mt-1 text-right text-caption text-text-muted">
+        <p
+          id={reasonId}
+          className="m-0 mt-1 text-right text-caption text-text-muted [aside:has([data-followup-menu])_&]:hidden"
+        >
           {reason}
         </p>
       ) : null}

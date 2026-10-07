@@ -35,22 +35,23 @@ const replyExcerpt = (content: string): string => {
 }
 
 /**
- * A11d (A09 R1 item 16, owner 2026-10-04): one branch affordance per reply,
- * shown on the last reply and revealed on earlier ones while the reply is
- * hovered or holds focus. Opacity only: never `display: none` or
- * `visibility: hidden`, so the control stays in the Tab order and the
- * accessibility tree, and focus reveals it with its ring. A device without
- * hover (touch) always shows it, since nothing there could reveal it.
+ * A11d (A09 R1 item 16, owner 2026-10-04; r1-20, owner 2026-10-06): one
+ * branch affordance per reply, hidden until the reply is hovered or holds
+ * focus, on every reply, the last one too. Opacity only: never
+ * `display: none` or `visibility: hidden`, so the control stays in the Tab
+ * order and the accessibility tree, and focus reveals it with its ring. A
+ * device without hover (touch) always shows it, since nothing there could
+ * reveal it; so does any device with a touchscreen (`any-pointer: coarse`),
+ * because `hover: none` describes the primary pointer only and misses a
+ * touchscreen laptop (walk W2, review F16-1).
  */
 const REVEAL_ON_REPLY_HOVER_OR_FOCUS =
-  'opacity-0 transition-[color,background-color,opacity] duration-150 group-hover/reply:opacity-100 group-focus-within/reply:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100'
+  'opacity-0 transition-[color,background-color,opacity] duration-150 group-hover/reply:opacity-100 group-focus-within/reply:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 [@media(any-pointer:coarse)]:opacity-100'
 
 type AssistantConversationMessageProps = {
   message: TreeMessage
   conversationModel: string
   readOnly?: boolean
-  /** The conversation's last reply keeps its branch control visible (the guide's step 1 target). */
-  isLastReply?: boolean
   onBranchFollowupCreated?: (
     nodeId: string,
     branchFollowupBootstrap: BranchFollowupBootstrap,
@@ -61,7 +62,6 @@ export const AssistantConversationMessage = ({
   message,
   conversationModel,
   readOnly = false,
-  isLastReply = false,
   onBranchFollowupCreated,
 }: AssistantConversationMessageProps) => {
   const citations = getRenderableCitations(message)
@@ -117,10 +117,7 @@ export const AssistantConversationMessage = ({
               type="button"
               variant="ghost"
               size="sm"
-              className={cn(
-                'text-text-secondary focus-visible:ring-focus',
-                !isLastReply && REVEAL_ON_REPLY_HOVER_OR_FOCUS,
-              )}
+              className={cn('text-text-secondary focus-visible:ring-focus', REVEAL_ON_REPLY_HOVER_OR_FOCUS)}
               aria-describedby={excerptId}
               onClick={(event) => wholeReplyRef.current?.selectWholeReply(event.currentTarget)}
             >

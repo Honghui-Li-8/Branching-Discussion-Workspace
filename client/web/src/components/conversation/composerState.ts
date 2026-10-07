@@ -27,7 +27,7 @@ export type ComposerInput = {
   /** The send request has not been answered yet. */
   isSendPending: boolean
   streamPhase: ConversationStreamPhase
-  /** The stream's stage label while a reply is written ("Generating response..."). */
+  /** The stream's stage label while a reply is written ("Generating response…"). */
   stageLabel: string | null
   lastOutcome: ConversationTurnOutcome | null
   /** Why the last send or reply failed, as the hook reports it. */

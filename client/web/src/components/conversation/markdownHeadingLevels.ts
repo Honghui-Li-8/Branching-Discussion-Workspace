@@ -28,7 +28,10 @@ const ATX_HEADING = new RegExp(`${CONTAINER_PREFIX} {0,3}(#{1,6})(?:[ \\t]|$)`)
 const SETEXT_UNDERLINE = /^ {0,3}(=+|-+)[ \t]*$/
 // Lines a setext underline cannot belong to: blank, a list item, a quote, a table row.
 const NOT_A_PARAGRAPH = /^\s*$|^\s*(?:[-*+]|\d{1,9}[.)])\s|^\s*>|^\s*\|/
-const FENCE = /^ {0,3}(`{3,}|~{3,})/
+// A code fence, also opened or closed inside block quotes and list items
+// (review F8). Looser than CommonMark on indentation on purpose: reading too
+// much as code can only under-count headings, which never skips a level.
+const FENCE = /^(?: {0,3}>[ \t]?)*[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?(`{3,}|~{3,})/
 
 /** The heading levels a Markdown source uses, outside fenced code, sorted and unique. */
 export const usedHeadingLevels = (source: string): HeadingLevel[] => {

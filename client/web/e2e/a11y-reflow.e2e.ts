@@ -2054,6 +2054,10 @@ test.describe('reflow contract (ADR-0004) — conversation (A11d)', () => {
         } else if (script === 'generating') {
           await expect(panelText(panel, A11D_DRAFT_TOKENS)).toBeVisible()
           await expect(send).toHaveAttribute('aria-disabled', 'true')
+          // Review F13 (1): Merge and Send wait for the same reply; the reason shows once.
+          await expect(panel.getByText(COMPOSER_COPY.replyInFlight, { exact: true }).filter({ visible: true })).toHaveCount(1)
+          // Review F13 (3): the stage line ends in the ellipsis character.
+          await expect(panelText(panel, /^Generating response… \(\d+s\)$/)).toBeVisible()
         } else if (script === 'send-failed') {
           await expect(panelText(panel, COMPOSER_COPY.notSent)).toBeVisible()
           await expectTargetSize(panel.getByRole('button', { name: 'Retry', exact: true }), `Retry (${state}) at ${width}px`)
@@ -2081,6 +2085,8 @@ test.describe('reflow contract (ADR-0004) — conversation (A11d)', () => {
       const branch = page.getByRole('button', { name: 'Branch', exact: true })
       await expect(branch).toHaveAttribute('aria-disabled', 'true')
       await expect(page.getByText(COMPOSER_COPY.emptyFollowup)).toBeVisible()
+      // Review F13 (2): the composer's empty-box line does not stack under the menu's.
+      await expect(panel.getByText(COMPOSER_COPY.empty, { exact: true })).toBeHidden()
 
       await expectTargetSize(page.getByRole('button', { name: 'Close selection menu' }), `menu close at ${width}px`)
       const chips = followupMenu(page).getByRole('button', { name: /\?$/ })
@@ -2099,6 +2105,10 @@ test.describe('reflow contract (ADR-0004) — conversation (A11d)', () => {
       })
       await expectNoShellOverflowWithMenu(page, `follow-up menu open ${width}px`)
       await evidenceScreenshot(page, width, 'a11d-followup-menu')
+
+      // Closed, the composer's line is back under the empty box.
+      await page.getByRole('button', { name: 'Close selection menu' }).click()
+      await expect(panel.getByText(COMPOSER_COPY.empty, { exact: true })).toBeVisible()
     })
   }
 
@@ -2160,7 +2170,11 @@ test.describe('reflow contract (ADR-0004) — conversation (A11d)', () => {
     await expectContrast(idle.panel.getByRole('button', { name: /^Inherited history/ }), 'inherited-history toggle')
     await expectContrast(panelText(idle.panel, 'Start from the value a team gets'), 'inherited reply text')
     await expectContrast(panelText(idle.panel, COMPOSER_COPY.empty), "Send's reason (C2)")
-    await expectContrast(idle.panel.getByRole('button', { name: 'Branch from this reply', exact: true }), 'Branch from this reply')
+    // Hidden until hover on every reply (r1-20): measured revealed, under the pointer.
+    const replyControl = idle.panel.getByRole('button', { name: 'Branch from this reply', exact: true })
+    await replyControl.hover()
+    await expect(replyControl).toHaveCSS('opacity', '1')
+    await expectContrast(replyControl, 'Branch from this reply')
 
     await idle.composer.fill(A11D_QUESTION)
     await idle.composer.press('Enter')
@@ -2195,7 +2209,70 @@ test.describe('reflow contract (ADR-0004) — conversation (A11d)', () => {
     await expectContrast(panelText(loadFailed.panel, /^Failed to load messages:/), 'load failure (C1)')
   })
 
-  // R1-7: the conclusion shows only when the header is at least 36rem wide,
+  // Review F4: the threshold must not remove the conclusion from the default
+  // layout (A11a showed it there). The default 560px docked panel's header
+  // content box is about 527px, so it clears 32rem (512px).
+  test('header: the conclusion shows in the default docked panel at 1440', async ({ page }) => {
+    const { panel } = await openMergeableBranch(page, 1440)
+    const panelWidth = (await panel.boundingBox())?.width ?? 0
+    expect(panelWidth, 'default docked width').toBeGreaterThanOrEqual(550)
+    expect(panelWidth, 'default docked width').toBeLessThanOrEqual(570)
+    const conclusion = panel.locator('header').locator('p[title]')
+    await expect(conclusion, 'conclusion at the default docked width').toBeVisible()
+    await expectNoShellOverflow(page, 'header at the default docked width')
+  })
+
+  // Walk W1: a whole-reply branch takes the reply's opening words as its topic,
+  // so most branch topics are long. Beside Merge (or Generating…, or Cancel
+  // merge) and Close, the long topic once left the conclusion 0px wide:
+  // invisible, yet still read by a screen reader. Whenever it shows, both it
+  // and the topic keep a readable width.
+  test('header: a long branch topic leaves the conclusion a usable width beside the merge controls at 1440', async ({
+    page,
+  }) => {
+    const LONG_TOPIC = 'Starting now can work if you keep the first release small and protect the time to make it'
+    const backend = createMergeFixtures()
+    const nodesByWorkspace = backend.fixtures.nodesByWorkspace
+    backend.fixtures.nodesByWorkspace = (input) =>
+      (nodesByWorkspace(input) as Array<{ id: string; title: string }>).map((node) =>
+        node.id === 'n-branch' ? { ...node, title: LONG_TOPIC } : node,
+      )
+    await mockAuthenticated(page, { workspaces: POPULATED, fixtures: backend.fixtures })
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto(PATHS.root)
+    await page.waitForLoadState('networkidle')
+    const tree = page.getByRole('tree', { name: 'Discussion tree' })
+    await tree.getByRole('button', { name: `Open ${LONG_TOPIC}` }).click()
+    const panel = page.getByRole('complementary', { name: 'Conversation' })
+    await expect(panel.getByRole('group', { name: 'Branch provenance' })).toBeVisible()
+    const header = panel.locator('header')
+    const topic = header.getByRole('heading', { level: 2, name: LONG_TOPIC })
+    const conclusion = header.locator('p[title]')
+
+    const expectBothReadable = async (state: string) => {
+      await expect(conclusion, `conclusion beside ${state}`).toBeVisible()
+      const conclusionWidth = (await conclusion.boundingBox())?.width ?? 0
+      const topicWidth = (await topic.boundingBox())?.width ?? 0
+      expect(conclusionWidth, `conclusion width beside ${state}`).toBeGreaterThanOrEqual(120)
+      expect(topicWidth, `topic width beside ${state}`).toBeGreaterThanOrEqual(120)
+      await expectNoShellOverflow(page, `header beside ${state}`)
+    }
+
+    const merge = panel.getByRole('button', MERGE_BUTTON)
+    await expect(merge).toHaveText('Merge')
+    await expectBothReadable('Merge')
+
+    const release = backend.hold('initiateNodeMerge')
+    await merge.click()
+    await expect(merge).toHaveText('Generating…')
+    await expectBothReadable('Generating…')
+
+    release()
+    await expect(panel.getByRole('button', CANCEL_MERGE_BUTTON)).toBeVisible()
+    await expectBothReadable('Cancel merge')
+  })
+
+  // R1-7: the conclusion shows only when the header is at least 32rem wide,
   // whatever the viewport. At lg, docked at ~400px and at 300px, it is hidden
   // and the topic is never narrower than it; fullscreen at lg shows it.
   test('header: the conclusion follows the header width, not the viewport (docked 400 and 300 at lg)', async ({
@@ -2379,15 +2456,16 @@ test.describe('reflow contract (ADR-0004) — guided first run (A09)', () => {
 })
 
 /**
- * A11d, A09 R1 item 16 (owner, 2026-10-04): one "Branch from this reply" per
- * reply. The last reply's stays visible (the guide's step 1 target); earlier
- * replies reveal theirs on hover or keyboard focus. Hidden by opacity only, so
- * the control keeps its name, its box and its place in the Tab order. The
+ * A11d, A09 R1 item 16 (owner, 2026-10-04) and r1-20 (owner, 2026-10-06):
+ * one "Branch from this reply" per reply, hidden until hover on every reply,
+ * the last one too; hover or keyboard focus within the reply reveals it.
+ * Hidden by opacity only, so the control keeps its name, its box and its
+ * place in the Tab order. A device with a touchscreen always shows it. The
  * guided example's root has two replies, so it is the case under test.
  */
 test.describe('"Branch from this reply" reveal (A11d; A09 R1 item 16)', () => {
   for (const width of [1440, 390]) {
-    test(`one control per reply; hover and Tab reveal an earlier reply's at ${width}px`, async ({ page }) => {
+    test(`one control per reply; hover and Tab reveal each reply's, the last one's too, at ${width}px`, async ({ page }) => {
       const { panel } = await openGuidedExample(page, width, 1)
       // The guide's way back opens the root, as step 1's own case does.
       await guideRegionOf(page).getByRole('button', { name: GUIDE_ACTION_LABELS['open-main-topic'], exact: true }).click()
@@ -2409,37 +2487,83 @@ test.describe('"Branch from this reply" reveal (A11d; A09 R1 item 16)', () => {
         await lastRow.getAttribute('data-reply-id'),
       )
 
-      // At rest, with the pointer on the last reply: the last control shows, the earlier one does not.
+      // At rest, the pointer off the replies: neither control shows, the last one included.
+      await panel.getByRole('heading', { name: GUIDED_ROOT_TITLE }).hover()
+      await expect(earlier).toHaveCSS('opacity', '0')
+      await expect(last).toHaveCSS('opacity', '0')
+      // Hidden by opacity only: still laid out, a 24×24 target, and in the accessibility tree.
+      for (const control of [earlier, last]) {
+        await expect(control).toBeVisible()
+        await expectTargetSize(control, `hidden Branch from this reply at ${width}px`)
+      }
+
+      // Hover reveals each reply's own; moving away hides it again.
       await lastRow.locator('p').first().hover()
       await expect(last).toHaveCSS('opacity', '1')
       await expect(earlier).toHaveCSS('opacity', '0')
-      // Hidden by opacity only: still laid out, a 24×24 target, and in the accessibility tree.
-      await expect(earlier).toBeVisible()
-      await expectTargetSize(earlier, `hidden Branch from this reply at ${width}px`)
-
-      // Hover reveals it; moving away hides it again.
+      await expectContrast(last, `revealed last Branch from this reply at ${width}px`)
       await earlierRow.locator('p').first().hover()
       await expect(earlier).toHaveCSS('opacity', '1')
+      await expect(last).toHaveCSS('opacity', '0')
       await expectContrast(earlier, `revealed Branch from this reply at ${width}px`)
-      await lastRow.locator('p').first().hover()
+      await panel.getByRole('heading', { name: GUIDED_ROOT_TITLE }).hover()
       await expect(earlier).toHaveCSS('opacity', '0')
 
-      // Tab reveals it, with the focus ring: walk back from the last control by keyboard.
-      await last.focus()
-      for (let presses = 0; presses < 12; presses += 1) {
-        if (await earlier.evaluate((el) => el === document.activeElement)) break
-        await page.keyboard.press('Shift+Tab')
+      // Tab reveals each, with the focus ring: from the box, walk back by keyboard to the last, then the earlier.
+      await panel.getByRole('textbox', { name: 'Message' }).focus()
+      for (const control of [last, earlier]) {
+        for (let presses = 0; presses < 12; presses += 1) {
+          if (await control.evaluate((el) => el === document.activeElement)) break
+          await page.keyboard.press('Shift+Tab')
+        }
+        await expect(control).toBeFocused()
+        await expect(control).toHaveCSS('opacity', '1')
+        expect(await control.evaluate((el) => getComputedStyle(el).boxShadow), 'focus ring').not.toBe('none')
       }
-      await expect(earlier).toBeFocused()
-      await expect(earlier).toHaveCSS('opacity', '1')
-      expect(await earlier.evaluate((el) => getComputedStyle(el).boxShadow), 'focus ring').not.toBe('none')
       await evidenceScreenshot(page, width, 'a11d-branch-reveal-focus')
 
-      // Enter on the revealed control opens the follow-up menu, as on the last reply.
+      // Enter on the revealed control opens the follow-up menu.
       await page.keyboard.press('Enter')
       await expect(page.getByRole('button', { name: 'Close selection menu' })).toBeVisible()
     })
   }
+
+  // A hybrid device: the primary pointer hovers (a trackpad), the screen is
+  // touch (walk W2, review F16-1); `hover: none` misses it. Chromium cannot
+  // emulate that pair (`hasTouch` makes the primary pointer coarse too, and
+  // CDP's media emulation ignores `any-pointer`), so the page's own
+  // `(any-pointer: coarse)` rules are applied as if the query matched.
+  test('a device with a touchscreen beside a hovering pointer shows every control at 1440px', async ({ page }) => {
+    const { panel } = await openGuidedExample(page, 1440, 1)
+    await guideRegionOf(page).getByRole('button', { name: GUIDE_ACTION_LABELS['open-main-topic'], exact: true }).click()
+    await expect(panel.getByRole('heading', { name: GUIDED_ROOT_TITLE })).toBeVisible()
+    await panel.getByRole('heading', { name: GUIDED_ROOT_TITLE }).hover()
+    const controls = panel.getByRole('button', { name: PRODUCT_LABELS.BRANCH_FROM_REPLY, exact: true })
+    await expect(controls).toHaveCount(2)
+    for (const control of await controls.all()) await expect(control).toHaveCSS('opacity', '0')
+
+    const applied = await page.evaluate(() => {
+      const rules: string[] = []
+      const collect = (list: CSSRuleList) => {
+        for (const rule of Array.from(list)) {
+          if (rule instanceof CSSMediaRule && /any-pointer:\s*coarse/.test(rule.conditionText)) {
+            const inner = Array.from(rule.cssRules).map((nested) => nested.cssText).join('\n')
+            const parent = rule.parentRule
+            rules.push(parent instanceof CSSStyleRule ? `${parent.selectorText} { ${inner} }` : inner)
+          } else if ('cssRules' in rule) {
+            collect((rule as CSSGroupingRule).cssRules)
+          }
+        }
+      }
+      for (const sheet of Array.from(document.styleSheets)) collect(sheet.cssRules)
+      const style = document.createElement('style')
+      style.textContent = rules.join('\n')
+      document.head.append(style)
+      return rules.length
+    })
+    expect(applied, 'the page has (any-pointer: coarse) rules').toBeGreaterThan(0)
+    for (const control of await controls.all()) await expect(control).toHaveCSS('opacity', '1')
+  })
 
   // Nothing on a touch screen can hover, so there every reply shows its control.
   test.describe('on a touch device (hover: none)', () => {
@@ -2450,7 +2574,7 @@ test.describe('"Branch from this reply" reveal (A11d; A09 R1 item 16)', () => {
         'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0 Mobile Safari/537.36',
     })
 
-    test('every reply shows its control at 390px, and a tap on an earlier one opens the menu', async ({ page }) => {
+    test('every reply, the last one too, shows its control at 390px, and a tap on an earlier one opens the menu', async ({ page }) => {
       const { panel } = await openGuidedExample(page, 390, 1)
       expect(await page.evaluate(() => matchMedia('(hover: none)').matches), 'the device reports no hover').toBe(true)
       await guideRegionOf(page).getByRole('button', { name: GUIDE_ACTION_LABELS['open-main-topic'], exact: true }).click()
