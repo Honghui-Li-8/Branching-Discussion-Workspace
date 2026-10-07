@@ -16,6 +16,7 @@ import { TEST_USER, pendingFetch, renderWithProviders } from '../testing/renderW
 import { trpcFetch } from '../testing/trpcFetch'
 import { seriousViolations } from '../testing/axe'
 import { tabStops } from '../testing/tabStops'
+import { expectPendingKeepsName, injectPendingSheet } from '../testing/pendingName'
 import { installMatchMedia, type MatchMediaControl } from '../testing/matchMedia'
 import { clearAuthenticatedUser, setAuthState } from '../store/slices/authSlice'
 import { setOpenNodeId } from '../store/slices/appShellSlice'
@@ -235,6 +236,8 @@ describe('signed-in shell layout (A10)', () => {
     fireEvent.keyDown(trigger, { key: 'Enter' })
     const menu = await screen.findByRole('menu')
     expect(within(menu).getByRole('menuitem', { name: /rename/i })).toBeTruthy()
+    // A13 stage 2: the open menu itself is scanned (it portals into the body).
+    expect(await seriousViolations(container)).toHaveLength(0)
     fireEvent.click(within(menu).getByRole('menuitem', { name: /delete/i }))
 
     const dialog = await screen.findByRole('alertdialog')
@@ -262,7 +265,7 @@ describe('signed-in shell layout (A10)', () => {
   })
 
   it('row actions: right-clicking a row still opens its context menu', async () => {
-    renderWithProviders(<WorkspaceLayout />, {
+    const { container } = renderWithProviders(<WorkspaceLayout />, {
       authStatus: 'authenticated',
       fetchImpl: trpcFetch({ workspacesList: () => WORKSPACES }),
     })
@@ -272,6 +275,8 @@ describe('signed-in shell layout (A10)', () => {
     const menu = await screen.findByRole('menu')
     expect(within(menu).getByRole('menuitem', { name: /rename/i })).toBeTruthy()
     expect(within(menu).getByRole('menuitem', { name: /delete/i })).toBeTruthy()
+    // A13 stage 2 (Surface row 8): scanned while open.
+    expect(await seriousViolations(container)).toHaveLength(0)
   })
 
   it('row actions: cancelling the delete confirm returns focus to whichever control opened it', async () => {
@@ -901,6 +906,52 @@ describe('signed-in shell layout (A10)', () => {
     sidebar().appendChild(rogue)
 
     expect(await seriousViolations(container)).not.toHaveLength(0)
+  })
+})
+
+describe('pending buttons keep their action name (A13 stage 2; A10 flag)', () => {
+  let removeSheet = () => {}
+  beforeEach(() => {
+    removeSheet = injectPendingSheet()
+  })
+  afterEach(() => removeSheet())
+
+  it.each([
+    ['Try guided example', 'workspaceCreateFromExample'],
+    ['New blank workspace', 'workspaceCreate'],
+    ['Choose a Database', 'workspaceCreateFromExample'],
+  ] as const)('welcome screen: "%s" while its create is in flight', async (label, procedure) => {
+    renderWithProviders(<WorkspaceLayout />, {
+      authStatus: 'authenticated',
+      fetchImpl: neverSettling(procedure, trpcFetch({ workspacesList: () => [] })),
+    })
+    const main = screen.getByRole('main', { name: 'Workspace' })
+    const button = await within(main).findByRole('button', { name: label })
+    await waitFor(() => expect(button).toHaveProperty('disabled', false))
+
+    fireEvent.click(button)
+
+    await waitFor(() => expect(button.getAttribute('aria-busy')).toBe('true'))
+    expect(expectPendingKeepsName(main, label)).toBe(button)
+  })
+
+  it.each([
+    ['New blank workspace', /^New blank workspace/, 'workspaceCreate'],
+    ['Choose a Database', /^Choose a Database/, 'workspaceCreateFromExample'],
+  ] as const)('create popover: "%s" while its create is in flight', async (_, name, procedure) => {
+    renderWithProviders(<WorkspaceLayout />, {
+      authStatus: 'authenticated',
+      fetchImpl: neverSettling(procedure, trpcFetch({ workspacesList: () => WORKSPACES })),
+    })
+    await within(sidebar()).findByRole('button', { name: rowName(WORKSPACES[0]) })
+    fireEvent.click(within(sidebar()).getByRole('button', { name: 'Create workspace' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Create workspace' })
+    const button = within(dialog).getByRole('button', { name })
+
+    fireEvent.click(button)
+
+    await waitFor(() => expect(button.getAttribute('aria-busy')).toBe('true'))
+    expect(expectPendingKeepsName(dialog, name)).toBe(button)
   })
 })
 

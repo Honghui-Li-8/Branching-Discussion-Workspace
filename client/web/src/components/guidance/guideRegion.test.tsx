@@ -21,6 +21,7 @@ import { WorkspaceLayout } from '../WorkspaceLayout'
 import { GUIDE_LIVE_CLEAR_MS } from './guidanceState'
 import { TEST_USER, renderWithProviders } from '../../testing/renderWithProviders'
 import { seriousViolations } from '../../testing/axe'
+import { expectPendingKeepsName, injectPendingSheet } from '../../testing/pendingName'
 import { setActiveWorkspaceId, setOpenNodeId } from '../../store/slices/appShellSlice'
 import { readGuidance, writeGuidance, type GuidanceRecord } from '../../lib/guidancePreference'
 import { getGuidanceSession } from './guidanceSession'
@@ -377,6 +378,29 @@ describe('guide region: offer, steps and completion (A09)', () => {
 
     expect(guide().textContent).toBe('')
     expect(live().textContent).toBe('')
+  })
+
+  it('completion: the busy "Start a fresh example" keeps its action name (A13 stage 2; A10 flag)', async () => {
+    const removeSheet = injectPendingSheet()
+    try {
+      const example = guidedExampleRows('guided-0')
+      const backend = createGuidanceBackend({ workspaces: [example.workspace], nodes: [example.root] })
+      backend.addChild('guided-0-root', 'child-0', { status: 'merged' })
+      const { store } = renderGuide(backend, startedRecord())
+      await openWhenSelected(store, 'guided-0', 'guided-0-root')
+      const fresh = await within(guide()).findByRole('button', { name: 'Start a fresh example' })
+      await waitFor(() => expect(fresh).toHaveProperty('disabled', false))
+      // Held and never released: the create never lands, so no record or guide
+      // focus request is written for a later case to inherit.
+      backend.hold('workspaceCreateFromExample')
+
+      fireEvent.click(fresh)
+
+      expect(fresh.getAttribute('aria-busy')).toBe('true')
+      expect(expectPendingKeepsName(guide(), 'Start a fresh example')).toBe(fresh)
+    } finally {
+      removeSheet()
+    }
   })
 })
 
