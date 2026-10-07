@@ -17,6 +17,7 @@ import { trpcFetch } from '../testing/trpcFetch'
 import { seriousViolations } from '../testing/axe'
 import { tabStops } from '../testing/tabStops'
 import { expectPendingKeepsName, injectPendingSheet } from '../testing/pendingName'
+import { landmarkNames } from '../testing/landmarks'
 import { installMatchMedia, type MatchMediaControl } from '../testing/matchMedia'
 import { clearAuthenticatedUser, setAuthState } from '../store/slices/authSlice'
 import { setOpenNodeId } from '../store/slices/appShellSlice'
@@ -103,7 +104,7 @@ const WORKSPACES = [
 /** A row's accessible name starts with its title; the actions button starts with "Actions for". */
 const rowName = (workspace: { title: string }) => new RegExp(`^${workspace.title}`)
 
-const sidebar = () => screen.getByRole('complementary', { name: 'Workspace navigation' })
+const sidebar = () => screen.getByRole('navigation', { name: 'Workspace navigation' })
 /** The expanded account row is named after the user it shows (WCAG 2.5.3). */
 /** The sidebar's live region: announces failures whichever sidebar state is showing. */
 const announcer = () => sidebar().querySelector('[aria-live="assertive"]')
@@ -191,7 +192,8 @@ describe('signed-in shell layout (A10)', () => {
     const first = within(sidebar()).getByRole('button', { name: rowName(WORKSPACES[0]) })
     expect(first.getAttribute('aria-current')).toBe('true')
     expect(within(sidebar()).getByRole('button', { name: rowName(WORKSPACES[1]) }).getAttribute('aria-current')).toBeNull()
-    expect(within(sidebar()).getByRole('navigation', { name: 'Workspaces' })).toBeTruthy()
+    // A13 stage 2: the sidebar is the one navigation landmark; nothing inside it is another.
+    expect(within(sidebar()).queryByRole('navigation')).toBeNull()
     expect(store.getState().appShell.activeWorkspaceId).toBe('w1')
     expect(await seriousViolations(container)).toHaveLength(0)
   })
@@ -894,6 +896,31 @@ describe('signed-in shell layout (A10)', () => {
     expect(within(sidebar()).getByRole('tab', { name: 'Outline' })).toHaveProperty('disabled', true)
   })
 
+  it('landmarks (A-T3e §4; A13 stage 2): one navigation, one main, no complementary pane', async () => {
+    renderWithProviders(<WorkspaceLayout />, {
+      authStatus: 'authenticated',
+      fetchImpl: trpcFetch({ workspacesList: () => WORKSPACES }),
+    })
+    await within(sidebar()).findByRole('button', { name: rowName(WORKSPACES[0]) })
+
+    expect(landmarkNames('complementary')).toEqual([])
+    expect(landmarkNames('navigation')).toEqual(['Workspace navigation'])
+    expect(landmarkNames('main')).toEqual(['Workspace'])
+  })
+
+  it('skip link (A-T3e §4; A13 stage 2): the first tab stop is "Skip to content", and it lands on main', async () => {
+    renderWithProviders(<WorkspaceLayout />, {
+      authStatus: 'authenticated',
+      fetchImpl: trpcFetch({ workspacesList: () => WORKSPACES }),
+    })
+    await within(sidebar()).findByRole('button', { name: rowName(WORKSPACES[0]) })
+
+    const skip = screen.getByRole('link', { name: 'Skip to content' })
+    expect(tabStops(document.body)[0]).toBe(skip)
+    fireEvent.click(skip)
+    expect(document.activeElement).toBe(screen.getByRole('main', { name: 'Workspace' }))
+  })
+
   it('seeded: an unnamed icon button inside the shell turns the scan red', async () => {
     const { container } = renderWithProviders(<WorkspaceLayout />, {
       authStatus: 'authenticated',
@@ -1209,6 +1236,24 @@ describe('narrow shell: one region at a time (A12a)', () => {
 
       expectFocusOn(within(sidebar()).getByRole('button', { name: rowName(WORKSPACES[1]) }))
       expect(document.activeElement?.getAttribute('aria-current')).toBe('true')
+    })
+
+    it('skip link (A13 stage 2): it lands on the region on screen — the list’s heading, then the bar’s', async () => {
+      renderWithProviders(<WorkspaceLayout />, {
+        authStatus: 'authenticated',
+        fetchImpl: trpcFetch({ workspacesList: () => WORKSPACES }),
+      })
+      const row = await within(sidebar()).findByRole('button', { name: rowName(WORKSPACES[1]) })
+      const skip = screen.getByRole('link', { name: 'Skip to content' })
+      expect(tabStops(document.body)[0]).toBe(skip)
+
+      fireEvent.click(skip)
+      expectFocusOn(within(sidebar()).getByRole('heading', { level: 1, name: 'Workspaces' }))
+
+      fireEvent.click(row)
+      act(() => (barButton('Workspaces') as HTMLElement).focus())
+      fireEvent.click(skip)
+      expectFocusOn(barHeading(WORKSPACES[1].title))
     })
 
     it('with no workspaces, ‹ Workspaces focuses the create control', async () => {

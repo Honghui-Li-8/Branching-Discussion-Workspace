@@ -158,7 +158,7 @@ const WorkspaceTreeCanvas = ({ activeWorkspace }: WorkspaceTreeCanvasProps) => {
   })
 
   return (
-    <DiscussionTreeShell workspaceTitle={activeWorkspace.title} isNarrow={isNarrow}>
+    <DiscussionTreeShell workspaceTitle={activeWorkspace.title} isNarrow={isNarrow} isTreeShown={!treeRegion.hidden}>
       <TreeCanvasFrame canvasRef={canvasRef}>
         <TreeCanvasScrollArea
           scrollAreaRef={scrollAreaRef}

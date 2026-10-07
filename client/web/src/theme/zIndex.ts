@@ -12,4 +12,6 @@ export const zIndex = {
   conversationPanel: 80,
   sheet: 90,
   dialog: 100,
+  // A13: the signed-in shell's skip link, above everything while it is focused.
+  skipLink: 110,
 } as const

@@ -131,7 +131,10 @@ export const AppSidebar = () => {
 
   return (
     <>
-      <aside
+      {/* A13 stage 2 (A-T3e §4): the sidebar is the shell's one navigation
+          landmark, not a complementary pane; the list inside it is a plain
+          group, so the landmark list reads one informative entry. */}
+      <nav
         ref={asideRef}
         aria-label="Workspace navigation"
         {...regionProps}
@@ -196,7 +199,7 @@ export const AppSidebar = () => {
               full-width primary button; each row is a one-line title over the
               summary (up to two lines) and when it was last updated, and the
               current row — overflow menu included — sits on a light accent tint. */}
-          <nav aria-label="Workspaces" className="flex min-h-0 flex-1 flex-col">
+          <div className="flex min-h-0 flex-1 flex-col">
             <div className="px-3 pt-3">
               <CreateWorkspacePopover />
             </div>
@@ -311,7 +314,7 @@ export const AppSidebar = () => {
                 <WorkspaceOutline />
               </TabsContent>
             </Tabs>
-          </nav>
+          </div>
 
           <div className="border-t border-border-default px-3 py-3">
             <AccountMenu variant="row" detail={<CreditBalanceIndicator />} />
@@ -324,7 +327,7 @@ export const AppSidebar = () => {
             ) : null}
           </div>
         </div>
-      </aside>
+      </nav>
     </>
   )
 }

@@ -2,6 +2,7 @@ import { DiscussionTreeView } from './DiscussionTreeView'
 import { AppSidebar } from './AppSidebar'
 import { GuideRegion } from './guidance/GuideRegion'
 import { RegionBar } from './shell/RegionBar'
+import { SkipToContent } from './shell/SkipToContent'
 import { REGION_ROW_ATTRIBUTE } from './shell/useRegionMove'
 import { useLayoutMode } from './shell/useLayoutMode'
 import { useIsNarrow } from './shell/useRegionVisibility'
@@ -34,6 +35,8 @@ export const WorkspaceLayout = () => {
         isNarrow && 'grid-rows-[auto_minmax(0,1fr)]',
       )}
     >
+      {/* First in the tab order (A-T3e §4; A13): out of flow, so no grid cell. */}
+      <SkipToContent />
       <AppSidebar />
 
       {/* Never inert (A12a spec §3): its children are the hideable units. */}

@@ -132,7 +132,7 @@ const openMergeableBranch = async (page: Page, width: number, merge = createMerg
   await page.waitForLoadState('networkidle')
   const tree = page.getByRole('tree', TREE_LOCATOR)
   await openNode(page, width, 'Pricing branch')
-  const panel = page.getByRole('complementary', PANEL_LOCATOR)
+  const panel = page.getByRole('region', PANEL_LOCATOR)
   await expect(panel.getByRole('group', { name: 'Branch provenance' })).toBeVisible()
   return { merge, tree, panel, branchCard: tree.getByRole('treeitem', { name: 'Pricing branch' }) }
 }
@@ -151,7 +151,7 @@ const expectRecenterControl = async (page: Page, width: number) => {
   await expect(recenter).toBeVisible()
   const widths = await recenter.evaluate((el) => ({
     region: el.parentElement?.getBoundingClientRect().width ?? 0,
-    view: el.closest('section[aria-label="Discussion tree view"]')?.getBoundingClientRect().width ?? 0,
+    view: el.closest('section[data-tree-view]')?.getBoundingClientRect().width ?? 0,
     card: el.parentElement?.querySelector('[role="treeitem"]')?.getBoundingClientRect().width ?? 0,
   }))
   expect(widths.region, `tree region at ${width}px`).toBeGreaterThan(0)
@@ -169,7 +169,7 @@ const expectRecenterControl = async (page: Page, width: number) => {
 
 /** Scrolls the open conversation's message list (the panel's vertical scroller) to its end. */
 const scrollConversationToEnd = async (page: Page) => {
-  const scrolled = await page.getByRole('complementary', { name: 'Conversation' }).evaluate((panel) => {
+  const scrolled = await page.getByRole('region', { name: 'Conversation' }).evaluate((panel) => {
     const scroller = [...panel.querySelectorAll<HTMLElement>('*')].find(
       (el) => getComputedStyle(el).overflowY === 'auto' && el.scrollHeight > el.clientHeight,
     )
@@ -280,7 +280,7 @@ test.describe('reflow contract (ADR-0004) — signed-in workspace shell', () => 
       // (A12a's region model).
       await openNode(page, width, 'Pricing branch')
 
-      const panel = page.getByRole('complementary', { name: 'Conversation' })
+      const panel = page.getByRole('region', { name: 'Conversation' })
       await expect(panel).toBeVisible()
       await expect(panel.getByRole('group', { name: 'Branch provenance' })).toBeVisible()
       await expect(panel.getByRole('button', { name: 'Back to parent', exact: true })).toBeVisible()
@@ -364,7 +364,7 @@ test.describe('reflow contract (ADR-0004) — signed-in workspace shell', () => 
     await page.goto(PATHS.root)
     await page.waitForLoadState('networkidle')
     const tree = page.getByRole('tree', { name: 'Discussion tree' })
-    const panel = page.getByRole('complementary', { name: 'Conversation' })
+    const panel = page.getByRole('region', { name: 'Conversation' })
     await tree.getByRole('button', { name: 'Open Pricing branch' }).click()
     await expect(panel.getByRole('group', { name: 'Branch provenance' })).toBeVisible()
 
@@ -415,7 +415,7 @@ test.describe('reflow contract (ADR-0004) — signed-in workspace shell', () => 
 
     await page.keyboard.press('Enter')
     await expect(branch).toHaveAttribute('aria-selected', 'true')
-    await expect(page.getByRole('complementary', { name: 'Conversation' })).toBeVisible()
+    await expect(page.getByRole('region', { name: 'Conversation' })).toBeVisible()
 
     await page.keyboard.press('Tab')
     await expect(branch.getByRole('button', { name: 'Open Pricing branch' })).toBeFocused()
@@ -439,7 +439,7 @@ test.describe('narrow region moves (A12a) — focus lands on a defined target', 
     await page.goto(PATHS.root)
     await page.waitForLoadState('networkidle')
     const tree = page.getByRole('tree', TREE_LOCATOR)
-    const panel = page.getByRole('complementary', PANEL_LOCATOR)
+    const panel = page.getByRole('region', PANEL_LOCATOR)
     const heading = page.getByRole('heading', { level: 1, name: POPULATED[0].title, exact: true })
     const branchCard = tree.getByRole('treeitem', { name: 'Pricing branch' })
     await expect(page.getByRole('heading', LIST_HEADING)).toBeVisible()
@@ -559,7 +559,7 @@ test.describe('reflow contract (ADR-0004) — every narrow region (A12a)', () =>
 
       // The conversation, opened from its card.
       await tree.getByRole('button', { name: 'Open Pricing branch', exact: true }).click()
-      await expect(page.getByRole('complementary', PANEL_LOCATOR).getByRole('group', { name: 'Branch provenance' })).toBeVisible()
+      await expect(page.getByRole('region', PANEL_LOCATOR).getByRole('group', { name: 'Branch provenance' })).toBeVisible()
       await expectRegionModel(page, 'conversation', `${width}px, conversation`)
       await expectTargetSize(page.getByRole('button', BAR_TO_TREE), `‹ Tree at ${width}px`)
       await expectNoShellOverflow(page, `conversation region ${width}px`)
@@ -687,7 +687,7 @@ test.describe('reflow contract (ADR-0004) — merge generation states (A11c)', (
     await page.waitForLoadState('networkidle')
     // The long-title child has no branch event (a seeded node): no branch point to merge into.
     await openNode(page, 390, LONG_NODE_TITLE)
-    const panel = page.getByRole('complementary', { name: 'Conversation' })
+    const panel = page.getByRole('region', { name: 'Conversation' })
     const merge = panel.getByRole('button', MERGE_BUTTON)
     await expect(merge).toHaveAttribute('aria-disabled', 'true')
     await expect(merge).toHaveAccessibleDescription("This branch has no recorded branch point, so it can't be merged.")
@@ -829,7 +829,7 @@ const arrivalPlacement = (mark: ReturnType<Page['getByText']>) =>
  * (A12a: at narrow the tree is another region).
  */
 const expectArrivedInParent = async (page: Page, width: number) => {
-  const panel = page.getByRole('complementary', { name: 'Conversation' })
+  const panel = page.getByRole('region', { name: 'Conversation' })
   // The parent opens and the branch's panel goes.
   await expect(panel).toHaveCount(1)
   await expect(panel.getByRole('heading', { name: 'Pricing strategy' })).toBeVisible()
@@ -1181,7 +1181,7 @@ test.describe('reflow contract (ADR-0004) — merge review and resume (A11b)', (
       ).toBe(true)
       await page.keyboard.press('Enter')
 
-      const parentPanel = page.getByRole('complementary', { name: 'Conversation' })
+      const parentPanel = page.getByRole('region', { name: 'Conversation' })
       await expect(parentPanel.getByRole('heading', { name: 'Pricing strategy' })).toBeVisible()
       await expect(parentPanel).toBeFocused()
       const mark = parentPanel.getByText(ARRIVAL_MARK, { exact: true })
@@ -1370,6 +1370,8 @@ const readStoredGuidance = (page: Page) =>
   }, guidanceKey(E2E_USER_ID))
 
 const guideRegionOf = (page: Page) => page.getByRole('region', { name: 'Guide', exact: true })
+/** The guide strip whether or not it is named: unnamed while it shows nothing (A13 stage 2). */
+const guideStripOf = (page: Page) => page.locator('section[data-guide]')
 /** The step text (or off-path line): the guide's programmatic focus target. */
 const guideStepTextOf = (page: Page) => guideRegionOf(page).locator('p[tabindex="-1"]')
 const GUIDE_LIVE_REGION = { name: 'Guide updates', exact: true } as const
@@ -1392,7 +1394,7 @@ const openGuidedExample = async (
   return {
     guide,
     tree: page.getByRole('tree', { name: 'Discussion tree' }),
-    panel: page.getByRole('complementary', { name: 'Conversation' }),
+    panel: page.getByRole('region', { name: 'Conversation' }),
   }
 }
 
@@ -1411,17 +1413,23 @@ const guideTextOverflow = (page: Page) =>
   })
 
 /**
- * The guide's polite region: mounted, inside the Guide region and no other
+ * The guide's polite region: mounted, inside the guide strip and no other
  * labelled region, and under no ancestor that hides it (spec "A12a must
- * know": it stays outside any region a narrow layout hides).
+ * know": it stays outside any region a narrow layout hides). The strip is the
+ * `region` named "Guide" while it shows something, and unnamed while empty
+ * (A13 stage 2: no empty landmark), so it is found by its data hook; its name
+ * follows what it shows.
  */
 const expectGuideLiveRegion = async (page: Page) => {
   const live = page.getByRole('status', GUIDE_LIVE_REGION)
   await expect(live).toBeAttached()
   const placement = await live.evaluate((el) => {
     const labelledRegion = (from: Element | null) =>
-      from?.closest('section[aria-label], aside[aria-label], [role="region"], [role="tree"]') ?? null
-    const owner = labelledRegion(el.parentElement)
+      from?.closest('section[aria-label], aside[aria-label], nav[aria-label], [role="region"], [role="tree"]') ?? null
+    const strip = el.closest('section[data-guide]')
+    const nearest = labelledRegion(el.parentElement)
+    // No labelled region between the live region and the strip: the nearest is the strip itself, or none.
+    const owner = strip === null ? 'none' : nearest === null || nearest === strip ? 'guide strip' : 'another region'
     let hiddenBy: string | null = null
     for (let node = el.parentElement; node && hiddenBy === null; node = node.parentElement) {
       const style = getComputedStyle(node)
@@ -1435,14 +1443,24 @@ const expectGuideLiveRegion = async (page: Page) => {
         hiddenBy = `${node.tagName.toLowerCase()}[${node.getAttribute('aria-label') ?? ''}]`
       }
     }
+    const hasContent = strip !== null && (strip.textContent ?? '') !== (el.textContent ?? '')
     return {
-      owner: owner?.getAttribute('aria-label') ?? null,
-      outerRegion: labelledRegion(owner?.parentElement ?? null)?.getAttribute('aria-label') ?? null,
+      owner,
+      outerRegion: labelledRegion(strip?.parentElement ?? null)?.getAttribute('aria-label') ?? null,
       inMain: el.closest('main') !== null,
       hiddenBy,
+      named: strip?.getAttribute('aria-label') === 'Guide',
+      hasContent,
     }
   })
-  expect(placement).toEqual({ owner: 'Guide', outerRegion: null, inMain: true, hiddenBy: null })
+  expect(placement).toEqual({
+    owner: 'guide strip',
+    outerRegion: null,
+    inMain: true,
+    hiddenBy: null,
+    named: placement.hasContent,
+    hasContent: placement.hasContent,
+  })
 }
 
 /**
@@ -1663,7 +1681,7 @@ const openBranchWithTurn = async (
   await page.waitForLoadState('networkidle')
   // Region-aware (A12a): below lg the tree is its own region, reached first.
   await openNode(page, width, 'Pricing branch')
-  const panel = page.getByRole('complementary', { name: 'Conversation' })
+  const panel = page.getByRole('region', { name: 'Conversation' })
   await expect(panel.getByRole('group', { name: 'Branch provenance' })).toBeVisible()
   const composer = panel.getByRole('textbox', { name: 'Message' })
   const send = panel.getByRole('button', { name: 'Send', exact: true })
@@ -1996,7 +2014,7 @@ test.describe('reflow contract (ADR-0004) — conversation (A11d)', () => {
     await page.waitForLoadState('networkidle')
     const tree = page.getByRole('tree', { name: 'Discussion tree' })
     await tree.getByRole('button', { name: `Open ${LONG_TOPIC}` }).click()
-    const panel = page.getByRole('complementary', { name: 'Conversation' })
+    const panel = page.getByRole('region', { name: 'Conversation' })
     await expect(panel.getByRole('group', { name: 'Branch provenance' })).toBeVisible()
     const header = panel.locator('header')
     const topic = header.getByRole('heading', { level: 2, name: LONG_TOPIC })
@@ -2148,8 +2166,11 @@ test.describe('reflow contract (ADR-0004) — guided first run (A09)', () => {
       for (const action of await actions.all()) {
         await expectTargetSize(action, `${await action.textContent()} at ${width}px`)
       }
-      // No workspace, no guide: the region and its live region are mounted and empty.
-      await expect(guideRegionOf(page).getByRole('button')).toHaveCount(0)
+      // No workspace, no guide: the strip and its live region are mounted and empty,
+      // and the empty strip is no landmark (A13 stage 2).
+      await expect(guideStripOf(page)).toBeAttached()
+      await expect(guideStripOf(page).getByRole('button')).toHaveCount(0)
+      await expect(guideRegionOf(page)).toHaveCount(0)
       await expect(page.getByRole('status', GUIDE_LIVE_REGION)).toHaveText('')
       await expectGuideLiveRegion(page)
 
@@ -2546,7 +2567,7 @@ test.describe('reflow harness self-check (ADR-0004) — these must be able to fa
     expect(
       (await shellRegionOverflow(page)).join(' '),
       'harness failed to detect a 1200px element inside the provenance bar at 390px',
-    ).toContain('aside[Conversation]')
+    ).toContain('section[Conversation]')
 
     await page.evaluate(() => document.getElementById('__seeded_open_node')?.remove())
     expect(await shellRegionOverflow(page)).toEqual([])
@@ -2569,7 +2590,7 @@ test.describe('reflow harness self-check (ADR-0004) — these must be able to fa
     expect(
       (await shellRegionOverflow(page)).join(' '),
       'harness failed to detect a 1200px element inside the composer at 390px',
-    ).toContain('aside[Conversation]')
+    ).toContain('section[Conversation]')
 
     await page.evaluate(() => document.getElementById('__seeded_composer')?.remove())
     expect(await shellRegionOverflow(page)).toEqual([])
@@ -2645,7 +2666,7 @@ test.describe('reflow harness self-check (ADR-0004) — these must be able to fa
     expect(
       (await shellRegionOverflow(page)).join(' '),
       'harness failed to detect a 1200px element inside the merge reason caption at 390px',
-    ).toContain('aside[Conversation]')
+    ).toContain('section[Conversation]')
 
     await page.evaluate(() => document.getElementById('__seeded_merge_caption')?.remove())
     expect(await shellRegionOverflow(page)).toEqual([])
@@ -2872,7 +2893,7 @@ test.describe('reflow harness self-check (ADR-0004) — these must be able to fa
     test(`a seeded element painted over Send is caught by the hit test at ${at}`, async ({ page }) => {
       await signInAt(page)
       await openNode(page, size.width, 'Pricing branch')
-      const send = page.getByRole('complementary', PANEL_LOCATOR).getByRole('button', { name: 'Send', exact: true })
+      const send = page.getByRole('region', PANEL_LOCATOR).getByRole('button', { name: 'Send', exact: true })
       await expect(send).toBeVisible()
       await send.evaluate((el) => {
         const box = el.getBoundingClientRect()

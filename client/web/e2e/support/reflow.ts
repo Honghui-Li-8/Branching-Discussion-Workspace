@@ -138,7 +138,13 @@ export const shellRegionOverflow = (page: Page) =>
       canvasScroller = canvasScroller.parentElement
     }
     const regions = new Set<HTMLElement>([
-      ...document.querySelectorAll<HTMLElement>('main, section[aria-label], aside[aria-label]'),
+      // A13 stage 2: the sidebar is a `nav` and the conversation panel a `section`,
+      // and the tree view and the guide strip are named only while they show
+      // something, so the shell's panes are matched by every element they may be
+      // (and those two by their data hooks).
+      ...document.querySelectorAll<HTMLElement>(
+        'main, section[aria-label], aside[aria-label], nav[aria-label], section[data-tree-view], section[data-guide]',
+      ),
       ...[...document.querySelectorAll<HTMLElement>('body *')].filter(scrollsY),
     ])
     return [...regions]
@@ -202,13 +208,13 @@ export const assertTreeVisible = async (page: Page) => {
  * drop out of role queries), ‹ Tree offered.
  */
 export const assertConversationRegion = async (page: Page) => {
-  const panel = page.getByRole('complementary', PANEL_LOCATOR)
+  const panel = page.getByRole('region', PANEL_LOCATOR)
   await expect(panel).toBeVisible()
   await expect(page.getByRole('tree', TREE_LOCATOR).getByRole('treeitem')).toHaveCount(0)
   await expect(page.getByRole('button', BAR_TO_TREE)).toBeVisible()
   const widths = await panel.evaluate((el) => ({
     panel: el.getBoundingClientRect().width,
-    view: el.closest('section[aria-label="Discussion tree view"]')?.getBoundingClientRect().width ?? 0,
+    view: el.closest('section[data-tree-view]')?.getBoundingClientRect().width ?? 0,
   }))
   expect(widths.view, 'the tree view has a box').toBeGreaterThan(0)
   expect(Math.abs(widths.panel - widths.view), 'the conversation fills the tree view').toBeLessThanOrEqual(1)

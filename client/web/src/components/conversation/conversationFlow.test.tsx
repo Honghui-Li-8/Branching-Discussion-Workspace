@@ -38,12 +38,14 @@ import { TRPCClientError, createTRPCClient, httpBatchLink } from '@trpc/client'
 import type { AppRouter } from '@branching/shared'
 
 import { DiscussionTreeView } from '../DiscussionTreeView'
+import { WorkspaceLayout } from '../WorkspaceLayout'
 import type { BranchFollowupBootstrap } from '../discussion-tree/hooks/useDiscussionTreeUiState'
 import { parseConversationStreamEvent } from '../discussion-tree/hooks/conversationStreamState'
 import { STREAM_SILENCE_TIMEOUT_MS } from '../discussion-tree/hooks/useNodeConversation'
 import { renderWithProviders } from '../../testing/renderWithProviders'
 import { trpcFetch } from '../../testing/trpcFetch'
 import { seriousViolations } from '../../testing/axe'
+import { landmarkNames } from '../../testing/landmarks'
 import { MERGE_FLOW_TEXT } from '../merge/mergeFlowState'
 import { COMPOSER_TEXT, sendFailedText } from './composerState'
 import { ConversationStatusLine } from './ConversationStatusLine'
@@ -115,7 +117,7 @@ const GENERATION_FAILED = 'Assistant generation failed.'
 const POLL_WAIT = { timeout: 4_000 }
 
 const treeRegion = () => screen.getByRole('region', { name: 'Discussion tree view' })
-const panel = () => screen.getByRole('complementary', { name: 'Conversation' })
+const panel = () => screen.getByRole('region', { name: 'Conversation' })
 const composer = () => within(panel()).getByRole<HTMLTextAreaElement>('textbox', { name: 'Message' })
 const sendButton = () => within(panel()).getByRole<HTMLButtonElement>('button', { name: 'Send' })
 const LIVE = '[role="status"], [role="alert"], [aria-live]'
@@ -1517,6 +1519,36 @@ describe('conversation-flow seam (A11d)', () => {
       expect(document.activeElement).toBe(standIn)
       standIn.remove()
       expect(await seriousViolations(container)).toHaveLength(0)
+    })
+  })
+
+  describe('shell landmarks (A13 stage 2; A-T3e §4)', () => {
+    /** Located by its name only, so the landmark assertions below are what decide the case. */
+    const conversationRegion = () => {
+      const element = document.querySelector<HTMLElement>('[aria-label="Conversation"]')
+      if (!element) throw new Error('the conversation panel is not rendered')
+      return element
+    }
+
+    it('wide, a node open: the exact landmark list of the signed-in shell', async () => {
+      const backend = createConversationBackend(createMergeBackend(APP_BRANCH))
+      renderWithProviders(<WorkspaceLayout />, {
+        authStatus: 'authenticated',
+        fetchImpl: trpcFetch(backend.handlers),
+      })
+      const card = await within(await screen.findByRole('region', { name: 'Discussion tree view' })).findByRole(
+        'treeitem',
+        { name: ROOT_TITLE },
+      )
+      fireEvent.click(within(card).getByRole('button', { name: `Open ${ROOT_TITLE}` }))
+      await waitFor(() => expect(within(conversationRegion()).getAllByText(ROOT_REPLY_TEXT)).not.toHaveLength(0))
+
+      expect(landmarkNames('complementary')).toEqual([])
+      expect(landmarkNames('navigation')).toEqual(['Workspace navigation'])
+      expect(landmarkNames('main')).toEqual(['Workspace'])
+      // No guide shown here: the guide strip stays mounted for its live region,
+      // unnamed, so it is not a landmark (a named "Guide" region while it shows something).
+      expect(landmarkNames('region')).toEqual(['Discussion tree view', 'Conversation'])
     })
   })
 })

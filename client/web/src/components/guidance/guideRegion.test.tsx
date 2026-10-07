@@ -50,7 +50,7 @@ jest.mock('@floating-ui/dom', () => ({
 
 jest.mock('../NodeConversationPanel', () => ({
   NodeConversationPanel: ({ node }: { node: { id: string; title: string } }) => (
-    <aside aria-label="Conversation (stub)">{node.title}</aside>
+    <section aria-label="Conversation (stub)">{node.title}</section>
   ),
 }))
 
@@ -64,7 +64,15 @@ beforeAll(() => {
   Element.prototype.scrollIntoView = jest.fn()
 })
 
-const guide = () => screen.getByRole('region', { name: 'Guide' })
+/**
+ * The guide strip, named or not: it is a `region` named "Guide" only while it
+ * shows something (A13 stage 2), and mounted, unnamed, while empty (O4).
+ */
+const guide = () => {
+  const strip = document.querySelector<HTMLElement>('section[data-guide]')
+  if (strip === null) throw new Error('the guide strip is not mounted')
+  return strip
+}
 const live = () => screen.getByRole('status', { name: 'Guide updates' })
 const guideButton = (name: string) => within(guide()).queryByRole('button', { name })
 const guideButtons = () => within(guide()).queryAllByRole('button').map((button) => button.textContent)
@@ -724,6 +732,29 @@ describe('guide region: holds, off-path, hide and end, cross-tab reads (A09)', (
     await waitFor(() => expect(within(guide()).getByText(STEP_1)).toBeTruthy())
     expect(document.activeElement).toBe(document.body)
     expect(readGuidance(TEST_USER.id)?.status).toBe('active')
+  })
+
+  it('landmark (A13): the guide is a named region only while it shows something; its live region stays mounted', async () => {
+    const { store } = await startedGuide({ others: [{ workspace: OWN_WORKSPACE, root: ownWorkspaceRoot() }] })
+    const namedGuide = () => screen.queryByRole('region', { name: 'Guide' })
+    await waitFor(() => expect(within(guide()).getByText(STEP_1)).toBeTruthy())
+    expect(namedGuide()).toBe(guide())
+
+    // O4: another workspace, nothing shown: no empty landmark, and the live region still in the strip.
+    act(() => {
+      store.dispatch(setActiveWorkspaceId(OWN_WORKSPACE.id))
+    })
+    await screen.findByRole('treeitem', { name: /My root/ })
+    expect(guide().textContent).toBe('')
+    expect(namedGuide()).toBeNull()
+    expect(guide().contains(live())).toBe(true)
+
+    act(() => {
+      store.dispatch(setActiveWorkspaceId('guided-0'))
+      store.dispatch(setOpenNodeId('guided-0-root'))
+    })
+    await waitFor(() => expect(within(guide()).getByText(STEP_1)).toBeTruthy())
+    expect(namedGuide()).toBe(guide())
   })
 
   it('M2: a slow workspace list never ends the guide; a returned list without the example ends it silently', async () => {

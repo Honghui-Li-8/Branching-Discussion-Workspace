@@ -78,7 +78,7 @@ const openWorstCaseConversation = async (page: Page, size: { width: number; heig
   await page.getByRole('button', { name: new RegExp(`^${POPULATED[0].title}`) }).click()
   await page.getByRole('tree', { name: 'Discussion tree' }).getByRole('button', { name: `Open ${LONG_NODE_TITLE}`, exact: true }).click()
 
-  const panel = page.getByRole('complementary', PANEL)
+  const panel = page.getByRole('region', PANEL)
   await expect(panel).toBeVisible()
   await expect(panel.getByText(LONG_NODE_TITLE, { exact: true }).first()).toBeVisible()
   await expect(panel.getByRole('group', { name: 'Branch provenance' })).toBeVisible()
@@ -99,6 +99,41 @@ const pageOverflow = (page: Page) =>
     const doc = document.documentElement
     return { x: doc.scrollWidth - doc.clientWidth, y: doc.scrollHeight - doc.clientHeight }
   })
+
+/**
+ * A13 stage 2 (A12a impl review L3; A-T3e §4): the tree view's section is a
+ * named region only while the tree region is on screen. In the list state its
+ * only exposed content is the tree's status region, so a name there lists an
+ * empty landmark. Read from `main`'s accessibility snapshot, which is what a
+ * screen reader's landmark list is built from (a role query cannot tell a named
+ * `section` from an unnamed one the way AT does).
+ */
+test.describe('no empty landmark at narrow (A13 stage 2)', () => {
+  const TREE_VIEW_REGION = 'region "Discussion tree view"'
+  for (const region of ['workspaces', 'tree', 'conversation'] as const) {
+    test(`390 × 844, ${region} region: the tree view is a named region only while the tree is shown`, async ({
+      page,
+    }) => {
+      await mockAuthenticated(page, { workspaces: POPULATED, fixtures: TREE_FIXTURES })
+      await page.setViewportSize({ width: 390, height: 844 })
+      await page.goto(PATHS.root)
+      await page.waitForLoadState('networkidle')
+      if (region === 'workspaces') {
+        await expect(page.getByRole('heading', LIST_HEADING)).toBeVisible()
+      } else {
+        await page.getByRole('button', POPULATED_ROW).click()
+        if (region === 'conversation') {
+          await page.getByRole('tree', TREE_LOCATOR).getByRole('button', { name: 'Open Pricing strategy', exact: true }).click()
+        }
+      }
+      await expectRegionModel(page, region, `landmarks, ${region} at 390 × 844`)
+
+      const snapshot = await page.getByRole('main').ariaSnapshot()
+      if (region === 'tree') expect(snapshot).toContain(TREE_VIEW_REGION)
+      else expect(snapshot, `${region}: no empty or hidden tree landmark`).not.toContain(TREE_VIEW_REGION)
+    })
+  }
+})
 
 test.describe('keyboard-safe composer (A12a spec §8, item 8)', () => {
   // Desktop Chromium has no soft keyboard, so the cases below shrink the viewport
@@ -225,7 +260,7 @@ const openPricingBranch = async (page: Page, size: { width: number; height: numb
   const tree = page.getByRole('tree', TREE_LOCATOR)
   await tree.getByRole('button', { name: 'Open Pricing branch', exact: true }).tap()
   await expectRegionModel(page, 'conversation', `${size.width} × ${size.height}, Pricing branch opened`)
-  const panel = page.getByRole('complementary', PANEL_LOCATOR)
+  const panel = page.getByRole('region', PANEL_LOCATOR)
   await expect(panel.getByRole('group', { name: 'Branch provenance' })).toBeVisible()
   return {
     tree,
@@ -529,6 +564,8 @@ const followupMenuLog = (page: Page) =>
 
 /** The bar's controls, by name; they sit in `main` outside every region container. */
 const BAR_CONTROL_NAME = /^(Workspaces|Tree|Open conversation: .+)$/
+/** The signed-in shell's skip link (A13 stage 2). */
+const SKIP_LINK_NAME = 'Skip to content'
 
 type TabStop = { id: number; region: string | null; name: string; inMain: boolean }
 
@@ -567,13 +604,14 @@ const expectTabConfinedTo = async (page: Page, region: ShellRegion, label: strin
   }
   await pauseBodyProbe(page, false)
   const reached = stops.filter((stop) => stop.id !== -1)
-  const stray = reached.filter(
-    (stop) => stop.region !== region && !(stop.region === null && stop.inMain && BAR_CONTROL_NAME.test(stop.name)),
-  )
+  const isBarControl = (stop: TabStop) => stop.region === null && stop.inMain && BAR_CONTROL_NAME.test(stop.name)
+  // A13 stage 2: the shell's skip link, first in the order and outside every region (A-T3e §4).
+  const isSkipLink = (stop: TabStop) => stop.region === null && !stop.inMain && stop.name === SKIP_LINK_NAME
+  const stray = reached.filter((stop) => stop.region !== region && !isBarControl(stop) && !isSkipLink(stop))
   expect(stray, `${label}: Tab stops outside the ${region} region and its bar`).toEqual([])
   expect(reached.some((stop) => stop.region === region), `${label}: Tab reaches the ${region} region`).toBe(true)
   if (region !== 'workspaces') {
-    expect(reached.some((stop) => stop.region === null), `${label}: Tab reaches the region bar`).toBe(true)
+    expect(reached.some(isBarControl), `${label}: Tab reaches the region bar`).toBe(true)
   }
 }
 
@@ -604,7 +642,7 @@ test.describe('keyboard only through the region model (A12a spec item 7)', () =>
       await page.goto(PATHS.root)
       await page.waitForLoadState('networkidle')
       const tree = page.getByRole('tree', TREE_LOCATOR)
-      const panel = page.getByRole('complementary', PANEL_LOCATOR)
+      const panel = page.getByRole('region', PANEL_LOCATOR)
       const row = page.getByRole('button', POPULATED_ROW)
       const heading = page.getByRole('heading', { level: 1, name: POPULATED[0].title, exact: true })
       const rootCard = tree.getByRole('treeitem', { name: 'Pricing strategy' })
@@ -768,7 +806,7 @@ const openRootForBranching = async (page: Page, size: { width: number; height: n
   if (size.width < DESKTOP.width) await page.getByRole('button', POPULATED_ROW).click()
   const annotationsApplied = armAnnotationsAnswer(page, BRANCHED_REPLY_ID)
   await page.getByRole('tree', TREE_LOCATOR).getByRole('button', { name: 'Open Pricing strategy', exact: true }).click()
-  const panel = page.getByRole('complementary', PANEL_LOCATOR)
+  const panel = page.getByRole('region', PANEL_LOCATOR)
   await expect(panel.getByRole('heading', { name: 'Pricing strategy' })).toBeVisible()
   await annotationsApplied()
   return { panel, state, openMenu: panel.getByRole('button', { name: 'Branch from this reply', exact: true }).first() }
@@ -841,7 +879,7 @@ test.describe('focus after a resize that removes the focused control (A12a spec 
       await page.goto(PATHS.root)
       await page.waitForLoadState('networkidle')
       await page.getByRole('tree', TREE_LOCATOR).getByRole('button', { name: 'Open Pricing branch', exact: true }).click()
-      const panel = page.getByRole('complementary', PANEL_LOCATOR)
+      const panel = page.getByRole('region', PANEL_LOCATOR)
       await expect(panel.getByRole('group', { name: 'Branch provenance' })).toBeVisible()
       const removed = locate(page)
       await removed.focus()
@@ -997,7 +1035,7 @@ const openConversationAt = async (
   await page.waitForLoadState('networkidle')
   await page.getByRole('button', POPULATED_ROW).click()
   await page.getByRole('tree', TREE_LOCATOR).getByRole('button', { name: `Open ${nodeTitle}`, exact: true }).click()
-  const panel = page.getByRole('complementary', PANEL_LOCATOR)
+  const panel = page.getByRole('region', PANEL_LOCATOR)
   await expect(panel.getByText(nodeTitle, { exact: true }).first()).toBeVisible()
   return { panel, message: panel.getByRole('textbox', { name: 'Message' }) }
 }
@@ -1147,4 +1185,97 @@ test.describe('the one-column fallback scrolls as the list did (review M3, A11b 
       await expectArrivalMarkInView(page, panel, compact)
     })
   }
+})
+
+/**
+ * A13 stage 2 (A-T3e §4; ticket Flag from A12a (2)): the signed-in shell's skip
+ * link. The first Tab after load offers "Skip to content", wholly on screen and
+ * at least 24 × 24 once focused. At 1440 it lands in `main`. At 390 it lands in
+ * the region on screen, at A12a §7's entry targets: the list's "Workspaces"
+ * `h1`, the region bar's `h1`, the conversation panel's root. Focus is never
+ * `body` and never under `[inert]`. Each narrow case first moves focus off the
+ * target, then reaches the link by Shift+Tab, as a keyboard user would.
+ */
+test.describe('skip link to the region on screen (A13 stage 2)', () => {
+  const SKIP = { name: 'Skip to content', exact: true } as const
+
+  const signInAt = async (page: Page, size: { width: number; height: number }) => {
+    await mockAuthenticated(page, { workspaces: POPULATED, fixtures: TREE_FIXTURES })
+    await page.setViewportSize(size)
+    await page.goto(PATHS.root)
+    await page.waitForLoadState('networkidle')
+    await expect(page.getByRole('button', POPULATED_ROW)).toBeVisible()
+  }
+
+  /** The link holds focus and is shown: visible, wholly in the viewport, at least 24 × 24. */
+  const expectSkipLinkShown = async (page: Page, label: string) => {
+    const link = page.getByRole('link', SKIP)
+    await expect(link, `${label}: the skip link has focus`).toBeFocused()
+    await expect(link).toBeVisible()
+    await expect(link, `${label}: the focused skip link is on screen`).toBeInViewport({ ratio: 1 })
+    const box = await link.boundingBox()
+    expect(box, `${label}: the skip link has a box`).not.toBeNull()
+    expect(Math.min(box!.width, box!.height), `${label}: the skip link is at least 24 × 24`).toBeGreaterThanOrEqual(24)
+    return link
+  }
+
+  const focusFacts = (page: Page) =>
+    page.evaluate(() => {
+      const active = document.activeElement
+      return {
+        onBody: !active || active === document.body,
+        inInert: active?.closest('[inert]') != null,
+        inMain: active?.closest('main') != null,
+      }
+    })
+
+  test('1440 × 900: the first Tab offers it; Enter lands in main, outside any inert region', async ({ page }) => {
+    await signInAt(page, DESKTOP)
+    await page.keyboard.press('Tab')
+    const link = await expectSkipLinkShown(page, '1440')
+    await page.keyboard.press('Enter')
+    expect(await focusFacts(page), 'focus after Skip to content at 1440').toEqual({
+      onBody: false,
+      inInert: false,
+      inMain: true,
+    })
+    await expect(link, 'parked again once it loses focus').not.toBeInViewport()
+  })
+
+  test('390 × 844, workspaces region: the first Tab offers it; Enter lands on the list’s heading', async ({ page }) => {
+    await signInAt(page, PORTRAIT_390)
+    await expectRegionModel(page, 'workspaces', 'skip link, list landing')
+    await page.keyboard.press('Tab')
+    await expectSkipLinkShown(page, '390 list')
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('heading', LIST_HEADING)).toBeFocused()
+    await expectFocusPlaced(page, '390 list, after Skip to content')
+  })
+
+  test('390 × 844, tree region: Enter lands on the region bar’s heading', async ({ page }) => {
+    await signInAt(page, PORTRAIT_390)
+    await page.getByRole('button', POPULATED_ROW).click()
+    await expectRegionModel(page, 'tree', 'skip link, tree')
+    const heading = page.getByRole('heading', { level: 1, name: POPULATED[0].title, exact: true })
+    await page.getByRole('button', BAR_TO_WORKSPACES).focus()
+    await keyTo(page, page.getByRole('link', SKIP), 'Shift+Tab')
+    await expectSkipLinkShown(page, '390 tree')
+    await page.keyboard.press('Enter')
+    await expect(heading).toBeFocused()
+    await expectFocusPlaced(page, '390 tree, after Skip to content')
+  })
+
+  test('390 × 844, conversation region: Enter lands on the conversation panel', async ({ page }) => {
+    await signInAt(page, PORTRAIT_390)
+    await page.getByRole('button', POPULATED_ROW).click()
+    await page.getByRole('tree', TREE_LOCATOR).getByRole('button', { name: 'Open Pricing strategy', exact: true }).click()
+    await expectRegionModel(page, 'conversation', 'skip link, conversation')
+    const panel = page.getByRole('region', PANEL)
+    await page.getByRole('button', BAR_TO_TREE).focus()
+    await keyTo(page, page.getByRole('link', SKIP), 'Shift+Tab')
+    await expectSkipLinkShown(page, '390 conversation')
+    await page.keyboard.press('Enter')
+    await expect(panel).toBeFocused()
+    await expectFocusPlaced(page, '390 conversation, after Skip to content')
+  })
 })
