@@ -97,6 +97,49 @@ test.describe('assistant markdown rendering', () => {
     await expect(section.locator('ol > li')).toHaveCount(3)
   })
 
+  // ── Heading levels (A11d, P3.1) ──────────────────────────────────────────
+  // A reply sits under the conversation panel's h2: its top heading renders as
+  // h3 and its levels never skip (dense rank, capped at h6). The fixture page
+  // has its own h1, so each case reads the levels inside one reply only.
+
+  const renderedHeadingLevels = (page: Page, testId: string) =>
+    page
+      .getByTestId(testId)
+      .locator('.model-markdown')
+      .evaluate((root) =>
+        Array.from(root.querySelectorAll('h1, h2, h3, h4, h5, h6')).map((heading) => [
+          heading.tagName.toLowerCase(),
+          heading.textContent,
+        ]),
+      )
+
+  test('a reply starting at ## renders its headings as h3, h4, h5, with no h1 or h2', async ({ page }) => {
+    expect(await renderedHeadingLevels(page, 'fixture-headings-from-h2')).toEqual([
+      ['h3', 'Overview'],
+      ['h4', 'Detail'],
+      ['h5', 'Fine print'],
+    ])
+    await expect(page.getByTestId('fixture-headings-from-h2').getByRole('heading', { level: 3, name: 'Overview' })).toBeVisible()
+  })
+
+  test('a skipped level in a reply (## then ####) renders as h3 then h4', async ({ page }) => {
+    expect(await renderedHeadingLevels(page, 'fixture-headings-skipped')).toEqual([
+      ['h3', 'Pricing'],
+      ['h4', 'Annual'],
+    ])
+  })
+
+  test('a reply using all six levels starts at h3 and is capped at h6', async ({ page }) => {
+    expect(await renderedHeadingLevels(page, 'fixture-headings')).toEqual([
+      ['h3', 'Heading 1'],
+      ['h4', 'Heading 2'],
+      ['h5', 'Heading 3'],
+      ['h6', 'Heading 4'],
+      ['h6', 'Heading 5'],
+      ['h6', 'Heading 6'],
+    ])
+  })
+
   // ── Code fence fallback ──────────────────────────────────────────────────
 
   test('unknown-language code fence renders without page errors', async ({ page }) => {

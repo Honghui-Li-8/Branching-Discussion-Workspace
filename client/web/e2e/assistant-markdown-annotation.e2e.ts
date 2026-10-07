@@ -47,6 +47,13 @@ type MockBackendState = {
   branchTexts: string[]
   // While set, every branchAndSendFollowup response waits on it: the in-flight window.
   branchGate: Promise<void> | null
+  // messageSuggestFromSelection requests so far, and a gate its responses wait on.
+  suggestRequests: number
+  suggestGate: Promise<void> | null
+  // How long every messageAnnotationsByMessage response is held: a slow network.
+  listDelayMs: number
+  // messageAnnotationsByMessage responses delivered to the page so far.
+  listAnswers: number
   // Any procedure the UI calls that this mock does not model. Asserted empty by every
   // test so a client-side procedure rename cannot silently rot the mock again.
   unhandledProcedures: string[]
@@ -61,6 +68,10 @@ const createMockBackendState = (): MockBackendState => ({
   branchRequests: 0,
   branchTexts: [],
   branchGate: null,
+  suggestRequests: 0,
+  suggestGate: null,
+  listDelayMs: 0,
+  listAnswers: 0,
   unhandledProcedures: [],
 })
 
@@ -177,6 +188,38 @@ const installMockTrpcBackend = async (page: Page, state: MockBackendState) => {
         return { result: { data: branchResult } }
       }
 
+      if (procedureName === 'messageSuggestFromSelection') {
+        state.suggestRequests += 1
+        const input = unwrapInputValue<{
+          messageId: string
+          selection: {
+            quote: string
+            startOffset?: number
+            endOffset?: number
+            selectorJson: { selector: Array<{ quote: string; start: number; end: number }> }
+          }
+        }>(rawInput)
+        const createdAt = new Date().toISOString()
+        const annotation: PersistedAnnotation = {
+          id: `mock-annotation-${state.nextAnnotationNumber}`,
+          messageId: input.messageId,
+          leadsToNodeId: null,
+          kind: 'suggestion',
+          quote: input.selection.quote,
+          startOffset: input.selection.startOffset ?? null,
+          endOffset: input.selection.endOffset ?? null,
+          selectorJson: input.selection.selectorJson,
+          createdByUserId: 'mock-user',
+          createdAt,
+          updatedAt: createdAt,
+          deletedAt: null,
+        }
+        state.nextAnnotationNumber += 1
+        const existing = state.annotationsByMessageId.get(input.messageId) ?? []
+        state.annotationsByMessageId.set(input.messageId, [...existing, annotation])
+        return { result: { data: annotation } }
+      }
+
       state.unhandledProcedures.push(procedureName)
       return {
         error: {
@@ -190,12 +233,20 @@ const installMockTrpcBackend = async (page: Page, state: MockBackendState) => {
     if (state.branchGate && procedureNames.includes('branchAndSendFollowup')) {
       await state.branchGate
     }
+    if (state.suggestGate && procedureNames.includes('messageSuggestFromSelection')) {
+      await state.suggestGate
+    }
+    const answersList = procedureNames.includes('messageAnnotationsByMessage')
+    if (answersList && state.listDelayMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, state.listDelayMs))
+    }
 
     await route.fulfill({
       status: 200,
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(isBatch ? responses : responses[0]),
     })
+    if (answersList) state.listAnswers += 1
   })
 }
 
@@ -562,6 +613,108 @@ test.describe('whole-reply branch action', () => {
   })
 })
 
+// A11d (P5.1–P5.3; A12a C7): the follow-up menu sizes itself from the space it
+// is given, with no pinned width and no mouse-up clamp to rescue it, so it fits
+// at 390, after the window shrinks with the menu open, at 200% zoom, and when
+// it is opened by touch (which never fired the old clamp). In the conversation
+// panel the message list is its size container; this fixture has none, so the
+// menu sizes from the viewport, and "fits" means inside the viewport with no
+// page-level horizontal scroll. The panel case is the reflow harness's.
+const expectMenuFits = async (page: Page, label: string) => {
+  const menu = getSelectionMenu(page).locator('xpath=..')
+  await expect(menu).toBeVisible()
+  // floating-ui places the popup a frame or two after it mounts or the window resizes.
+  await expect
+    .poll(
+      () =>
+        menu.evaluate((el) => {
+          const rect = el.getBoundingClientRect()
+          return rect.left >= 0 && rect.right <= document.documentElement.clientWidth
+        }),
+      { message: `${label}: the menu box is inside the viewport` },
+    )
+    .toBe(true)
+  const pageOverflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  )
+  expect(pageOverflow, `${label}: page-level horizontal overflow (px)`).toBeLessThanOrEqual(0)
+}
+
+test.describe('follow-up menu fits the space it is given (A11d)', () => {
+  let backendState: MockBackendState
+  let pageErrors: Error[]
+
+  const wholeReplySection = (page: Page) => page.getByTestId('whole-reply-section')
+  const branchFromReplyButton = (page: Page) =>
+    wholeReplySection(page).getByRole('button', { name: 'Branch from this reply' })
+
+  const openAt = async (page: Page, width: number) => {
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto('/e2e.html?fixture=markdown')
+    await expect(page.getByTestId('e2e-page-title')).toBeVisible()
+    await wholeReplySection(page).scrollIntoViewIfNeeded()
+  }
+
+  test.beforeEach(async ({ page }) => {
+    pageErrors = []
+    page.on('pageerror', (err) => pageErrors.push(err))
+    backendState = createMockBackendState()
+    await installMockTrpcBackend(page, backendState)
+  })
+
+  test.afterEach(() => {
+    expect(backendState.unhandledProcedures).toEqual([])
+    expect(pageErrors).toHaveLength(0)
+  })
+
+  test('at 390px the open menu is inside the viewport, with no page overflow', async ({ page }) => {
+    await openAt(page, 390)
+    await branchFromReplyButton(page).click()
+
+    await expectMenuFits(page, '390px')
+    // Its input and Branch stay reachable.
+    await expect(page.getByRole('textbox')).toBeInViewport()
+    await expect(getMenuBranchButton(page)).toBeInViewport()
+  })
+
+  test('opened at 1440px, the menu still fits after the window shrinks to 390px', async ({ page }) => {
+    await openAt(page, 1440)
+    await branchFromReplyButton(page).click()
+    await expectMenuFits(page, '1440px')
+    // A click inside the open menu: the mouse-up the old clamp listened for.
+    await page.getByRole('textbox').click()
+
+    await page.setViewportSize({ width: 390, height: 900 })
+
+    await expectMenuFits(page, '1440px → 390px')
+    await expect(getMenuBranchButton(page)).toBeInViewport()
+  })
+
+  test('at 200% zoom (1440px at 200% is 720 CSS px) the menu fits', async ({ page }) => {
+    await openAt(page, 720)
+    await branchFromReplyButton(page).click()
+
+    await expectMenuFits(page, '200% zoom')
+  })
+
+  test.describe('opened by touch', () => {
+    test.use({
+      hasTouch: true,
+      isMobile: true,
+      userAgent:
+        'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0 Mobile Safari/537.36',
+    })
+
+    test('a tap on "Branch from this reply" at 390px opens a menu that fits', async ({ page }) => {
+      await openAt(page, 390)
+      await branchFromReplyButton(page).tap()
+
+      await expectMenuFits(page, 'touch at 390px')
+      await expect(getMenuBranchButton(page)).toBeInViewport()
+    })
+  })
+})
+
 // A11a review: the follow-up input takes focus when "Branch from this reply" opens the menu.
 // On a reply taller than the viewport, focusing it before the popup is positioned would scroll
 // the page to where the popup first mounts (the top of the reply), and the popup would then move
@@ -631,6 +784,163 @@ test.describe('whole-reply branch action on a reply taller than the viewport', (
     await expect(input).toBeInViewport()
     // The page was not scrolled away from where the user activated the button.
     await expect(button).toBeInViewport()
+    expect(backendState.branchRequests).toBe(0)
+  })
+})
+
+// A12a M2: "Branch from this reply", like the end of a drag, adds a client annotation and
+// selects it, and the menu belongs to that selection. When the reply's annotations answer
+// landed after that, hydration replaced everything the annotator held, the selection went with
+// it, and the menu closed (or never opened). Each case holds that answer 800 ms, opens the menu
+// before it lands, and checks the menu outlives it; the answer is still drawn once it closes.
+test.describe('a late annotations answer leaves the follow-up menu open (A12a M2)', () => {
+  const LIST_DELAY_MS = 800
+  const FOLLOWUP = 'Still here after the answer?'
+  const SEEDED_ID = 'mock-seeded-1'
+  let backendState: MockBackendState
+  let pageErrors: Error[]
+
+  const wholeReplySection = (page: Page) => page.getByTestId('whole-reply-section')
+  const branchFromReplyButton = (page: Page) =>
+    wholeReplySection(page).getByRole('button', { name: 'Branch from this reply' })
+
+  test.beforeEach(async ({ page }) => {
+    pageErrors = []
+    page.on('pageerror', (err) => pageErrors.push(err))
+    backendState = createMockBackendState()
+    backendState.listDelayMs = LIST_DELAY_MS
+    // A server annotation on the whole reply, so the late answer carries something to draw.
+    const createdAt = new Date().toISOString()
+    backendState.annotationsByMessageId.set(WHOLE_REPLY_MESSAGE_ID, [
+      {
+        id: SEEDED_ID,
+        messageId: WHOLE_REPLY_MESSAGE_ID,
+        leadsToNodeId: null,
+        kind: 'branch',
+        quote: 'Bold lead.',
+        startOffset: 0,
+        endOffset: 10,
+        selectorJson: { selector: [{ quote: 'Bold lead.', start: 0, end: 10 }] },
+        createdByUserId: 'mock-user',
+        createdAt,
+        updatedAt: createdAt,
+        deletedAt: null,
+      },
+    ])
+    await installMockTrpcBackend(page, backendState)
+  })
+
+  test.afterEach(() => {
+    expect(backendState.unhandledProcedures).toEqual([])
+    expect(pageErrors).toHaveLength(0)
+  })
+
+  const openAt = async (page: Page, width: number) => {
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto('/e2e.html?fixture=markdown')
+    await expect(page.getByTestId('e2e-page-title')).toBeVisible()
+  }
+
+  const expectMenuOutlivesTheAnswer = async (page: Page) => {
+    // The answer had not landed when the menu opened: the race this case is about.
+    expect(backendState.listAnswers).toBe(0)
+    await page.getByRole('textbox').fill(FOLLOWUP)
+    await expect.poll(() => backendState.listAnswers).toBeGreaterThan(0)
+    // Time for the client to take the answer and hydrate (a few frames is enough).
+    await page.waitForTimeout(500)
+    await expect(getSelectionMenu(page)).toBeVisible()
+    await expect(page.getByRole('textbox')).toHaveValue(FOLLOWUP)
+  }
+
+  for (const width of [1440, 390]) {
+    test(`at ${width}px, "Branch from this reply" keeps its menu when the answer lands after the press`, async ({
+      page,
+    }) => {
+      await openAt(page, width)
+      await wholeReplySection(page).scrollIntoViewIfNeeded()
+      await branchFromReplyButton(page).click()
+      await expect(getSelectionMenu(page)).toBeVisible()
+
+      await expectMenuOutlivesTheAnswer(page)
+
+      // Closing the menu lets the held answer in: the server's annotation is drawn.
+      await getSelectionMenu(page).click()
+      await expect(getSelectionMenu(page)).toHaveCount(0)
+      await expect(
+        wholeReplySection(page).locator(`.r6o-annotation[data-annotation="${SEEDED_ID}"]`).first(),
+      ).toBeVisible()
+      expect(backendState.branchRequests).toBe(0)
+    })
+  }
+
+  test('at 1440px, a drag selection keeps its menu when the answer lands after the drag', async ({
+    page,
+  }) => {
+    await openAt(page, 1440)
+    await selectMarkdownTextAndWaitForMenu(page, QUOTE)
+
+    await expectMenuOutlivesTheAnswer(page)
+
+    await getMenuBranchButton(page).click()
+    await expect.poll(() => backendState.branchRequests).toBe(1)
+    expect(backendState.branchTexts).toEqual([FOLLOWUP])
+  })
+})
+
+// Review F3: the long-press Suggest path re-kinds its annotation and clears the selection
+// before the server answers. The hydration hold (A12a M2) must not replace the annotator's
+// store on that clear, or the provisional highlight blinks out until the answer lands.
+test.describe('a long-press Suggest keeps its highlight while the server answers', () => {
+  const SUGGEST_HOLD_MS = 1200
+  let backendState: MockBackendState
+  let pageErrors: Error[]
+
+  test.beforeEach(async ({ page }) => {
+    pageErrors = []
+    page.on('pageerror', (err) => pageErrors.push(err))
+    backendState = createMockBackendState()
+    await installMockTrpcBackend(page, backendState)
+  })
+
+  test.afterEach(() => {
+    expect(backendState.unhandledProcedures).toEqual([])
+    expect(pageErrors).toHaveLength(0)
+  })
+
+  test('at 1440px, the suggestion stays highlighted through a held answer', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto('/e2e.html?fixture=markdown')
+    await expect(page.getByTestId('e2e-page-title')).toBeVisible()
+    // Hydration has run: nothing is held back for the selection to release.
+    await expect.poll(() => backendState.listAnswers).toBeGreaterThan(0)
+
+    await selectMarkdownTextAndWaitForMenu(page, QUOTE)
+    const highlights = page.locator('[data-testid="markdown-annotation-section"] .r6o-annotation')
+    await expect(highlights.first()).toBeVisible()
+
+    let releaseSuggest = () => {}
+    backendState.suggestGate = new Promise<void>((resolve) => {
+      releaseSuggest = resolve
+    })
+    const branch = getMenuBranchButton(page)
+    const box = await branch.boundingBox()
+    if (!box) throw new Error('No box for the menu Branch button.')
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    await page.mouse.down()
+    await page.waitForTimeout(2300)
+    await page.mouse.up()
+    await expect.poll(() => backendState.suggestRequests).toBe(1)
+
+    // While the answer is held, the provisional highlight never goes.
+    const samples: number[] = []
+    for (let elapsed = 0; elapsed < SUGGEST_HOLD_MS; elapsed += 100) {
+      samples.push(await highlights.count())
+      await page.waitForTimeout(100)
+    }
+    expect(samples.every((count) => count > 0), `highlights while held: ${samples.join(',')}`).toBe(true)
+
+    releaseSuggest()
+    await expect(highlights.first()).toBeVisible()
     expect(backendState.branchRequests).toBe(0)
   })
 })

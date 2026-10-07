@@ -15,6 +15,8 @@ type ConversationPanelHeaderProps = {
   mergeButtonRef?: Ref<HTMLButtonElement>
   onInitiateMerge?: () => void
   onCancelMerge?: () => void
+  /** The id for Merge's reason line, when another control (Send) links to it too. */
+  mergeReasonId?: string
 }
 
 const NO_MERGE_FLOW: Pick<MergeFlow, 'merge' | 'cancel'> = { merge: { state: 'absent' }, cancel: { state: 'absent' } }
@@ -34,8 +36,10 @@ export const ConversationPanelHeader = ({
   mergeButtonRef,
   onInitiateMerge,
   onCancelMerge,
+  mergeReasonId: sharedMergeReasonId,
 }: ConversationPanelHeaderProps) => {
-  const mergeReasonId = useId()
+  const ownMergeReasonId = useId()
+  const mergeReasonId = sharedMergeReasonId ?? ownMergeReasonId
   const cancelReasonId = useId()
   const { merge, cancel } = mergeFlow
   const FullscreenIcon = isFullscreen
@@ -43,7 +47,7 @@ export const ConversationPanelHeader = ({
     : FULLSCREEN_TOGGLE_ICONS.default.expand
 
   return (
-    <header className="relative shrink-0 border-b border-border-default bg-bg-default px-4 py-3">
+    <header className="@container relative shrink-0 border-b border-border-default bg-bg-default px-4 py-3">
       <div className="flex items-start justify-between gap-3">
         {/* The title keeps its natural width first; the conclusion shrinks three
             times as readily, so a long conclusion never squeezes the topic. */}
@@ -69,16 +73,25 @@ export const ConversationPanelHeader = ({
             </h2>
           </div>
         </div>
-        {/* Supplementary: hidden below md so the topic never wraps per character.
-            It is an excerpt of the last assistant message, which the message
-            list below renders in full at every width, so hiding it loses
-            nothing. The title attribute only restores clamped text at md+. */}
-        <p
-          className="m-0 hidden min-w-0 max-w-narrow shrink-[3] text-right text-caption text-text-muted md:line-clamp-3"
-          title={conclusion}
-        >
-          {conclusion}
-        </p>
+        {/* Supplementary: shown only when the header itself is at least 32rem
+            wide (A11d, R1-7), so a narrow docked panel never squeezes the topic
+            beside the actions, whatever the viewport, while the default 560px
+            docked panel still shows it (review F4). It is an excerpt of the
+            last assistant message, which the message list below renders in
+            full at every width, so hiding it loses nothing. The title
+            attribute only restores clamped text when it shows. When it shows
+            it keeps at least 8rem (walk W1): a long branch topic beside Merge
+            and Close once shrank it to 0px, invisible yet still read by a
+            screen reader. At 32rem the topic keeps ~8rem beside it too. An
+            empty conclusion (not known, walk W4) renders nothing. */}
+        {conclusion ? (
+          <p
+            className="m-0 hidden min-w-32 max-w-narrow shrink-[3] text-right text-caption text-text-muted @min-[32rem]:line-clamp-3"
+            title={conclusion}
+          >
+            {conclusion}
+          </p>
+        ) : null}
         <div className="flex items-center gap-2">
           {merge.state !== 'absent' ? (
             <Button

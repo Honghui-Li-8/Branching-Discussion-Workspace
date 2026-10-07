@@ -318,19 +318,19 @@ export const getConversationStreamStatusLabel = (
 
   switch (state.stage) {
     case 'loading_context':
-      return 'Loading context...'
+      return 'Loading context…'
     case 'retrieving':
-      return 'Retrieving context...'
+      return 'Retrieving context…'
     case 'awaiting_model':
-      return 'Waiting for model service...'
+      return 'Waiting for model service…'
     case 'generating':
-      return 'Generating response...'
+      return 'Generating response…'
     case 'summarizing':
-      return 'Summarizing response...'
+      return 'Summarizing response…'
     case 'persisting':
-      return 'Saving response...'
+      return 'Saving response…'
     default:
-      return 'Sending...'
+      return 'Sending…'
   }
 }
 

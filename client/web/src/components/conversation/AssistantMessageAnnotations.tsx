@@ -36,6 +36,7 @@ import {
   type AssistantAnnotationKind,
 } from './assistantAnnotationLogic'
 import { useAssistantAnnotationSession } from './assistantAnnotationSession'
+import { useAnnotationHydration } from './assistantAnnotationHydration'
 import { findAnnotationIdFromClick } from './assistantAnnotationHitTest'
 import { useBranchRequest } from '../discussion-tree/branchRequestContext'
 
@@ -413,14 +414,14 @@ const AssistantAnnotationHydration = ({
   const annotator = useAnnotator<
     RecogitoTextAnnotator<TextAnnotation, W3CTextAnnotation> | undefined
   >()
+  const { selected } = useSelection<TextAnnotation>()
 
-  useEffect(() => {
-    if (!annotator || suspendHydration) {
-      return
-    }
-
-    annotator.setAnnotations(initialAnnotations, true)
-  }, [annotator, initialAnnotations, suspendHydration])
+  useAnnotationHydration({
+    annotator,
+    initialAnnotations,
+    suspend: suspendHydration,
+    selectionActive: selected.length > 0,
+  })
 
   return null
 }
