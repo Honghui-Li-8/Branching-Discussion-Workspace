@@ -28,8 +28,12 @@ already uses — so the glossary's "Needs Approval" is kept.
   pill map uses it directly. "Pending" and "failed" are props on the card and message components,
   not members of that union.
 - The sidebar Outline's copy ("open, exploring and pending") changes to "needs approval".
-- Nothing on the server currently writes `needs_approval`; whether an open merge proposal should
-  set it is a merge-flow question, recorded on that ticket, not decided here.
+- The merge flow writes the status, decided 2026-10-03: starting a merge sets `needs_approval`
+  once a pending proposal exists, cancelling it sets `exploring`, and approving sets `merged`.
+  The earlier status is not remembered — that would be new stored data — so a cancelled branch
+  reads Exploring even if it was Open. Proposals opened before the rule are not backfilled. No
+  write overwrites `merged`, and a proposal cancelled or approved before its status is written
+  leaves the status alone.
 - The product-glossary row that said a "merged/closed" node's conversation is read-only is
   corrected to "merged": only `merged` is guarded in code, and a closed node still accepts
   messages.

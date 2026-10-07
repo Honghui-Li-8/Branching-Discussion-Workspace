@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useStore } from 'react-redux'
+import type { RootState } from '../../../store'
 import { useAppDispatch, useAppSelector } from '../../../store/hooks'
 import { selectOpenNodeId, setOpenNodeId } from '../../../store/slices/appShellSlice'
 const DEFAULT_PANEL_WIDTH = 560
@@ -37,6 +39,33 @@ export type BranchFollowupBootstrap = {
   text: string
   status: 'pending' | 'processing' | 'completed' | 'failed'
 }
+
+/**
+ * A11b — where an approved merge just landed: the parent's merge event, marked
+ * as the arrival point while the parent stays open (spec "Resume").
+ */
+export type MergeArrival = {
+  parentNodeId: string
+  mergeEventMessageId: string
+  branchTitle: string
+}
+
+export type MergeResumeRequest = {
+  /** The branch whose proposal was approved. */
+  childNodeId: string
+  /** The node the merge event was written to; null when it is not known. */
+  parentNodeId: string | null
+  /** The merge event's message id, which approve returns. */
+  mergeEventMessageId: string
+  branchTitle: string
+}
+
+/**
+ * `resumed`: the parent is open, marked and asked to take focus. `stayed`: the
+ * user had already left the branch, so nothing moved (review M3). `no-parent`:
+ * the parent is not in the tree, so the branch stays open (S17's fallback).
+ */
+export type MergeResumeResult = 'resumed' | 'stayed' | 'no-parent'
 
 type ConversationTarget = {
   nodeId: string
@@ -96,6 +125,9 @@ export const useDiscussionTreeUiState = ({
   // Any open of another node, or a close, drops it, so a later open from the
   // tree or the Outline never moves focus.
   const [panelFocusRequestNodeId, setPanelFocusRequestNodeId] = useState<string | null>(null)
+  // A11b: session state only, and one-shot on the bootstrap's terms: it is
+  // dropped as soon as the open node leaves the parent it marks.
+  const [mergeArrival, setMergeArrival] = useState<MergeArrival | null>(null)
   const [lastOpenNodeId, setLastOpenNodeId] = useState(openNodeId)
   if (openNodeId !== lastOpenNodeId) {
     setLastOpenNodeId(openNodeId)
@@ -105,7 +137,56 @@ export const useDiscussionTreeUiState = ({
     }
     setPendingBootstrap((current) => (current && current.nodeId !== openNodeId ? null : current))
     setPanelFocusRequestNodeId((current) => (current === openNodeId ? current : null))
+    setMergeArrival((current) => (current && current.parentNodeId !== openNodeId ? null : current))
   }
+
+  // A11b: the tree-level polite announcement, which outlives any one panel.
+  // Emptied first and written on the next frame, so a repeat is spoken again.
+  const [treeAnnouncement, setTreeAnnouncement] = useState('')
+  const treeAnnouncementFrameRef = useRef<number | null>(null)
+  const announceInTree = useCallback((text: string) => {
+    if (treeAnnouncementFrameRef.current !== null) window.cancelAnimationFrame(treeAnnouncementFrameRef.current)
+    setTreeAnnouncement('')
+    treeAnnouncementFrameRef.current = window.requestAnimationFrame(() => {
+      treeAnnouncementFrameRef.current = null
+      setTreeAnnouncement(text)
+    })
+  }, [])
+  useEffect(
+    () => () => {
+      if (treeAnnouncementFrameRef.current !== null) window.cancelAnimationFrame(treeAnnouncementFrameRef.current)
+    },
+    [],
+  )
+
+  // Read at call time, not from a render: approve can settle after the panel
+  // that started it has gone, holding that render's callbacks.
+  const store = useStore<RootState>()
+  /**
+   * A11b — resume after an approved merge (spec "Resume"): open the parent the
+   * way "Back to parent" does, with its panel asked to take focus and its
+   * merge event marked. Only while the branch is still the open node; `isInTree`
+   * says whether a node can be opened.
+   */
+  const resumeAfterMerge = useCallback(
+    (request: MergeResumeRequest, isInTree: (nodeId: string) => boolean): MergeResumeResult => {
+      if (selectOpenNodeId(store.getState()) !== request.childNodeId) {
+        return 'stayed'
+      }
+      if (request.parentNodeId === null || !isInTree(request.parentNodeId)) {
+        return 'no-parent'
+      }
+      setMergeArrival({
+        parentNodeId: request.parentNodeId,
+        mergeEventMessageId: request.mergeEventMessageId,
+        branchTitle: request.branchTitle,
+      })
+      setPanelFocusRequestNodeId(request.parentNodeId)
+      dispatch(setOpenNodeId(request.parentNodeId))
+      return 'resumed'
+    },
+    [store, dispatch],
+  )
   const [foldedNodeIds, setFoldedNodeIds] = useState<Record<string, boolean>>({})
 
   // A11a: the parent card's branch-being-created mark. Set on confirm, ended by
@@ -367,5 +448,9 @@ export const useDiscussionTreeUiState = ({
     panelFocusRequestNodeId,
     requestPanelFocus,
     consumePanelFocusRequest,
+    mergeArrival,
+    resumeAfterMerge,
+    treeAnnouncement,
+    announceInTree,
   }
 }

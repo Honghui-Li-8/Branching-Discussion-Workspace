@@ -147,8 +147,40 @@ type MockWorkspace = { id: string; title: string; summary: string | null }
  * A11a: answers per tRPC procedure, keyed by name, each given the call's own
  * input. A procedure with no entry answers `[]`, which every list query the
  * shell issues reads as empty.
+ *
+ * A11c: a handler may return a Promise, which is awaited before the batch is
+ * fulfilled (a held response: the whole batch waits, as it would on the wire),
+ * or `trpcError(...)`, which answers that position with the server's error
+ * envelope instead of `result.data`.
  */
 type TrpcFixtures = Record<string, (input: unknown) => unknown>
+
+/**
+ * The tRPC codes a fixture can fail with, as the server's error formatter
+ * sends them. The merge procedures throw plain `Error`s, which tRPC reports as
+ * INTERNAL_SERVER_ERROR with the message kept — the message is what the client
+ * classifies (`classifyMergeError`).
+ */
+const TRPC_ERROR_CODES = {
+  INTERNAL_SERVER_ERROR: { jsonRpc: -32603, httpStatus: 500 },
+} as const
+
+type TrpcErrorAnswer = { __trpcError: { message: string; code: keyof typeof TRPC_ERROR_CODES } }
+
+const trpcError = (message: string, code: keyof typeof TRPC_ERROR_CODES = 'INTERNAL_SERVER_ERROR'): TrpcErrorAnswer => ({
+  __trpcError: { message, code },
+})
+
+const isTrpcError = (value: unknown): value is TrpcErrorAnswer =>
+  typeof value === 'object' && value !== null && '__trpcError' in value
+
+/** One batch position: `result.data`, or the error envelope with its HTTP status. */
+const batchEntry = (call: string, value: unknown) => {
+  if (!isTrpcError(value)) return { httpStatus: 200, body: { result: { data: value ?? [] } } }
+  const { message, code } = value.__trpcError
+  const { jsonRpc, httpStatus } = TRPC_ERROR_CODES[code]
+  return { httpStatus, body: { error: { message, code: jsonRpc, data: { code, httpStatus, path: call } } } }
+}
 
 /**
  * The batch's inputs, by position. The client has no transformer, so a GET
@@ -197,7 +229,7 @@ const mockAuthenticated = async (
     })
   })
 
-  await page.route('**/trpc/**', (route) => {
+  await page.route('**/trpc/**', async (route) => {
     const origin = route.request().headers()['origin'] ?? originOf(route.request().url())
     if (route.request().method() === 'OPTIONS') {
       return route.fulfill({ status: 204, headers: cors(origin) })
@@ -209,12 +241,15 @@ const mockAuthenticated = async (
     const url = route.request().url()
     const calls = url.split('/trpc/')[1]?.split('?')[0]?.split(',') ?? ['']
     const inputs = batchInputs(url, route.request().method() === 'POST' ? route.request().postData() : null)
+    const entries = await Promise.all(
+      calls.map(async (call, index) => batchEntry(call, await handlers[call]?.(inputs[index]))),
+    )
+    // As tRPC sets it: one shared status for the batch, or 207 when they differ.
+    const statuses = new Set(entries.map((entry) => entry.httpStatus))
     return route.fulfill({
-      status: 200,
+      status: statuses.size === 1 ? [...statuses][0] : 207,
       headers: cors(origin),
-      body: JSON.stringify(
-        calls.map((call, index) => ({ result: { data: handlers[call]?.(inputs[index]) ?? [] } })),
-      ),
+      body: JSON.stringify(entries.map((entry) => entry.body)),
     })
   })
 }
@@ -341,6 +376,209 @@ const TREE_FIXTURES: TrpcFixtures = {
 
 /** Cards visible on first render: the root, Pricing branch, the long title and Merged (Closed and Deferred fold). */
 const VISIBLE_CARD_COUNT = 4
+
+/**
+ * A11c: the merge procedures over the tree above, stateful per test. Pricing
+ * branch is the app-created branch (it carries its branch event), so it is
+ * mergeable. As the server does: initiate appends a pending proposal and sets
+ * the branch to Needs Approval; cancel marks it cancelled and sets Exploring.
+ * The proposal text follows the server's `placeholder` model (title: last reply).
+ *
+ * A11b: revise supersedes the pending proposal with a new one (an edit's text,
+ * or the placeholder's conclusion with the instruction appended); approve marks
+ * it approved, sets the branch Merged and appends the merge event (a `user`
+ * row, as the server writes it) to the root's thread. The root's thread runs on
+ * past the reply the branch came from, so it scrolls at every width and the
+ * event lands at its far end.
+ *
+ * `hold(procedure)` holds the next call until the returned release runs, so a
+ * busy state stays on screen; `failInitiate` and `failApprove` make that
+ * procedure answer with the server's error envelope, changing nothing.
+ */
+const ASSISTANT_GENERATION_FAILED = 'Assistant generation failed.'
+const APPROVE_FAILED_ON_SERVER = 'Connection terminated unexpectedly'
+
+const PROPOSED_CONCLUSION = `Pricing branch: ${BRANCH_REPLY_PARAGRAPH}`
+
+/** The root's thread after the branch was made: four long replies, so the parent's list scrolls. */
+const ROOT_CONTINUATION = Array.from({ length: 4 }, (_, i) =>
+  messageRow(
+    `a1b2c3d4-0000-4000-8000-${String(20 + i).padStart(12, '0')}`,
+    'n-root',
+    i % 2 === 0 ? 'user' : 'assistant',
+    `${i + 1}. ${BRANCH_REPLY_PARAGRAPH}\n\n${BRANCH_REPLY_PARAGRAPH}`,
+    5 + i,
+  ),
+)
+
+type MergeProcedure = 'initiateNodeMerge' | 'cancelMerge' | 'reviseMergeProposal' | 'approveMerge'
+
+type ReviseInput = {
+  proposalMessageId: string
+  revision: { mode: 'edit'; editedText: string } | { mode: 'reject'; revisionInstruction: string }
+}
+
+const createMergeFixtures = () => {
+  const nodes = TREE_NODES.map((node) => ({ ...node }))
+  const branchMessages: Array<ReturnType<typeof messageRow>> = [...BRANCH_MESSAGES]
+  const rootMessages: Array<ReturnType<typeof messageRow>> = [...ROOT_MESSAGES, ...ROOT_CONTINUATION]
+  const holds = new Map<string, Promise<void>>()
+  const calls: Record<MergeProcedure, number> = {
+    initiateNodeMerge: 0,
+    cancelMerge: 0,
+    reviseMergeProposal: 0,
+    approveMerge: 0,
+  }
+  const control = { failInitiate: false, failApprove: false }
+  let proposalCount = 0
+
+  const branch = () => nodes.find((node) => node.id === 'n-branch')!
+  const pendingProposal = () => branchMessages.find((row) => row.metadata?.mergeStatus === 'pending')
+  const waitIfHeld = async (procedure: MergeProcedure) => {
+    const gate = holds.get(procedure)
+    holds.delete(procedure)
+    await gate
+  }
+  const appendProposal = (conclusion: string, revisionRound: number) => {
+    proposalCount += 1
+    const proposal = messageRow(
+      `a1b2c3d4-0000-4000-8000-${String(100 + proposalCount).padStart(12, '0')}`,
+      'n-branch',
+      'assistant',
+      conclusion,
+      10 + proposalCount,
+      {
+        eventType: 'merge_proposal',
+        proposalId: `e2e-proposal-${proposalCount}`,
+        proposedConclusion: conclusion,
+        mergeStatus: 'pending',
+        revisionRound,
+      },
+    )
+    branchMessages.push(proposal)
+    return proposal
+  }
+
+  const fixtures: TrpcFixtures = {
+    ...TREE_FIXTURES,
+    nodesByWorkspace: (input) =>
+      (input as { workspaceId?: string } | undefined)?.workspaceId === TREE_WORKSPACE_ID ? nodes : [],
+    messagesByNode: (input) => {
+      const nodeId = nodeIdOf(input)
+      if (nodeId === 'n-branch') return branchMessages
+      if (nodeId === 'n-root') return rootMessages
+      return MESSAGES_BY_NODE[nodeId] ?? []
+    },
+    initiateNodeMerge: async () => {
+      calls.initiateNodeMerge += 1
+      await waitIfHeld('initiateNodeMerge')
+      if (control.failInitiate) return trpcError(ASSISTANT_GENERATION_FAILED)
+      const proposal = appendProposal(PROPOSED_CONCLUSION, 1)
+      branch().status = 'needs_approval'
+      return { proposalMessageId: proposal.id, proposedConclusion: PROPOSED_CONCLUSION }
+    },
+    cancelMerge: async () => {
+      calls.cancelMerge += 1
+      await waitIfHeld('cancelMerge')
+      const pending = pendingProposal()
+      if (!pending?.metadata) return { cancelledCount: 0 }
+      pending.metadata = { ...pending.metadata, mergeStatus: 'cancelled' }
+      branch().status = 'exploring'
+      return { cancelledCount: 1 }
+    },
+    reviseMergeProposal: async (input) => {
+      calls.reviseMergeProposal += 1
+      await waitIfHeld('reviseMergeProposal')
+      const { proposalMessageId, revision } = input as ReviseInput
+      const current = pendingProposal()
+      if (!current?.metadata || current.id !== proposalMessageId) return trpcError('INVALID_PROPOSAL')
+      const conclusion =
+        revision.mode === 'edit'
+          ? revision.editedText.trim()
+          : `${PROPOSED_CONCLUSION} (Revised: ${revision.revisionInstruction.trim()})`
+      current.metadata = { ...current.metadata, mergeStatus: 'superseded' }
+      const next = appendProposal(conclusion, Number(current.metadata.revisionRound ?? 1) + 1)
+      return { proposalMessageId: next.id, proposedConclusion: conclusion }
+    },
+    approveMerge: async (input) => {
+      calls.approveMerge += 1
+      await waitIfHeld('approveMerge')
+      if (control.failApprove) return trpcError(APPROVE_FAILED_ON_SERVER)
+      const pending = pendingProposal()
+      if (!pending?.metadata || pending.id !== (input as { proposalMessageId?: string }).proposalMessageId) {
+        return trpcError('INVALID_PROPOSAL')
+      }
+      const conclusion = String(pending.metadata.proposedConclusion)
+      const origin = BRANCH_MESSAGES[0].metadata!.sourceMessageId as string
+      pending.metadata = { ...pending.metadata, mergeStatus: 'approved' }
+      Object.assign(branch(), { status: 'merged', conclusion })
+      const event = messageRow(
+        'a1b2c3d4-0000-4000-8000-000000000200',
+        'n-root',
+        'user',
+        `Merged from "Pricing branch" (branched from message ${origin}): ${conclusion}`,
+        30,
+        {
+          eventType: 'merge_event',
+          sourceNodeId: 'n-branch',
+          sourceBranchTitle: 'Pricing branch',
+          sourceBranchOriginMessageId: origin,
+          conclusion,
+          mergedAt: new Date(Date.UTC(2026, 0, 2, 1)).toISOString(),
+        },
+      )
+      rootMessages.push(event)
+      return { parentMessageId: event.id }
+    },
+  }
+
+  return {
+    fixtures,
+    calls,
+    control,
+    /** Holds the next call to `procedure`; the returned function releases it. */
+    hold: (procedure: MergeProcedure) => {
+      let release = () => {}
+      holds.set(procedure, new Promise<void>((resolve) => (release = resolve)))
+      return () => release()
+    },
+  }
+}
+
+const MERGE_BUTTON = { name: 'Merge branch back to parent', exact: true } as const
+const CANCEL_MERGE_BUTTON = { name: 'Cancel merge proposal', exact: true } as const
+
+/** A-T3e: every merge control is at least 24×24 CSS px (A11b spec, "Touch targets"). */
+const expectTargetSize = async (control: ReturnType<Page['getByRole']>, label: string) => {
+  const box = await control.boundingBox()
+  expect(box, `${label} has no box`).not.toBeNull()
+  expect(box!.width, `${label} width`).toBeGreaterThanOrEqual(24)
+  expect(box!.height, `${label} height`).toBeGreaterThanOrEqual(24)
+}
+
+/**
+ * Evidence screenshots for the ticket, taken only when `E2E_SCREENSHOT_DIR` is
+ * set and only at the three review widths; a normal run writes nothing.
+ */
+const SCREENSHOT_WIDTHS: ReadonlySet<number> = new Set([1440, 768, 390])
+const evidenceScreenshot = async (page: Page, width: number, state: string) => {
+  const dir = process.env.E2E_SCREENSHOT_DIR
+  if (!dir || !SCREENSHOT_WIDTHS.has(width)) return
+  await page.screenshot({ path: `${dir}/${state}-${width}.png` })
+}
+
+/** Signs in on the merge fixtures and opens Pricing branch with nothing else open. */
+const openMergeableBranch = async (page: Page, width: number, merge = createMergeFixtures()) => {
+  await mockAuthenticated(page, { workspaces: POPULATED, fixtures: merge.fixtures })
+  await page.setViewportSize({ width, height: 900 })
+  await page.goto(PATHS.root)
+  await page.waitForLoadState('networkidle')
+  const tree = page.getByRole('tree', { name: 'Discussion tree' })
+  await tree.getByRole('button', { name: 'Open Pricing branch' }).click()
+  const panel = page.getByRole('complementary', { name: 'Conversation' })
+  await expect(panel.getByRole('group', { name: 'Branch provenance' })).toBeVisible()
+  return { merge, tree, panel, branchCard: tree.getByRole('treeitem', { name: 'Pricing branch' }) }
+}
 
 /**
  * Widths where an open node's conversation panel takes the whole frame, so the
@@ -591,6 +829,646 @@ test.describe('reflow contract (ADR-0004) — signed-in workspace shell', () => 
   })
 })
 
+// A11c: the merge generation states (A11b spec, S5–S7) measured at every width
+// and at 200%, as the shell above is. Each state is asserted on screen first —
+// the control, its ARIA state and the visible line — so a fixture that stopped
+// matching cannot pass as a measurement of the plain open branch.
+test.describe('reflow contract (ADR-0004) — merge generation states (A11c)', () => {
+  for (const { name, width } of ALL_WIDTHS) {
+    test(`merge available (S5) at ${name} (${width}px)`, async ({ page }) => {
+      const { panel, branchCard } = await openMergeableBranch(page, width)
+      const merge = panel.getByRole('button', MERGE_BUTTON)
+      await expect(merge).toBeVisible()
+      await expect(merge).not.toHaveAttribute('aria-disabled')
+      await expect(merge).toHaveText('Merge')
+      await expect(branchCard).toHaveAccessibleDescription(/Exploring/)
+      await expectTargetSize(merge, `Merge at ${width}px`)
+
+      await expectNoShellOverflow(page, `merge available (S5) ${width}px`)
+      await evidenceScreenshot(page, width, 's5-merge-available')
+    })
+
+    test(`merge generating (S6, held), then ready and cancelling (S13) at ${name} (${width}px)`, async ({ page }) => {
+      const { merge: backend, panel, branchCard } = await openMergeableBranch(page, width)
+      const release = backend.hold('initiateNodeMerge')
+      const merge = panel.getByRole('button', MERGE_BUTTON)
+      await merge.click()
+
+      // Busy, not disabled: still in the tab order, its label readable.
+      await expect(merge).toHaveAttribute('aria-busy', 'true')
+      await expect(merge).toHaveAttribute('aria-disabled', 'true')
+      await expect(merge).not.toHaveAttribute('disabled')
+      await expect(merge).toHaveText('Generating…')
+      await expect(panel.getByText(/^Generating merge proposal \(/)).toBeVisible()
+      await expect(panel.getByRole('status', { name: 'Merge updates' })).toHaveText('')
+      await expect(branchCard).toHaveAccessibleDescription(/Exploring/)
+      await expectTargetSize(merge, `busy Merge at ${width}px`)
+      await expect.poll(() => backend.calls.initiateNodeMerge).toBe(1)
+
+      await expectNoShellOverflow(page, `merge generating (S6) ${width}px`)
+      await evidenceScreenshot(page, width, 's6-generating')
+
+      // Released: the proposal (S8) replaces Merge and the branch reads Needs Approval.
+      // S8 is A11b's to measure once its card lands; it is checked here only as
+      // the way into S13, A11c's cancelling state.
+      release()
+      await expect(panel.getByRole('group', { name: 'Merge proposal' })).toBeFocused()
+      await expect(panel.getByRole('status', { name: 'Merge updates' })).toHaveText('Proposal ready')
+      await expect(branchCard).toHaveAccessibleDescription(/Needs Approval/)
+      await expect(merge).toHaveCount(0)
+      await expectNoShellOverflow(page, `merge proposal ready (S8) ${width}px`)
+      await evidenceScreenshot(page, width, 's8-proposal-ready')
+
+      // S13: Cancel merge held — busy, focusable, the visible line silent.
+      const releaseCancel = backend.hold('cancelMerge')
+      const cancel = panel.getByRole('button', CANCEL_MERGE_BUTTON)
+      await cancel.click()
+      await expect(cancel).toHaveAttribute('aria-busy', 'true')
+      await expect(cancel).toHaveText('Cancelling…')
+      await expect(panel.getByText(/^Cancelling merge \(/)).toBeVisible()
+      await expectTargetSize(cancel, `busy Cancel merge at ${width}px`)
+      await expectNoShellOverflow(page, `merge cancelling (S13) ${width}px`)
+      await evidenceScreenshot(page, width, 's13-cancelling')
+
+      releaseCancel()
+      await expect(panel.getByRole('button', MERGE_BUTTON)).toBeFocused()
+      await expect(branchCard).toHaveAccessibleDescription(/Exploring/)
+    })
+
+    test(`merge generation failed (S7, error envelope) at ${name} (${width}px)`, async ({ page }) => {
+      const backend = createMergeFixtures()
+      backend.control.failInitiate = true
+      const { panel, branchCard } = await openMergeableBranch(page, width, backend)
+      const merge = panel.getByRole('button', MERGE_BUTTON)
+      await merge.click()
+
+      // The visible line (a paragraph, not a live region); the polite region carries the same text.
+      const failure = panel.getByRole('paragraph').filter({ hasText: "Couldn't generate a proposal. Try again." })
+      await expect(failure).toBeVisible()
+      await expect(panel.getByRole('status', { name: 'Merge updates' })).toHaveText(
+        "Couldn't generate a proposal. Try again.",
+      )
+      // Ready to retry, the branch untouched, the composer still there.
+      await expect(merge).not.toHaveAttribute('aria-disabled')
+      await expect(merge).toHaveText('Merge')
+      await expect(branchCard).toHaveAccessibleDescription(/Exploring/)
+      await expect(panel.getByRole('group', { name: 'Merge proposal' })).toHaveCount(0)
+      await expect(panel.getByRole('textbox')).toBeVisible()
+      await expectTargetSize(merge, `retry Merge at ${width}px`)
+
+      await expectNoShellOverflow(page, `merge generation failed (S7) ${width}px`)
+      // The failure line reflows inside the panel rather than running off it.
+      const panelBox = await panel.boundingBox()
+      const lineBox = await failure.boundingBox()
+      expect(lineBox!.x + lineBox!.width, 'failure line right edge').toBeLessThanOrEqual(panelBox!.x + panelBox!.width + 1)
+      await evidenceScreenshot(page, width, 's7-generation-failed')
+    })
+  }
+
+  // S2's reason is the longest merge caption; at the phone width it must wrap inside the header.
+  test('merge unavailable (S2): the reason caption reflows at xs (390px)', async ({ page }) => {
+    await mockAuthenticated(page, { workspaces: POPULATED, fixtures: createMergeFixtures().fixtures })
+    await page.setViewportSize({ width: 390, height: 900 })
+    await page.goto(PATHS.root)
+    await page.waitForLoadState('networkidle')
+    // The long-title child has no branch event (a seeded node): no branch point to merge into.
+    const longCard = page.getByRole('tree', { name: 'Discussion tree' }).getByRole('treeitem', { name: LONG_NODE_TITLE })
+    await longCard.getByRole('button', { name: /^Open / }).click()
+    const panel = page.getByRole('complementary', { name: 'Conversation' })
+    const merge = panel.getByRole('button', MERGE_BUTTON)
+    await expect(merge).toHaveAttribute('aria-disabled', 'true')
+    await expect(merge).toHaveAccessibleDescription("This branch has no recorded branch point, so it can't be merged.")
+    const caption = panel.getByText("This branch has no recorded branch point, so it can't be merged.", { exact: true })
+    await expect(caption).toBeVisible()
+
+    await expectNoShellOverflow(page, 'merge unavailable (S2) 390px')
+    expect(await caption.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), 'caption clips its own text').toBe(true)
+    const panelBox = await panel.boundingBox()
+    const captionBox = await caption.boundingBox()
+    expect(captionBox!.x + captionBox!.width, 'caption right edge').toBeLessThanOrEqual(panelBox!.x + panelBox!.width + 1)
+  })
+
+  // A11b spec M6 / A-T3e: focus never falls to <body> through generate → ready → cancel,
+  // and the busy controls stay focusable (aria-disabled, never native disabled).
+  test('keyboard: focus stays on Merge while generation is held, then moves to the proposal and back', async ({
+    page,
+  }) => {
+    const { merge: backend, panel, branchCard } = await openMergeableBranch(page, 1440)
+    const merge = panel.getByRole('button', MERGE_BUTTON)
+    const focusIsOnBody = () => page.evaluate(() => document.activeElement === document.body)
+    // A-T3e: keyboard focus shows the Button primitive's ring (a box-shadow), not just a focus state.
+    const showsFocusRing = (control: ReturnType<Page['getByRole']>) =>
+      control.evaluate((el) => el.matches(':focus-visible') && getComputedStyle(el).boxShadow !== 'none')
+
+    // Real sequential Tab order to Merge.
+    const mergeFocused = () => merge.evaluate((el) => el === document.activeElement)
+    for (let presses = 0; presses < 60 && !(await mergeFocused()); presses += 1) {
+      await page.keyboard.press('Tab')
+    }
+    await expect(merge).toBeFocused()
+    expect(await showsFocusRing(merge), 'Merge focus ring').toBe(true)
+
+    const releaseInitiate = backend.hold('initiateNodeMerge')
+    await page.keyboard.press('Enter')
+    await expect(merge).toHaveAttribute('aria-busy', 'true')
+    expect(await focusIsOnBody(), 'focus fell to <body> during a held initiate').toBe(false)
+    await expect(merge).toBeFocused()
+    await expect.poll(() => backend.calls.initiateNodeMerge).toBe(1)
+    // A repeat while busy is refused: given time to reach the route, no second call arrives.
+    await page.keyboard.press('Enter')
+    await page.waitForTimeout(300)
+    expect(backend.calls.initiateNodeMerge).toBe(1)
+
+    releaseInitiate()
+    const card = panel.getByRole('group', { name: 'Merge proposal' })
+    await expect(card).toBeFocused()
+    await expect(branchCard).toHaveAccessibleDescription(/Needs Approval/)
+
+    // Back to Cancel merge from the keyboard, then hold the cancel (S13).
+    const cancel = panel.getByRole('button', CANCEL_MERGE_BUTTON)
+    await expectTargetSize(cancel, 'Cancel merge')
+    const cancelFocused = () => cancel.evaluate((el) => el === document.activeElement)
+    for (let presses = 0; presses < 60 && !(await cancelFocused()); presses += 1) {
+      await page.keyboard.press('Shift+Tab')
+    }
+    await expect(cancel).toBeFocused()
+    expect(await showsFocusRing(cancel), 'Cancel merge focus ring').toBe(true)
+    const releaseCancel = backend.hold('cancelMerge')
+    await page.keyboard.press('Enter')
+    await expect(cancel).toHaveAttribute('aria-busy', 'true')
+    await expect(cancel).toHaveText('Cancelling…')
+    await expect(cancel).toBeFocused()
+    expect(await focusIsOnBody(), 'focus fell to <body> during a held cancel').toBe(false)
+    await expect.poll(() => backend.calls.cancelMerge).toBe(1)
+    await page.keyboard.press('Enter')
+    await page.waitForTimeout(300)
+    expect(backend.calls.cancelMerge).toBe(1)
+
+    releaseCancel()
+    await expect(merge).toBeFocused()
+    await expect(panel.getByRole('status', { name: 'Merge updates' })).toHaveText('Merge cancelled')
+    await expect(branchCard).toHaveAccessibleDescription(/Exploring/)
+    expect(await focusIsOnBody()).toBe(false)
+  })
+})
+
+const APPROVE_BUTTON = { name: 'Approve and bring back', exact: true } as const
+const PROPOSAL_CARD = { name: 'Merge proposal', exact: true } as const
+const CONSEQUENCE = 'Approving adds this conclusion to "Pricing strategy" and makes this branch read-only.'
+const ARRIVAL_MARK = 'Just brought back'
+/** An edited conclusion of ~6,000 characters: taller than the parent's message list at every width. */
+const TALL_CONCLUSION = Array.from({ length: 24 }, (_, i) => `${i + 1}. ${BRANCH_REPLY_PARAGRAPH}`).join(' ')
+
+/** Opens Pricing branch and proposes its merge; returns with the card focused (S8). */
+const proposeMerge = async (page: Page, width: number, merge = createMergeFixtures()) => {
+  const opened = await openMergeableBranch(page, width, merge)
+  await opened.panel.getByRole('button', MERGE_BUTTON).click()
+  const card = opened.panel.getByRole('group', PROPOSAL_CARD)
+  await expect(card).toBeFocused()
+  await expect(opened.branchCard).toHaveAccessibleDescription(/Needs Approval/)
+  return { ...opened, card }
+}
+
+/** Rendered and focusable, but refusing activation: `aria-disabled`, never native `disabled`. */
+const expectWaiting = async (control: ReturnType<Page['getByRole']>) => {
+  await expect(control).toHaveAttribute('aria-disabled', 'true')
+  await expect(control).not.toHaveAttribute('disabled')
+}
+
+/** A merge text or field reflows inside the conversation panel: no clipped run of its own, no edge past the panel's. */
+const expectInsidePanel = async (
+  panel: ReturnType<Page['getByRole']>,
+  element: ReturnType<Page['getByRole']>,
+  label: string,
+) => {
+  expect(await element.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), `${label} clips its own content`).toBe(
+    true,
+  )
+  const panelBox = await panel.boundingBox()
+  const box = await element.boundingBox()
+  expect(box, `${label} has no box`).not.toBeNull()
+  expect(box!.x + box!.width, `${label} right edge`).toBeLessThanOrEqual(panelBox!.x + panelBox!.width + 1)
+}
+
+/**
+ * S17: the marked merge event, as the thread shows it — its top edge inside
+ * the message list's visible box (the arrival scroll is `block: 'start'`), in
+ * a list that scrolls and has scrolled.
+ */
+const arrivalPlacement = (mark: ReturnType<Page['getByText']>) =>
+  mark.evaluate((el) => {
+    const event = el.parentElement!
+    let scroller = event.parentElement
+    while (scroller && getComputedStyle(scroller).overflowY !== 'auto') scroller = scroller.parentElement
+    if (!scroller) return { scrolls: false, scrolled: false, topInView: false }
+    const box = event.getBoundingClientRect()
+    const view = scroller.getBoundingClientRect()
+    return {
+      scrolls: scroller.scrollHeight > scroller.clientHeight,
+      scrolled: scroller.scrollTop > 0,
+      topInView: box.top >= view.top - 1 && box.top < view.bottom,
+    }
+  })
+
+/** S17 at the parent, as a user and assistive technology can observe it. */
+const expectArrivedInParent = async (page: Page, width: number) => {
+  const tree = page.getByRole('tree', { name: 'Discussion tree' })
+  const panel = page.getByRole('complementary', { name: 'Conversation' })
+  // The parent opens and the branch's panel goes.
+  await expect(tree.getByRole('treeitem', { name: 'Pricing strategy' })).toHaveAttribute('aria-selected', 'true')
+  await expect(tree.getByRole('treeitem', { name: 'Pricing branch' })).not.toHaveAttribute('aria-selected', 'true')
+  await expect(panel).toHaveCount(1)
+  await expect(panel.getByRole('heading', { name: 'Pricing strategy' })).toBeVisible()
+  await expect(panel.getByRole('group', PROPOSAL_CARD)).toHaveCount(0)
+  await expect(panel.getByRole('group', { name: 'Branch provenance' })).toHaveCount(0)
+  // Focus on the parent's panel, never <body>.
+  await expect(panel).toBeFocused()
+  // The merge event is marked as the arrival point, in text, and in view.
+  const mark = panel.getByText(ARRIVAL_MARK, { exact: true })
+  await expect(mark).toBeInViewport()
+  const event = mark.locator('..')
+  await expect(event).toContainText('Merged from: Pricing branch')
+  await expect(event).toContainText(PROPOSED_CONCLUSION)
+  await expect.poll(() => arrivalPlacement(mark)).toEqual({ scrolls: true, scrolled: true, topInView: true })
+  // The tree reads the child Merged, and the arrival is announced from the tree-level region.
+  await expect(tree.getByRole('treeitem', { name: 'Pricing branch' })).toHaveAccessibleDescription(/Merged/)
+  await expect(page.getByRole('status', { name: 'Workspace updates' })).toHaveText('Brought back into Pricing strategy')
+  // Nothing sent, nothing filled in.
+  await expect(panel.getByRole('textbox', { name: 'Message' })).toHaveValue('')
+  await expectInsidePanel(panel, event, `arrived merge event at ${width}px`)
+  return { panel, mark }
+}
+
+// A11b: the review states (S8–S12) and the arrival in the parent (S17), measured
+// at every width and at 200% as the generation states above are, plus the
+// keyboard-only loop. Each state is asserted on screen first, so a fixture that
+// stopped matching cannot pass as a measurement of something else.
+test.describe('reflow contract (ADR-0004) — merge review and resume (A11b)', () => {
+  for (const { name, width } of ALL_WIDTHS) {
+    test(`proposal pending (S8) at ${name} (${width}px)`, async ({ page }) => {
+      const { panel, card } = await proposeMerge(page, width)
+
+      // Approve leads; Edit and Reject follow; all three act.
+      const actions = card.getByRole('button')
+      await expect(actions).toHaveText(['Approve and bring back', 'Edit', 'Reject'])
+      for (const action of await actions.all()) {
+        await expect(action).not.toHaveAttribute('aria-disabled')
+        await expectTargetSize(action, `${await action.textContent()} at ${width}px`)
+      }
+      await expect(card).toContainText(PROPOSED_CONCLUSION)
+      // q-a: the consequence is Approve's description (a tooltip here; a line on touch screens, below).
+      await expect(card.getByRole('button', APPROVE_BUTTON)).toHaveAccessibleDescription(CONSEQUENCE)
+      await expect(panel.getByRole('status', { name: 'Merge updates' })).toHaveText('Proposal ready')
+      const cancel = panel.getByRole('button', CANCEL_MERGE_BUTTON)
+      await expect(cancel).toBeVisible()
+      await expectTargetSize(cancel, `Cancel merge at ${width}px`)
+
+      await expectNoShellOverflow(page, `merge proposal pending (S8) ${width}px`)
+      await expectInsidePanel(panel, card, `proposal card at ${width}px`)
+      await evidenceScreenshot(page, width, 's8-proposal-pending')
+    })
+
+    test(`editing the proposal (S9), empty at ${name} (${width}px)`, async ({ page }) => {
+      const { merge: backend, panel, card } = await proposeMerge(page, width)
+      const edit = card.getByRole('button', { name: 'Edit', exact: true })
+      await edit.click()
+
+      const field = card.getByRole('textbox', { name: 'Edit conclusion' })
+      await expect(field).toBeFocused()
+      await expect(field).toHaveValue(PROPOSED_CONCLUSION)
+      await expect(field).not.toHaveAttribute('aria-invalid')
+      await expectNoShellOverflow(page, `merge editing (S9) ${width}px`)
+
+      // Empty: invalid, its reason inline and linked, Confirm edit waiting with the same reason.
+      await field.fill('')
+      await expect(field).toHaveAttribute('aria-invalid', 'true')
+      await expect(field).toHaveAccessibleDescription('Conclusion cannot be empty.')
+      const reason = card.getByText('Conclusion cannot be empty.', { exact: true })
+      await expect(reason).toBeVisible()
+      const confirm = card.getByRole('button', { name: 'Confirm edit', exact: true })
+      await expectWaiting(confirm)
+      await expect(confirm).toHaveAccessibleDescription('Conclusion cannot be empty.')
+      await expectTargetSize(confirm, `Confirm edit at ${width}px`)
+      const discard = card.getByRole('button', { name: 'Discard edit', exact: true })
+      await expectTargetSize(discard, `Discard edit at ${width}px`)
+
+      await expectNoShellOverflow(page, `merge editing, empty (S9) ${width}px`)
+      await expectInsidePanel(panel, field, `edit field at ${width}px`)
+      await expectInsidePanel(panel, reason, `empty-conclusion reason at ${width}px`)
+      await evidenceScreenshot(page, width, 's9-editing-empty')
+
+      // Discard sends nothing and hands focus back to Edit.
+      await discard.click()
+      await expect(edit).toBeFocused()
+      await expect(card).toContainText(PROPOSED_CONCLUSION)
+      expect(backend.calls.reviseMergeProposal).toBe(0)
+    })
+
+    test(`requesting a revision (S10), then the revised proposal at ${name} (${width}px)`, async ({ page }) => {
+      const { merge: backend, panel, card } = await proposeMerge(page, width)
+      await card.getByRole('button', { name: 'Reject', exact: true }).click()
+
+      const field = card.getByRole('textbox', { name: 'What should be changed?' })
+      await expect(field).toBeFocused()
+      const submit = card.getByRole('button', { name: 'Submit', exact: true })
+      await expectWaiting(submit)
+      await expect(submit).toHaveAccessibleDescription('Write what should be changed first.')
+      const reason = card.getByText('Write what should be changed first.', { exact: true })
+      await expect(reason).toBeVisible()
+      await expectTargetSize(submit, `Submit at ${width}px`)
+      await expectTargetSize(card.getByRole('button', { name: 'Cancel', exact: true }), `Cancel at ${width}px`)
+      // Enter in the empty field is refused: given time to reach the route, no call arrives.
+      await page.keyboard.press('Enter')
+      await page.waitForTimeout(300)
+      expect(backend.calls.reviseMergeProposal).toBe(0)
+
+      await expectNoShellOverflow(page, `merge requesting revision (S10) ${width}px`)
+      await expectInsidePanel(panel, field, `revision field at ${width}px`)
+      await expectInsidePanel(panel, reason, `empty-revision reason at ${width}px`)
+      await evidenceScreenshot(page, width, 's10-requesting-revision')
+
+      // Enter submits; the revised proposal replaces the card and takes focus (S10 → S8).
+      await page.keyboard.type('Name the tier boundaries')
+      await expect(submit).not.toHaveAttribute('aria-disabled')
+      await page.keyboard.press('Enter')
+      const revised = panel.getByRole('group', PROPOSAL_CARD)
+      await expect(revised).toContainText(`${PROPOSED_CONCLUSION} (Revised: Name the tier boundaries)`)
+      await expect(revised).toBeFocused()
+      await expect(revised).toHaveCount(1)
+      await expect(panel.getByRole('status', { name: 'Merge updates' })).toHaveText('Proposal ready')
+      expect(backend.calls.reviseMergeProposal).toBe(1)
+      await expectNoShellOverflow(page, `merge revised proposal (S8) ${width}px`)
+    })
+
+    test(`approving held (S11), then arrived in the parent (S17) at ${name} (${width}px)`, async ({ page }) => {
+      const { merge: backend, panel, card, branchCard } = await proposeMerge(page, width)
+      const release = backend.hold('approveMerge')
+      await card.getByRole('button', APPROVE_BUTTON).click()
+
+      // Busy, not disabled: it keeps focus and its readable label; the other actions wait.
+      const approving = card.getByRole('button', { name: 'Approving…', exact: true })
+      await expect(approving).toHaveAttribute('aria-busy', 'true')
+      await expectWaiting(approving)
+      await expect(approving).toBeFocused()
+      expect(await page.evaluate(() => document.activeElement === document.body), 'focus on <body>').toBe(false)
+      await expectWaiting(card.getByRole('button', { name: 'Edit', exact: true }))
+      await expectWaiting(card.getByRole('button', { name: 'Reject', exact: true }))
+      await expectWaiting(panel.getByRole('button', CANCEL_MERGE_BUTTON))
+      await expect(panel.getByText(/^Approving merge \(/)).toBeVisible()
+      await expect(branchCard).toHaveAccessibleDescription(/Needs Approval/)
+      await expectTargetSize(approving, `busy Approve at ${width}px`)
+      await expect.poll(() => backend.calls.approveMerge).toBe(1)
+
+      await expectNoShellOverflow(page, `merge approving (S11) ${width}px`)
+      await evidenceScreenshot(page, width, 's11-approving')
+
+      release()
+      await expectArrivedInParent(page, width)
+      expect(backend.calls.approveMerge).toBe(1)
+      expect(backend.calls.cancelMerge).toBe(0)
+
+      await expectNoShellOverflow(page, `merge arrived in the parent (S17) ${width}px`)
+      await evidenceScreenshot(page, width, 's17-arrived-in-parent')
+    })
+
+    test(`approve failed (S12), then a retry at ${name} (${width}px)`, async ({ page }) => {
+      const { merge: backend, panel, card, branchCard } = await proposeMerge(page, width)
+      backend.control.failApprove = true
+      const approve = card.getByRole('button', APPROVE_BUTTON)
+      await approve.click()
+
+      // Inline on the card and in the polite region; focus back on Approve; nothing applied.
+      const failure = card.getByText("Couldn't approve. Try again.", { exact: true })
+      await expect(failure).toBeVisible()
+      await expect(panel.getByRole('status', { name: 'Merge updates' })).toHaveText("Couldn't approve. Try again.")
+      await expect(approve).toBeFocused()
+      await expect(approve).not.toHaveAttribute('aria-disabled')
+      await expect(branchCard).toHaveAccessibleDescription(/Needs Approval/)
+      await expect(branchCard).toHaveAttribute('aria-selected', 'true')
+      await expectNoShellOverflow(page, `merge approve failed (S12) ${width}px`)
+      await expectInsidePanel(panel, failure, `approve failure line at ${width}px`)
+
+      // A retry clears the failure at once and goes through.
+      backend.control.failApprove = false
+      const release = backend.hold('approveMerge')
+      await approve.click()
+      await expect(failure).toHaveCount(0)
+      release()
+      await expectArrivedInParent(page, width)
+      expect(backend.calls.approveMerge).toBe(2)
+    })
+  }
+
+  // D4's keyboard half: Merge → the proposal → Approve and bring back → the parent, by Tab
+  // and Enter alone, with focus never on <body> at any frame along the way.
+  for (const width of [1440, 390]) {
+    test(`keyboard: Merge, Approve and bring back, arrive in the parent (Tab and Enter only) at ${width}px`, async ({
+      page,
+    }) => {
+      const { merge: backend, panel } = await openMergeableBranch(page, width)
+      const merge = panel.getByRole('button', MERGE_BUTTON)
+
+      // Real sequential Tab order to Merge.
+      const mergeFocused = () => merge.evaluate((el) => el === document.activeElement)
+      for (let presses = 0; presses < 60 && !(await mergeFocused()); presses += 1) {
+        await page.keyboard.press('Tab')
+      }
+      await expect(merge).toBeFocused()
+
+      // From here on, every frame samples where focus is.
+      await page.evaluate(() => {
+        const probe = window as unknown as { __framesOnBody: number }
+        probe.__framesOnBody = 0
+        const sample = () => {
+          if (!document.activeElement || document.activeElement === document.body) probe.__framesOnBody += 1
+          requestAnimationFrame(sample)
+        }
+        requestAnimationFrame(sample)
+      })
+      const framesOnBody = () =>
+        page.evaluate(() => (window as unknown as { __framesOnBody: number }).__framesOnBody)
+
+      await page.keyboard.press('Enter')
+      const card = panel.getByRole('group', PROPOSAL_CARD)
+      await expect(card).toBeFocused()
+
+      // The next Tab stop after the card is its lead action.
+      await page.keyboard.press('Tab')
+      const approve = card.getByRole('button', APPROVE_BUTTON)
+      await expect(approve).toBeFocused()
+
+      // Held: focus stays on the busy action, and a repeat Enter is refused.
+      const release = backend.hold('approveMerge')
+      await page.keyboard.press('Enter')
+      const approving = card.getByRole('button', { name: 'Approving…', exact: true })
+      await expect(approving).toHaveAttribute('aria-busy', 'true')
+      await expect(approving).toBeFocused()
+      await expect.poll(() => backend.calls.approveMerge).toBe(1)
+      await page.keyboard.press('Enter')
+      await page.waitForTimeout(300)
+      expect(backend.calls.approveMerge).toBe(1)
+
+      release()
+      const arrived = await expectArrivedInParent(page, width)
+      // The next Tab continues inside the parent's conversation.
+      await page.keyboard.press('Tab')
+      expect(
+        await arrived.panel.evaluate((el) => el !== document.activeElement && el.contains(document.activeElement)),
+        'Tab after arrival leaves the parent panel',
+      ).toBe(true)
+      expect(await framesOnBody(), 'frames with focus on <body> during the loop').toBe(0)
+    })
+  }
+
+  // q-a (owner, 2026-10-07): the consequence line under Approve is a tooltip on
+  // hover and on keyboard focus, and Approve's description. 1440 with a mouse.
+  test('q-a: the consequence shows as a tooltip on hover and on keyboard focus at 1440px', async ({ page }) => {
+    const { panel, card } = await proposeMerge(page, 1440)
+    const approve = card.getByRole('button', APPROVE_BUTTON)
+    await expect(approve).toHaveAccessibleDescription(CONSEQUENCE)
+    await expect(card.getByText(CONSEQUENCE, { exact: true })).toBeHidden()
+    const tooltip = page.getByRole('tooltip')
+    await expect(tooltip).toHaveCount(0)
+
+    await approve.hover()
+    await expect(tooltip).toHaveText(CONSEQUENCE)
+    const bubble = page.locator('[data-radix-popper-content-wrapper]')
+    await expect(bubble).toBeVisible()
+    await expect(bubble).toBeInViewport({ ratio: 1 })
+    await expectNoShellOverflow(page, 'consequence tooltip on hover 1440px')
+
+    // Away from Approve, it goes; back by keyboard, it shows again. Radix keeps
+    // it open until a pointer move after the leave, so move as a mouse does.
+    await page.mouse.move(5, 5, { steps: 10 })
+    await page.mouse.move(6, 6)
+    await expect(tooltip).toHaveCount(0)
+    await card.focus()
+    await page.keyboard.press('Tab')
+    await expect(approve).toBeFocused()
+    await expect(tooltip).toHaveText(CONSEQUENCE)
+    await expect(bubble).toBeInViewport({ ratio: 1 })
+    await evidenceScreenshot(page, 1440, 's8-consequence-tooltip')
+    await expectInsidePanel(panel, card, 'proposal card with the tooltip at 1440px')
+  })
+
+  // R1 item 13 (D12): the message list is bottom-anchored, so when "Proposal
+  // ready" left the status line four seconds later, the card dropped by the
+  // line's height and a click aimed at Approve landed where it had been. The
+  // pointer rests on Approve from the moment the proposal arrives until the
+  // line has cleared; Approve must not move, and the aimed click must land.
+  for (const width of [1440, 390]) {
+    test(`S8: Approve stays under a resting pointer when "Proposal ready" clears at ${width}px`, async ({ page }) => {
+      const { merge: backend, panel } = await openMergeableBranch(page, width)
+      const release = backend.hold('initiateNodeMerge')
+      await panel.getByRole('button', MERGE_BUTTON).click()
+      release()
+
+      const approve = panel.getByRole('group', PROPOSAL_CARD).getByRole('button', APPROVE_BUTTON)
+      await expect(approve).not.toHaveAttribute('aria-disabled')
+      const readyLine = panel.locator('p', { hasText: /^Proposal ready$/ })
+      await expect(readyLine).toBeVisible()
+      const before = (await approve.boundingBox())!
+      const aim = { x: before.x + before.width / 2, y: before.y + before.height / 2 }
+      await page.mouse.move(aim.x, aim.y)
+
+      await expect(readyLine).toHaveCount(0, { timeout: 8_000 })
+      const after = (await approve.boundingBox())!
+      expect(Math.abs(after.y - before.y), 'Approve moved when the status line cleared').toBeLessThanOrEqual(0.5)
+      const underPointer = await page.evaluate(
+        ({ x, y }) => document.elementFromPoint(x, y)?.closest('button')?.textContent ?? null,
+        aim,
+      )
+      expect(underPointer).toBe('Approve and bring back')
+      expect(backend.calls.approveMerge).toBe(0)
+
+      await page.mouse.click(aim.x, aim.y)
+      await expect.poll(() => backend.calls.approveMerge).toBe(1)
+    })
+  }
+
+  // A11b review H1: a merge event taller than the message list. Pin-to-bottom
+  // used to win the browser's scroll order and leave the arrival mark above the
+  // visible area; a conclusion of ~850 characters is enough at 390. The edit is
+  // saved through the card, then Approve is reached by Tab (review L3: its ring).
+  for (const width of [390, 1440]) {
+    test(`S17 with a conclusion taller than the message list keeps the arrival mark in view at ${width}px`, async ({
+      page,
+    }) => {
+      const { merge: backend, panel, card } = await proposeMerge(page, width)
+      await card.getByRole('button', { name: 'Edit', exact: true }).click()
+      await card.getByRole('textbox', { name: 'Edit conclusion' }).fill(TALL_CONCLUSION)
+      await card.getByRole('button', { name: 'Confirm edit', exact: true }).click()
+      const revised = panel.getByRole('group', PROPOSAL_CARD)
+      await expect(revised).toBeFocused()
+      await expect(revised).toContainText(TALL_CONCLUSION.slice(0, 80))
+      expect(backend.calls.reviseMergeProposal).toBe(1)
+
+      // Keyboard to Approve: the next Tab stop after the card, showing the Button primitive's ring.
+      await page.keyboard.press('Tab')
+      const approve = revised.getByRole('button', APPROVE_BUTTON)
+      await expect(approve).toBeFocused()
+      expect(
+        await approve.evaluate((el) => el.matches(':focus-visible') && getComputedStyle(el).boxShadow !== 'none'),
+        'Approve focus ring',
+      ).toBe(true)
+      await page.keyboard.press('Enter')
+
+      const parentPanel = page.getByRole('complementary', { name: 'Conversation' })
+      await expect(parentPanel.getByRole('heading', { name: 'Pricing strategy' })).toBeVisible()
+      await expect(parentPanel).toBeFocused()
+      const mark = parentPanel.getByText(ARRIVAL_MARK, { exact: true })
+      await expect(mark).toBeAttached()
+      // Long enough for any late re-pin (a frame, a resize, a scroll event) to have run.
+      await page.waitForTimeout(2000)
+
+      const placement = await mark.evaluate((el) => {
+        const event = el.parentElement!
+        let scroller = event.parentElement
+        while (scroller && getComputedStyle(scroller).overflowY !== 'auto') scroller = scroller.parentElement
+        const view = scroller!.getBoundingClientRect()
+        const markBox = el.getBoundingClientRect()
+        return {
+          eventHeight: event.getBoundingClientRect().height,
+          listHeight: scroller!.clientHeight,
+          markTop: Math.round(markBox.top - view.top),
+          markBottom: Math.round(markBox.bottom - view.top),
+        }
+      })
+      // The case only measures something if the event cannot fit in the list.
+      expect(placement.eventHeight, 'merge event taller than the list').toBeGreaterThan(placement.listHeight)
+      expect(placement.markTop, `arrival mark top inside the list (${JSON.stringify(placement)})`).toBeGreaterThanOrEqual(-1)
+      expect(placement.markBottom, `arrival mark bottom inside the list (${JSON.stringify(placement)})`).toBeLessThanOrEqual(
+        placement.listHeight + 1,
+      )
+      await expect(mark).toBeInViewport()
+      await expect(page.getByRole('status', { name: 'Workspace updates' })).toHaveText('Brought back into Pricing strategy')
+      expect(backend.calls.approveMerge).toBe(1)
+      await expectNoShellOverflow(page, `merge arrived with a tall conclusion (S17) ${width}px`)
+    })
+  }
+})
+
+// q-a: a touch-only screen cannot hover, so the consequence stays a visible
+// line in the card there, and is still Approve's description.
+test.describe('merge review on a touch screen (A11b, q-a)', () => {
+  test.use({ hasTouch: true, isMobile: true })
+
+  test('q-a: the consequence line stays shown under Approve at 390px touch', async ({ page }) => {
+    const { panel, card } = await proposeMerge(page, 390)
+    expect(await page.evaluate(() => matchMedia('(hover: none)').matches), 'the emulated screen cannot hover').toBe(true)
+    const approve = card.getByRole('button', APPROVE_BUTTON)
+    const consequence = card.getByText(CONSEQUENCE, { exact: true })
+    await expect(consequence).toBeVisible()
+    await expect(approve).toHaveAccessibleDescription(CONSEQUENCE)
+    await approve.focus()
+    await page.waitForTimeout(300)
+    await expect(page.getByRole('tooltip')).toHaveCount(0)
+    await expectNoShellOverflow(page, 'merge proposal pending (S8) 390px touch')
+    await expectInsidePanel(panel, consequence, 'consequence line at 390px touch')
+    await evidenceScreenshot(page, 390, 's8-consequence-touch')
+  })
+})
+
 test.describe('section deep-links (A06) — scroll and focus, across routes', () => {
   test('a section link on /login lands on /, scrolls to the section and focuses it', async ({
     page,
@@ -709,6 +1587,36 @@ test.describe('reflow harness self-check (ADR-0004) — these must be able to fa
     ).toContain('aside[Conversation]')
 
     await page.evaluate(() => document.getElementById('__seeded_open_node')?.remove())
+    expect(await shellRegionOverflow(page)).toEqual([])
+  })
+
+  // A11c: the merge cases' overflow check can see a merge caption that does not wrap.
+  test('a seeded wide element in the merge reason caption is detected as overflow at 390', async ({ page }) => {
+    await mockAuthenticated(page, { workspaces: POPULATED, fixtures: createMergeFixtures().fixtures })
+    await page.setViewportSize({ width: 390, height: 900 })
+    await page.goto(PATHS.root)
+    await page.waitForLoadState('networkidle')
+    const longCard = page.getByRole('tree', { name: 'Discussion tree' }).getByRole('treeitem', { name: LONG_NODE_TITLE })
+    await longCard.getByRole('button', { name: /^Open / }).click()
+    const caption = page.getByText("This branch has no recorded branch point, so it can't be merged.", { exact: true })
+    await expect(caption).toBeVisible()
+    expect(await shellRegionOverflow(page)).toEqual([])
+
+    await caption.evaluate((el) => {
+      const seed = document.createElement('span')
+      seed.id = '__seeded_merge_caption'
+      seed.style.display = 'inline-block'
+      seed.style.width = '1200px'
+      seed.style.height = '10px'
+      el.appendChild(seed)
+    })
+
+    expect(
+      (await shellRegionOverflow(page)).join(' '),
+      'harness failed to detect a 1200px element inside the merge reason caption at 390px',
+    ).toContain('aside[Conversation]')
+
+    await page.evaluate(() => document.getElementById('__seeded_merge_caption')?.remove())
     expect(await shellRegionOverflow(page)).toEqual([])
   })
 })

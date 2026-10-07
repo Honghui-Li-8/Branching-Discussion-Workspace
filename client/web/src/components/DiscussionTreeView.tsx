@@ -56,6 +56,9 @@ const WorkspaceTreeCanvas = ({ activeWorkspace }: WorkspaceTreeCanvasProps) => {
     panelFocusRequestNodeId,
     requestPanelFocus,
     consumePanelFocusRequest,
+    mergeArrival,
+    resumeAfterMerge,
+    announceInTree,
   } = ui
   const branchPendingParent = branchPendingParentId(branchPending, (nodeId) => Boolean(layout?.nodeById.has(nodeId)))
   // The tree's one tab stop: the focused card, falling back when it has gone.
@@ -67,8 +70,22 @@ const WorkspaceTreeCanvas = ({ activeWorkspace }: WorkspaceTreeCanvasProps) => {
       requestPanelFocus,
       panelFocusRequestNodeId,
       panelFocusRequestConsumed: consumePanelFocusRequest,
+      // A11b: the parent can be opened only if the tree shows it.
+      resumeAfterMerge: (request) => resumeAfterMerge(request, (nodeId) => Boolean(tree && findNodeById(tree, nodeId))),
+      mergeArrival,
+      announceInTree,
     }),
-    [startBranchPending, failBranchPending, requestPanelFocus, panelFocusRequestNodeId, consumePanelFocusRequest],
+    [
+      startBranchPending,
+      failBranchPending,
+      requestPanelFocus,
+      panelFocusRequestNodeId,
+      consumePanelFocusRequest,
+      resumeAfterMerge,
+      tree,
+      mergeArrival,
+      announceInTree,
+    ],
   )
 
   return (
@@ -120,7 +137,8 @@ const WorkspaceTreeCanvas = ({ activeWorkspace }: WorkspaceTreeCanvasProps) => {
 
         {conversationNode ? (
           // The panel is the only consumer: its follow-up menu starts and fails branch requests,
-          // and a node change made inside it asks that the next panel take focus.
+          // a node change made inside it asks that the next panel take focus, and an approved
+          // merge resumes into the parent (A11b).
           <BranchRequestContext.Provider value={branchRequestSignals}>
             <NodeConversationPanel
               key={`${conversationNode.id}:${ui.conversationTarget?.branchFollowupBootstrap?.turnId ?? 'base'}`}
@@ -139,6 +157,12 @@ const WorkspaceTreeCanvas = ({ activeWorkspace }: WorkspaceTreeCanvasProps) => {
           </BranchRequestContext.Provider>
         ) : null}
       </TreeCanvasFrame>
+      {/* A11b: the arrival announcement. Outside the tree and the panel, so it
+          survives the panel swap and stays in the accessibility tree whichever
+          of the two a narrow screen shows (A12a). Empty until a merge lands. */}
+      <div role="status" aria-label="Workspace updates" className="sr-only">
+        {ui.treeAnnouncement}
+      </div>
     </DiscussionTreeShell>
   )
 }

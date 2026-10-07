@@ -1,6 +1,7 @@
 import { describe, expect, jest, test } from '@jest/globals'
 import { TRPCError } from '@trpc/server'
 import { createMergeNodeToParentService } from './mergeNodeToParent'
+import { selectProvider } from '../chat/providers/selectProvider.js'
 import type { MessageRecord, NodeRecord } from '../db/models/index.js'
 import { type BranchEventMetadata, type MergeProposalMetadata, STRUCTURAL_MESSAGE_TYPES } from '@branching/shared'
 
@@ -79,6 +80,17 @@ const nodeRow = (node: NodeRecord) => ({
   updated_at: node.updatedAt,
 })
 
+// Answers initiate's status transaction: BEGIN, the proposal lock, the guarded update, COMMIT.
+const createStatusClient = (lockedProposal: MessageRecord | null = pendingProposal) => {
+  const query = jest.fn(async (..._args: unknown[]) => ({ rows: [] as unknown[] }))
+    .mockResolvedValueOnce({ rows: [] })
+    .mockResolvedValueOnce({ rows: lockedProposal ? [messageRow(lockedProposal)] : [] })
+  if (lockedProposal) {
+    query.mockResolvedValueOnce({ rows: [nodeRow({ ...branchNode, status: 'needs_approval' })] })
+  }
+  return { query, release: jest.fn() }
+}
+
 const createBaseDeps = () => ({
   getNodeByIdForAuthor: jest.fn(async () => branchNode),
   listMessagesForNodeForAuthor: jest.fn(async () => []),
@@ -94,7 +106,7 @@ const createBaseDeps = () => ({
       providerResponseId: null,
     })),
   })),
-  getClient: jest.fn(async () => ({ query: jest.fn(), release: jest.fn() })),
+  getClient: jest.fn(async () => createStatusClient()),
   now: () => new Date(fixedNow),
   createProposalId: () => 'proposal-next',
   mergeModel: 'test-model',
@@ -176,6 +188,75 @@ describe('mergeNodeToParent service', () => {
         }),
       }),
     )
+  })
+
+  test('initiateNodeMerge locks the new pending proposal, then sets needs_approval', async () => {
+    const deps = createBaseDeps()
+    const client = createStatusClient()
+    deps.getClient.mockResolvedValueOnce(client)
+    const service = createMergeNodeToParentService(deps)
+
+    await service.initiateNodeMerge({ input: { nodeId: 'node-child' }, currentUserId: 'user-1' })
+
+    expect(
+      deps.createPendingMergeProposalMessageForAuthorIdempotent.mock.invocationCallOrder[0],
+    ).toBeLessThan(deps.getClient.mock.invocationCallOrder[0])
+    expect(client.query).toHaveBeenCalledTimes(4)
+    expect(client.query).toHaveBeenNthCalledWith(1, 'BEGIN')
+    expect(client.query.mock.calls[1]?.[0]).toContain("(m.metadata->>'mergeStatus') = 'pending'")
+    expect(client.query.mock.calls[1]?.[0]).toContain('FOR UPDATE OF m')
+    expect(client.query.mock.calls[2]?.[0]).toContain("AND n.status <> 'merged'")
+    expect(client.query.mock.calls[2]?.[1]).toEqual(['node-child', 'user-1', 'needs_approval'])
+    expect(client.query).toHaveBeenLastCalledWith('COMMIT')
+    expect(client.release).toHaveBeenCalled()
+  })
+
+  test('initiateNodeMerge sets needs_approval when returning the existing pending proposal', async () => {
+    const deps = createBaseDeps()
+    deps.getPendingMergeProposalForAuthor.mockResolvedValueOnce(pendingProposal)
+    const client = createStatusClient()
+    deps.getClient.mockResolvedValueOnce(client)
+    const service = createMergeNodeToParentService(deps)
+
+    await expect(
+      service.initiateNodeMerge({ input: { nodeId: 'node-child' }, currentUserId: 'user-1' }),
+    ).resolves.toEqual({
+      proposalMessageId: 'message-proposal',
+      proposedConclusion: 'Use GraphQL subscriptions.',
+    })
+    expect(client.query).toHaveBeenNthCalledWith(1, 'BEGIN')
+    expect(client.query.mock.calls[1]?.[0]).toContain('FOR UPDATE OF m')
+    expect(client.query.mock.calls[2]?.[1]).toEqual(['node-child', 'user-1', 'needs_approval'])
+    expect(client.query).toHaveBeenLastCalledWith('COMMIT')
+  })
+
+  test('initiateNodeMerge writes no status when the proposal is no longer pending at the lock', async () => {
+    const deps = createBaseDeps()
+    const client = createStatusClient(null)
+    deps.getClient.mockResolvedValueOnce(client)
+    const service = createMergeNodeToParentService(deps)
+
+    await service.initiateNodeMerge({ input: { nodeId: 'node-child' }, currentUserId: 'user-1' })
+
+    expect(client.query).toHaveBeenCalledTimes(3)
+    expect(client.query.mock.calls.some(([sql]) => String(sql).includes('UPDATE nodes'))).toBe(false)
+    expect(client.query).toHaveBeenLastCalledWith('COMMIT')
+  })
+
+  test('initiateNodeMerge never opens the status transaction when generation fails', async () => {
+    const deps = createBaseDeps()
+    deps.selectProvider.mockReturnValueOnce({
+      id: 'test-provider',
+      generate: jest.fn(async () => {
+        throw new Error('provider down')
+      }),
+    })
+    const service = createMergeNodeToParentService(deps)
+
+    await expect(
+      service.initiateNodeMerge({ input: { nodeId: 'node-child' }, currentUserId: 'user-1' }),
+    ).rejects.toThrow('provider down')
+    expect(deps.getClient).not.toHaveBeenCalled()
   })
 
   test('reviseMergeProposal rejects empty edit before opening transaction', async () => {
@@ -318,6 +399,92 @@ describe('mergeNodeToParent service', () => {
     expect(query).toHaveBeenLastCalledWith('COMMIT')
   })
 
+  test('initiateNodeMerge with the placeholder model builds a deterministic proposal without a provider', async () => {
+    const deps = createBaseDeps()
+    deps.mergeModel = 'placeholder'
+    const assistantReply: MessageRecord = {
+      ...pendingProposal,
+      id: 'message-assistant',
+      role: 'assistant',
+      content: 'GraphQL subscriptions\n  fit our   realtime needs.',
+      metadata: {},
+    }
+    deps.listMessagesForNodeForAuthor.mockResolvedValueOnce([assistantReply])
+    const service = createMergeNodeToParentService(deps)
+
+    await service.initiateNodeMerge({
+      input: { nodeId: 'node-child' },
+      currentUserId: 'user-1',
+    })
+
+    expect(deps.selectProvider).not.toHaveBeenCalled()
+    const created = deps.createPendingMergeProposalMessageForAuthorIdempotent.mock.calls[0]?.[0]
+    expect(created.content).toBe(
+      'Realtime API choice: GraphQL subscriptions fit our realtime needs.',
+    )
+    expect(created.metadata).toMatchObject({
+      mergeStatus: 'pending',
+      proposedConclusion: created.content,
+    })
+  })
+
+  test('reviseMergeProposal reject mode with the placeholder model appends the instruction', async () => {
+    const deps = createBaseDeps()
+    deps.mergeModel = 'placeholder'
+    const revisedProposal: MessageRecord = {
+      ...pendingProposal,
+      id: 'message-proposal-revised',
+      metadata: { ...pendingMetadata, proposalId: 'proposal-next', revisionRound: 2 },
+    }
+    const query = jest.fn(async (..._args: unknown[]) => ({ rows: [] as unknown[] }))
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [messageRow(pendingProposal)] })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [messageRow(revisedProposal)] })
+      .mockResolvedValueOnce({ rows: [] })
+    deps.getClient.mockResolvedValueOnce({ query, release: jest.fn() })
+    const service = createMergeNodeToParentService(deps)
+
+    await service.reviseMergeProposal({
+      input: {
+        nodeId: 'node-child',
+        proposalMessageId: 'message-proposal',
+        revision: { mode: 'reject', revisionInstruction: ' Mention the fallback. ' },
+      },
+      currentUserId: 'user-1',
+    })
+
+    expect(deps.selectProvider).not.toHaveBeenCalled()
+    expect(query.mock.calls[3]?.[1]).toContain(
+      'Realtime API choice: Compared websocket and GraphQL options. (Revised: Mention the fallback.)',
+    )
+    expect(query).toHaveBeenNthCalledWith(1, 'BEGIN')
+    expect(query.mock.calls[1]?.[0]).toContain('FOR UPDATE OF m')
+    expect(query).toHaveBeenLastCalledWith('COMMIT')
+  })
+
+  test('initiateNodeMerge with gpt-5 and no API key still fails through the real provider', async () => {
+    const savedApiKey = process.env.OPENAI_API_KEY
+    delete process.env.OPENAI_API_KEY
+    try {
+      const deps = createBaseDeps()
+      deps.mergeModel = 'gpt-5'
+      deps.selectProvider = selectProvider
+      const service = createMergeNodeToParentService(deps)
+
+      await expect(
+        service.initiateNodeMerge({ input: { nodeId: 'node-child' }, currentUserId: 'user-1' }),
+      ).rejects.toMatchObject({ message: 'Assistant generation failed.' })
+      expect(deps.createPendingMergeProposalMessageForAuthorIdempotent).not.toHaveBeenCalled()
+    } finally {
+      if (savedApiKey === undefined) {
+        delete process.env.OPENAI_API_KEY
+      } else {
+        process.env.OPENAI_API_KEY = savedApiKey
+      }
+    }
+  })
+
   test('reviseMergeProposal throws INVALID_PROPOSAL when locked proposal is no longer pending', async () => {
     const deps = createBaseDeps()
     const supersededProposal: MessageRecord = {
@@ -355,6 +522,7 @@ describe('mergeNodeToParent service', () => {
           metadata: { ...pendingMetadata, mergeStatus: 'cancelled' },
         })],
       })
+      .mockResolvedValueOnce({ rows: [nodeRow({ ...branchNode, status: 'exploring' })] })
       .mockResolvedValueOnce({ rows: [] })
     deps.getClient.mockResolvedValueOnce({ query, release: jest.fn() })
     const service = createMergeNodeToParentService(deps)
@@ -381,6 +549,59 @@ describe('mergeNodeToParent service', () => {
     await expect(
       service.cancelMerge({ input: { nodeId: 'node-child' }, currentUserId: 'user-1' }),
     ).resolves.toEqual({ cancelledCount: 0 })
+  })
+
+  test('cancelMerge sets exploring before COMMIT when it cancelled a proposal', async () => {
+    const deps = createBaseDeps()
+    const query = jest.fn(async (..._args: unknown[]) => ({ rows: [] as unknown[] }))
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [messageRow(pendingProposal)] })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [nodeRow({ ...branchNode, status: 'exploring' })] })
+      .mockResolvedValueOnce({ rows: [] })
+    deps.getClient.mockResolvedValueOnce({ query, release: jest.fn() })
+    const service = createMergeNodeToParentService(deps)
+
+    await expect(
+      service.cancelMerge({ input: { nodeId: 'node-child' }, currentUserId: 'user-1' }),
+    ).resolves.toEqual({ cancelledCount: 1 })
+    expect(query).toHaveBeenCalledTimes(5)
+    expect(query.mock.calls[3]?.[0]).toContain("AND n.status <> 'merged'")
+    expect(query.mock.calls[3]?.[1]).toEqual(['node-child', 'user-1', 'exploring'])
+    expect(query).toHaveBeenLastCalledWith('COMMIT')
+  })
+
+  test('cancelMerge writes no status when nothing was pending', async () => {
+    const deps = createBaseDeps()
+    const query = jest.fn(async (..._args: unknown[]) => ({ rows: [] as unknown[] }))
+    deps.getClient.mockResolvedValueOnce({ query, release: jest.fn() })
+    const service = createMergeNodeToParentService(deps)
+
+    await service.cancelMerge({ input: { nodeId: 'node-child' }, currentUserId: 'user-1' })
+
+    expect(query).toHaveBeenCalledTimes(3)
+    expect(query.mock.calls.some(([sql]) => String(sql).includes('UPDATE nodes'))).toBe(false)
+    expect(query).toHaveBeenLastCalledWith('COMMIT')
+  })
+
+  test('cancelMerge rolls back when the status write fails', async () => {
+    const deps = createBaseDeps()
+    const release = jest.fn()
+    const query = jest.fn(async (..._args: unknown[]) => ({ rows: [] as unknown[] }))
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [messageRow(pendingProposal)] })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockRejectedValueOnce(new Error('status write failed'))
+      .mockResolvedValueOnce({ rows: [] })
+    deps.getClient.mockResolvedValueOnce({ query, release })
+    const service = createMergeNodeToParentService(deps)
+
+    await expect(
+      service.cancelMerge({ input: { nodeId: 'node-child' }, currentUserId: 'user-1' }),
+    ).rejects.toThrow('status write failed')
+    expect(query).toHaveBeenLastCalledWith('ROLLBACK')
+    expect(query).not.toHaveBeenCalledWith('COMMIT')
+    expect(release).toHaveBeenCalled()
   })
 
   test('cancelMerge rejects root node with INVALID_PROPOSAL', async () => {
