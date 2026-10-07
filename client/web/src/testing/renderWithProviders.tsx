@@ -13,6 +13,9 @@ import { AuthProvider } from '../components/AuthProvider'
 import { WorkspaceSync } from '../components/WorkspaceSync'
 import { createAppStore, type RootState } from '../store'
 import type { AuthStatus, AuthUser, SignedOutReason } from '../store/slices/authSlice'
+import { resetGuidanceMemoryForTests } from '../lib/guidancePreference'
+import { seedGuidanceDeclined } from './guidanceSeed'
+import { resetGuidanceSessionForTests } from '../components/guidance/guidanceSession'
 
 // A06 — the first full-app render harness. Mirrors main.tsx's provider stack
 // (router → redux → tRPC → react-query → auth → workspace sync) around an
@@ -52,6 +55,12 @@ export type RenderWithProvidersOptions = Omit<RenderOptions, 'wrapper'> & {
   signedOutReason?: SignedOutReason | null
   /** Global fetch for the render's lifetime (auth calls and tRPC batches both use it). */
   fetchImpl?: typeof fetch
+  /**
+   * A09 (spec H2): a signed-in render seeds a `declined` guidance record for
+   * its user, so the first-run offer never shows in suites that are not about
+   * it. `fresh` leaves this browser with no record, for A09's own cases.
+   */
+  guidance?: 'declined' | 'fresh'
 }
 
 // Each render installs its fetch globally (auth and tRPC both read the global);
@@ -59,6 +68,11 @@ export type RenderWithProvidersOptions = Omit<RenderOptions, 'wrapper'> & {
 const originalFetch = globalThis.fetch
 afterEach(() => {
   globalThis.fetch = originalFetch
+  // The guidance record (seeded or written by the guide) and the guide's
+  // session (a pending focus request, a closing note) never leak into the next test.
+  window.localStorage.clear()
+  resetGuidanceMemoryForTests()
+  resetGuidanceSessionForTests()
 })
 
 export const renderWithProviders = (
@@ -69,10 +83,12 @@ export const renderWithProviders = (
     user = authStatus === 'authenticated' ? TEST_USER : null,
     signedOutReason = null,
     fetchImpl = pendingFetch,
+    guidance = 'declined',
     ...renderOptions
   }: RenderWithProvidersOptions = {},
 ) => {
   globalThis.fetch = fetchImpl
+  if (user && guidance === 'declined') seedGuidanceDeclined(user.id)
 
   const preloadedState: Partial<RootState> = { auth: { status: authStatus, user, signedOutReason } }
   const store = createAppStore(preloadedState)

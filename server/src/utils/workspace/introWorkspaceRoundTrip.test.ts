@@ -78,6 +78,17 @@ const INTRO_WORKSPACE_JSON_PATH = resolve(
   'server/src/db/seeds/introWorkspace.json',
 )
 
+const GUIDED_EXAMPLE_JSON_PATH = resolve(
+  process.cwd(),
+  'server/src/db/seeds/guided-example.json',
+)
+
+/* A09: the same round-trip runs over every seed a user can create from. */
+const SEED_CASES: ReadonlyArray<[label: string, jsonPath: string, exportFileName: string]> = [
+  ['intro workspace', INTRO_WORKSPACE_JSON_PATH, 'introWorkspace.exported.json'],
+  ['guided example', GUIDED_EXAMPLE_JSON_PATH, 'guided-example.exported.json'],
+]
+
 const makeUuid = (index: number): string =>
   `00000000-0000-4000-8000-${index.toString(16).padStart(12, '0')}`
 
@@ -362,12 +373,12 @@ const setupFakeDatabase = (
   return { store }
 }
 
-const runIntroImport = async (): Promise<{
+const runSeedImport = async (jsonPath: string): Promise<{
   sourcePayload: WorkspaceExportPayload
   imported: CreateWorkspaceFromRestoredDataResult
   store: FakeStore
 }> => {
-  const sourcePayload = await restoreWorkspaceFromJsonFile(INTRO_WORKSPACE_JSON_PATH)
+  const sourcePayload = await restoreWorkspaceFromJsonFile(jsonPath)
   const { store } = setupFakeDatabase(sourcePayload)
 
   const imported = await createWorkspaceFromRestoredData({
@@ -410,7 +421,7 @@ const remapExportedPayloadToSourceIds = (
   }
 }
 
-describe('intro workspace import/export round-trip', () => {
+describe.each(SEED_CASES)('%s import/export round-trip', (label, jsonPath, exportFileName) => {
   beforeEach(() => {
     jest.clearAllMocks()
   })
@@ -419,8 +430,8 @@ describe('intro workspace import/export round-trip', () => {
     jest.restoreAllMocks()
   })
 
-  test('imports intro workspace with correct node/message data and relations', async () => {
-    const { sourcePayload, imported, store } = await runIntroImport()
+  test(`imports ${label} with correct node/message data and relations`, async () => {
+    const { sourcePayload, imported, store } = await runSeedImport(jsonPath)
 
     expect(Object.keys(imported.sourceToPersistedNodeId)).toHaveLength(sourcePayload.nodes.length)
     expect(Object.keys(imported.sourceToPersistedMessageId)).toHaveLength(sourcePayload.messages.length)
@@ -469,10 +480,10 @@ describe('intro workspace import/export round-trip', () => {
     }
   })
 
-  test('exports imported intro workspace into equivalent JSON payload', async () => {
-    const { sourcePayload, imported } = await runIntroImport()
+  test(`exports imported ${label} into equivalent JSON payload`, async () => {
+    const { sourcePayload, imported } = await runSeedImport(jsonPath)
     const tempDir = await mkdtemp(join(tmpdir(), 'intro-workspace-roundtrip-'))
-    const outputPath = join(tempDir, 'introWorkspace.exported.json')
+    const outputPath = join(tempDir, exportFileName)
 
     const exportedPayload = await exportWorkspaceToJsonFile(imported.workspace.id, outputPath)
     const exportedFilePayload = JSON.parse(await readFile(outputPath, 'utf8')) as WorkspaceExportPayload

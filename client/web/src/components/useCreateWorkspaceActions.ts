@@ -28,6 +28,12 @@ export const EXAMPLE_WORKSPACES: ReadonlyArray<{
   title: string
   description: string
 }> = [
+  // A09: the guided example leads the list; the welcome shows it as its primary action.
+  {
+    key: 'guided-example',
+    title: 'Guided example',
+    description: 'A three-minute walk through Branch, Explore, Approve and Resume.',
+  },
   {
     key: 'project-decision',
     title: 'Project Decision',
@@ -53,7 +59,7 @@ export const EXAMPLE_WORKSPACES: ReadonlyArray<{
 const CREATE_FAILED = 'Something went wrong. Please try again.'
 
 /** A created workspace is a list row: the create fallback writes it into the list's cache. */
-type CreatedWorkspace = inferRouterOutputs<AppRouter>['workspacesList'][number]
+export type CreatedWorkspace = inferRouterOutputs<AppRouter>['workspacesList'][number]
 
 /**
  * The one create model (A10): blank or from an example, one pending action at
@@ -61,7 +67,12 @@ type CreatedWorkspace = inferRouterOutputs<AppRouter>['workspacesList'][number]
  * sidebar popover and the no-workspaces empty state — consume this hook, and
  * it is the entry contract A09 later builds guidance on.
  */
-export const useCreateWorkspaceActions = ({ onCreated }: { onCreated?: () => void } = {}) => {
+export const useCreateWorkspaceActions = ({
+  onCreated,
+}: {
+  /** After the new workspace is listed and selected; A09's guided entry opens its starting node from here. */
+  onCreated?: (workspace: CreatedWorkspace, key: CreatePendingKey) => void
+} = {}) => {
   const dispatch = useAppDispatch()
   const store = useStore<RootState>()
   const utils = trpc.useUtils()
@@ -89,7 +100,7 @@ export const useCreateWorkspaceActions = ({ onCreated }: { onCreated?: () => voi
   // workspace: the sync component mirrors the query into the store on its own
   // render cycle, and a selection that lands ahead of the list is reset to the
   // first row as "unknown". Ordering both writes here makes it deterministic.
-  const settle = async (workspace: CreatedWorkspace, requestId: string) => {
+  const settle = async (workspace: CreatedWorkspace, requestId: string, key: CreatePendingKey) => {
     if (!ownsLock(requestId)) return
     let fresh: ReturnType<typeof toWorkspaceNavItems>
     try {
@@ -122,7 +133,7 @@ export const useCreateWorkspaceActions = ({ onCreated }: { onCreated?: () => voi
     dispatch(setActiveWorkspaceId(workspace.id))
     dispatch(endCreate())
     setError(null)
-    onCreated?.()
+    onCreated?.(workspace, key)
   }
   const fail = (requestId: string) => {
     if (!ownsLock(requestId)) return
@@ -139,14 +150,16 @@ export const useCreateWorkspaceActions = ({ onCreated }: { onCreated?: () => voi
 
   // Each request carries its own id to its outcome, so a late result is
   // judged against the lock it took, not against whatever holds it now.
+  // The lock is read from the store, not the render closure, so two
+  // activations in one tick still see the first one's lock (A09).
   const start = (key: CreatePendingKey, request: () => Promise<CreatedWorkspace>) => {
-    if (!isAvailable || pendingKey) return
+    if (!isAvailable || selectCreatePendingKey(store.getState())) return
     const requestId = nanoid()
     setError(null)
     dispatch(startCreate({ key, requestId }))
     setOwnRequestId(requestId)
     void request().then(
-      (workspace) => settle(workspace, requestId),
+      (workspace) => settle(workspace, requestId, key),
       () => fail(requestId),
     )
   }

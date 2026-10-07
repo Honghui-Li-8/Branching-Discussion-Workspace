@@ -19,6 +19,7 @@
     "test:e2e": "playwright test",
     "test:scripts": "node --test scripts/check-client-secrets.test.mjs",
     "test:e2e:list": "playwright test --list",
+    "test:journey": "playwright test --config playwright.journey.config.ts",
     "check:ownership-boundary": "yarn test:unit --runInBand server/src/ownershipImportBoundary.test.ts",
     "check:client-secrets": "node ./scripts/check-client-secrets.mjs",
     "check:deprecations": "node ./scripts/check-deprecations.mjs",

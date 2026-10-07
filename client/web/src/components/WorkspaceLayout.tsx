@@ -1,5 +1,6 @@
 import { DiscussionTreeView } from './DiscussionTreeView'
 import { AppSidebar } from './AppSidebar'
+import { GuideRegion } from './guidance/GuideRegion'
 
 /**
  * The signed-in shell (A10): navigation landmark beside one main landmark.
@@ -14,6 +15,7 @@ export const WorkspaceLayout = () => {
       <AppSidebar />
 
       <main id="main" aria-label="Workspace" className="flex min-h-0 min-w-0 flex-col overflow-y-auto">
+        <GuideRegion />
         <DiscussionTreeView />
       </main>
     </div>
