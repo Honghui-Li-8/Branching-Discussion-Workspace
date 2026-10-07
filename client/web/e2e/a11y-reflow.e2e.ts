@@ -1016,6 +1016,8 @@ const APPROVE_BUTTON = { name: 'Approve and bring back', exact: true } as const
 const PROPOSAL_CARD = { name: 'Merge proposal', exact: true } as const
 const CONSEQUENCE = 'Approving adds this conclusion to "Pricing strategy" and makes this branch read-only.'
 const ARRIVAL_MARK = 'Just brought back'
+/** An edited conclusion of ~6,000 characters: taller than the parent's message list at every width. */
+const TALL_CONCLUSION = Array.from({ length: 24 }, (_, i) => `${i + 1}. ${BRANCH_REPLY_PARAGRAPH}`).join(' ')
 
 /** Opens Pricing branch and proposes its merge; returns with the card focused (S8). */
 const proposeMerge = async (page: Page, width: number, merge = createMergeFixtures()) => {
@@ -1114,8 +1116,8 @@ test.describe('reflow contract (ADR-0004) — merge review and resume (A11b)', (
         await expectTargetSize(action, `${await action.textContent()} at ${width}px`)
       }
       await expect(card).toContainText(PROPOSED_CONCLUSION)
-      const consequence = card.getByText(CONSEQUENCE, { exact: true })
-      await expect(consequence).toBeVisible()
+      // q-a: the consequence is Approve's description (a tooltip here; a line on touch screens, below).
+      await expect(card.getByRole('button', APPROVE_BUTTON)).toHaveAccessibleDescription(CONSEQUENCE)
       await expect(panel.getByRole('status', { name: 'Merge updates' })).toHaveText('Proposal ready')
       const cancel = panel.getByRole('button', CANCEL_MERGE_BUTTON)
       await expect(cancel).toBeVisible()
@@ -1123,7 +1125,6 @@ test.describe('reflow contract (ADR-0004) — merge review and resume (A11b)', (
 
       await expectNoShellOverflow(page, `merge proposal pending (S8) ${width}px`)
       await expectInsidePanel(panel, card, `proposal card at ${width}px`)
-      await expectInsidePanel(panel, consequence, `consequence line at ${width}px`)
       await evidenceScreenshot(page, width, 's8-proposal-pending')
     })
 
@@ -1318,6 +1319,154 @@ test.describe('reflow contract (ADR-0004) — merge review and resume (A11b)', (
       expect(await framesOnBody(), 'frames with focus on <body> during the loop').toBe(0)
     })
   }
+
+  // q-a (owner, 2026-10-07): the consequence line under Approve is a tooltip on
+  // hover and on keyboard focus, and Approve's description. 1440 with a mouse.
+  test('q-a: the consequence shows as a tooltip on hover and on keyboard focus at 1440px', async ({ page }) => {
+    const { panel, card } = await proposeMerge(page, 1440)
+    const approve = card.getByRole('button', APPROVE_BUTTON)
+    await expect(approve).toHaveAccessibleDescription(CONSEQUENCE)
+    await expect(card.getByText(CONSEQUENCE, { exact: true })).toBeHidden()
+    const tooltip = page.getByRole('tooltip')
+    await expect(tooltip).toHaveCount(0)
+
+    await approve.hover()
+    await expect(tooltip).toHaveText(CONSEQUENCE)
+    const bubble = page.locator('[data-radix-popper-content-wrapper]')
+    await expect(bubble).toBeVisible()
+    await expect(bubble).toBeInViewport({ ratio: 1 })
+    await expectNoShellOverflow(page, 'consequence tooltip on hover 1440px')
+
+    // Away from Approve, it goes; back by keyboard, it shows again. Radix keeps
+    // it open until a pointer move after the leave, so move as a mouse does.
+    await page.mouse.move(5, 5, { steps: 10 })
+    await page.mouse.move(6, 6)
+    await expect(tooltip).toHaveCount(0)
+    await card.focus()
+    await page.keyboard.press('Tab')
+    await expect(approve).toBeFocused()
+    await expect(tooltip).toHaveText(CONSEQUENCE)
+    await expect(bubble).toBeInViewport({ ratio: 1 })
+    await evidenceScreenshot(page, 1440, 's8-consequence-tooltip')
+    await expectInsidePanel(panel, card, 'proposal card with the tooltip at 1440px')
+  })
+
+  // R1 item 13 (D12): the message list is bottom-anchored, so when "Proposal
+  // ready" left the status line four seconds later, the card dropped by the
+  // line's height and a click aimed at Approve landed where it had been. The
+  // pointer rests on Approve from the moment the proposal arrives until the
+  // line has cleared; Approve must not move, and the aimed click must land.
+  for (const width of [1440, 390]) {
+    test(`S8: Approve stays under a resting pointer when "Proposal ready" clears at ${width}px`, async ({ page }) => {
+      const { merge: backend, panel } = await openMergeableBranch(page, width)
+      const release = backend.hold('initiateNodeMerge')
+      await panel.getByRole('button', MERGE_BUTTON).click()
+      release()
+
+      const approve = panel.getByRole('group', PROPOSAL_CARD).getByRole('button', APPROVE_BUTTON)
+      await expect(approve).not.toHaveAttribute('aria-disabled')
+      const readyLine = panel.locator('p', { hasText: /^Proposal ready$/ })
+      await expect(readyLine).toBeVisible()
+      const before = (await approve.boundingBox())!
+      const aim = { x: before.x + before.width / 2, y: before.y + before.height / 2 }
+      await page.mouse.move(aim.x, aim.y)
+
+      await expect(readyLine).toHaveCount(0, { timeout: 8_000 })
+      const after = (await approve.boundingBox())!
+      expect(Math.abs(after.y - before.y), 'Approve moved when the status line cleared').toBeLessThanOrEqual(0.5)
+      const underPointer = await page.evaluate(
+        ({ x, y }) => document.elementFromPoint(x, y)?.closest('button')?.textContent ?? null,
+        aim,
+      )
+      expect(underPointer).toBe('Approve and bring back')
+      expect(backend.calls.approveMerge).toBe(0)
+
+      await page.mouse.click(aim.x, aim.y)
+      await expect.poll(() => backend.calls.approveMerge).toBe(1)
+    })
+  }
+
+  // A11b review H1: a merge event taller than the message list. Pin-to-bottom
+  // used to win the browser's scroll order and leave the arrival mark above the
+  // visible area; a conclusion of ~850 characters is enough at 390. The edit is
+  // saved through the card, then Approve is reached by Tab (review L3: its ring).
+  for (const width of [390, 1440]) {
+    test(`S17 with a conclusion taller than the message list keeps the arrival mark in view at ${width}px`, async ({
+      page,
+    }) => {
+      const { merge: backend, panel, card } = await proposeMerge(page, width)
+      await card.getByRole('button', { name: 'Edit', exact: true }).click()
+      await card.getByRole('textbox', { name: 'Edit conclusion' }).fill(TALL_CONCLUSION)
+      await card.getByRole('button', { name: 'Confirm edit', exact: true }).click()
+      const revised = panel.getByRole('group', PROPOSAL_CARD)
+      await expect(revised).toBeFocused()
+      await expect(revised).toContainText(TALL_CONCLUSION.slice(0, 80))
+      expect(backend.calls.reviseMergeProposal).toBe(1)
+
+      // Keyboard to Approve: the next Tab stop after the card, showing the Button primitive's ring.
+      await page.keyboard.press('Tab')
+      const approve = revised.getByRole('button', APPROVE_BUTTON)
+      await expect(approve).toBeFocused()
+      expect(
+        await approve.evaluate((el) => el.matches(':focus-visible') && getComputedStyle(el).boxShadow !== 'none'),
+        'Approve focus ring',
+      ).toBe(true)
+      await page.keyboard.press('Enter')
+
+      const parentPanel = page.getByRole('complementary', { name: 'Conversation' })
+      await expect(parentPanel.getByRole('heading', { name: 'Pricing strategy' })).toBeVisible()
+      await expect(parentPanel).toBeFocused()
+      const mark = parentPanel.getByText(ARRIVAL_MARK, { exact: true })
+      await expect(mark).toBeAttached()
+      // Long enough for any late re-pin (a frame, a resize, a scroll event) to have run.
+      await page.waitForTimeout(2000)
+
+      const placement = await mark.evaluate((el) => {
+        const event = el.parentElement!
+        let scroller = event.parentElement
+        while (scroller && getComputedStyle(scroller).overflowY !== 'auto') scroller = scroller.parentElement
+        const view = scroller!.getBoundingClientRect()
+        const markBox = el.getBoundingClientRect()
+        return {
+          eventHeight: event.getBoundingClientRect().height,
+          listHeight: scroller!.clientHeight,
+          markTop: Math.round(markBox.top - view.top),
+          markBottom: Math.round(markBox.bottom - view.top),
+        }
+      })
+      // The case only measures something if the event cannot fit in the list.
+      expect(placement.eventHeight, 'merge event taller than the list').toBeGreaterThan(placement.listHeight)
+      expect(placement.markTop, `arrival mark top inside the list (${JSON.stringify(placement)})`).toBeGreaterThanOrEqual(-1)
+      expect(placement.markBottom, `arrival mark bottom inside the list (${JSON.stringify(placement)})`).toBeLessThanOrEqual(
+        placement.listHeight + 1,
+      )
+      await expect(mark).toBeInViewport()
+      await expect(page.getByRole('status', { name: 'Workspace updates' })).toHaveText('Brought back into Pricing strategy')
+      expect(backend.calls.approveMerge).toBe(1)
+      await expectNoShellOverflow(page, `merge arrived with a tall conclusion (S17) ${width}px`)
+    })
+  }
+})
+
+// q-a: a touch-only screen cannot hover, so the consequence stays a visible
+// line in the card there, and is still Approve's description.
+test.describe('merge review on a touch screen (A11b, q-a)', () => {
+  test.use({ hasTouch: true, isMobile: true })
+
+  test('q-a: the consequence line stays shown under Approve at 390px touch', async ({ page }) => {
+    const { panel, card } = await proposeMerge(page, 390)
+    expect(await page.evaluate(() => matchMedia('(hover: none)').matches), 'the emulated screen cannot hover').toBe(true)
+    const approve = card.getByRole('button', APPROVE_BUTTON)
+    const consequence = card.getByText(CONSEQUENCE, { exact: true })
+    await expect(consequence).toBeVisible()
+    await expect(approve).toHaveAccessibleDescription(CONSEQUENCE)
+    await approve.focus()
+    await page.waitForTimeout(300)
+    await expect(page.getByRole('tooltip')).toHaveCount(0)
+    await expectNoShellOverflow(page, 'merge proposal pending (S8) 390px touch')
+    await expectInsidePanel(panel, consequence, 'consequence line at 390px touch')
+    await evidenceScreenshot(page, 390, 's8-consequence-touch')
+  })
 })
 
 test.describe('section deep-links (A06) — scroll and focus, across routes', () => {

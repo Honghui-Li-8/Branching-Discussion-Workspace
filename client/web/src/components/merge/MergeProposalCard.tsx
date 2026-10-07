@@ -1,9 +1,10 @@
-import { type SubmitEvent, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { type SubmitEvent, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { parseMergeProposalMetadata } from '@branching/shared'
 import { trpc } from '../../trpc'
 import type { TreeMessage } from '../../types/tree'
 import { Button } from '../ui/button'
 import { Input, Label, Textarea } from '../ui/form-field'
+import { AppTooltipProvider, Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import {
   classifyMergeError,
   isMergeProposalApproved,
@@ -40,11 +41,21 @@ const CONTROL_STATE_CLASS = 'aria-disabled:cursor-not-allowed aria-disabled:opac
 /** A card action's visible text, which is also its name: its busy label while in flight. */
 const controlText = (control: MergeControl, idle: string) => (control.state === 'busy' ? control.label : idle)
 
+/** q-a: a touch-only screen cannot hover, so a tooltip there would never show. */
+const HOVER_NONE = '(hover: none)'
+const subscribeHoverNone = (onChange: () => void) => {
+  const query = window.matchMedia?.(HOVER_NONE)
+  query?.addEventListener?.('change', onChange)
+  return () => query?.removeEventListener?.('change', onChange)
+}
+const readHoverNone = () => window.matchMedia?.(HOVER_NONE)?.matches ?? false
+const useHoverNone = () => useSyncExternalStore(subscribeHoverNone, readHoverNone, () => false)
+
 /**
  * A11b: the merge proposal in the branch's thread (spec "Proposal states,
  * action priority and status locations"). Pending, it is a labelled group
- * the panel focuses when a proposal is ready, led by "Approve and bring back"
- * with the consequence of approving stated above the actions; Edit and Reject
+ * the panel focuses when a proposal is ready, led by "Approve and bring back",
+ * whose consequence is its tooltip and description (q-a); Edit and Reject
  * open labelled forms in place. Every action's state comes from
  * `deriveProposalCard`. Outcomes that outlive the card (a revision, an
  * approval, a conflict) go to the panel through `useMergeReview` and
@@ -64,6 +75,8 @@ export const MergeProposalCard = ({
   const reasonId = `${baseId}-reason`
   const fieldId = `${baseId}-field`
   const validationId = `${baseId}-validation`
+  const consequenceId = `${baseId}-consequence`
+  const isHoverNone = useHoverNone()
 
   const [mode, setMode] = useState<ProposalCardMode>('pending')
   const [editText, setEditText] = useState(metadata?.proposedConclusion ?? '')
@@ -176,7 +189,10 @@ export const MergeProposalCard = ({
 
   const proposedConclusion = metadata?.proposedConclusion ?? ''
 
-  if (readOnly) {
+  // Inherited history (S19), or a card the panel gives no actions (its gate is
+  // absent: the node is read-only, e.g. merged elsewhere while it refreshes):
+  // content only, never live-looking buttons that do nothing (review L1).
+  if (readOnly || review.gate.state === 'absent') {
     return (
       <div className="flex flex-col gap-1 rounded-lg border border-border-default bg-bg-default px-4 py-3">
         <p className="m-0 text-caption font-medium uppercase tracking-wide text-text-muted">Proposed conclusion</p>
@@ -358,11 +374,31 @@ export const MergeProposalCard = ({
     )
   } else {
     const parent = review.parentTitle ? `"${review.parentTitle}"` : 'the parent'
+    const consequence = `Approving adds this conclusion to ${parent} and makes this branch read-only.`
+    const approveAria = mergeControlAria(card.approve, reasonId)
+    const approve = (
+      <Button
+        ref={approveRef}
+        variant="primary"
+        size="sm"
+        type="button"
+        className={CONTROL_STATE_CLASS}
+        {...approveAria}
+        // q-a: the consequence is Approve's description, after its reason when it has one.
+        aria-describedby={[approveAria['aria-describedby'], consequenceId].filter(Boolean).join(' ')}
+        onClick={card.approve.state === 'enabled' ? handleApprove : undefined}
+      >
+        {controlText(card.approve, 'Approve and bring back')}
+      </Button>
+    )
     body = (
       <>
         <p className="m-0 text-body text-text-default">{proposedConclusion}</p>
-        <p className="m-0 text-caption text-text-muted">
-          {`Approving adds this conclusion to ${parent} and makes this branch read-only.`}
+        {/* q-a (owner, 2026-10-07): a tooltip on hover and keyboard focus; on a
+            touch-only screen, which cannot hover, the line stays shown. Hidden
+            or not, it is Approve's description. */}
+        <p id={consequenceId} hidden={!isHoverNone} className="m-0 text-caption text-text-muted">
+          {consequence}
         </p>
         {review.gate.state === 'disabled' && review.gate.reason ? (
           <p id={reasonId} className="m-0 text-caption text-text-muted">
@@ -371,17 +407,16 @@ export const MergeProposalCard = ({
         ) : null}
         {failureText}
         <div className="flex flex-wrap gap-2">
-          <Button
-            ref={approveRef}
-            variant="primary"
-            size="sm"
-            type="button"
-            className={CONTROL_STATE_CLASS}
-            {...mergeControlAria(card.approve, reasonId)}
-            onClick={card.approve.state === 'enabled' ? handleApprove : undefined}
-          >
-            {controlText(card.approve, 'Approve and bring back')}
-          </Button>
+          {isHoverNone ? (
+            approve
+          ) : (
+            <AppTooltipProvider>
+              <Tooltip>
+                <TooltipTrigger asChild>{approve}</TooltipTrigger>
+                <TooltipContent className="max-w-narrow">{consequence}</TooltipContent>
+              </Tooltip>
+            </AppTooltipProvider>
+          )}
           <Button
             ref={editRef}
             variant="secondary"

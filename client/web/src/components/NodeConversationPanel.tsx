@@ -535,6 +535,11 @@ export const NodeConversationPanel = ({
   const conversationBottomAnchorRef = useRef<HTMLDivElement | null>(null)
   const conversationInputRef = useRef<HTMLTextAreaElement | null>(null)
   const isPinnedToBottomRef = useRef(true)
+  // A11b (S17, review H1): set once the thread has been scrolled to an arrival.
+  // While it holds, nothing re-pins the thread to the bottom; the user's own
+  // scroll gesture or send releases it.
+  const isArrivalHeldRef = useRef(false)
+  const arrivedMessageIdRef = useRef<string | null>(null)
   const currentTimedStageRef = useRef<TurnStage | null>(null)
   const currentStageStartedAtMsRef = useRef<number | null>(null)
   const [statusTimerStartedAtMs, setStatusTimerStartedAtMs] = useState<number | null>(null)
@@ -674,22 +679,62 @@ export const NodeConversationPanel = ({
     }
   }, [lastMessageContent, messages.length, node.id])
 
+  // A11b (S17, review H1): the arrival scroll wins over pin-to-bottom. Declared
+  // after the pin effect, so in the commit that brings the merge event into the
+  // thread it runs second and in the same task: the scroll event the browser
+  // queues for both reads the event's position, not the bottom. The hold then
+  // keeps every later re-pin off (the pin frame, a resize, a scroll the user
+  // did not cause, the mount pin below) until the user scrolls or sends.
+  // Instant, never animated (reduced motion).
+  useLayoutEffect(() => {
+    if (!isArrivalInThread || arrivedMessageIdRef.current === arrivalMessageId) {
+      return
+    }
+    const arrivalEvent = conversationScrollRef.current?.querySelector<HTMLElement>('[data-merge-arrival]')
+    if (!arrivalEvent) {
+      return
+    }
+    arrivedMessageIdRef.current = arrivalMessageId
+    isArrivalHeldRef.current = true
+    isPinnedToBottomRef.current = false
+    arrivalEvent.scrollIntoView({ block: 'start', behavior: 'auto' })
+  }, [isArrivalInThread, arrivalMessageId])
+
   useEffect(() => {
     const scrollContainer = conversationScrollRef.current
     if (!scrollContainer) {
       return
     }
 
-    isPinnedToBottomRef.current = true
-    scrollConversationToBottom()
-
-    const handleScroll = () => {
-      isPinnedToBottomRef.current = isNearBottom(scrollContainer)
+    // An arrival already in the thread at mount was scrolled to above.
+    isPinnedToBottomRef.current = !isArrivalHeldRef.current
+    if (!isArrivalHeldRef.current) {
+      scrollConversationToBottom()
     }
 
+    const handleScroll = () => {
+      if (isArrivalHeldRef.current) {
+        return
+      }
+      isPinnedToBottomRef.current = isNearBottom(scrollContainer)
+    }
+    // The user's own gesture, which comes before the scroll it causes.
+    const releaseArrivalHold = () => {
+      isArrivalHeldRef.current = false
+    }
+    const panel = panelRef.current
+
     scrollContainer.addEventListener('scroll', handleScroll, { passive: true })
+    scrollContainer.addEventListener('wheel', releaseArrivalHold, { passive: true })
+    scrollContainer.addEventListener('touchstart', releaseArrivalHold, { passive: true })
+    scrollContainer.addEventListener('pointerdown', releaseArrivalHold)
+    panel?.addEventListener('keydown', releaseArrivalHold)
     return () => {
       scrollContainer.removeEventListener('scroll', handleScroll)
+      scrollContainer.removeEventListener('wheel', releaseArrivalHold)
+      scrollContainer.removeEventListener('touchstart', releaseArrivalHold)
+      scrollContainer.removeEventListener('pointerdown', releaseArrivalHold)
+      panel?.removeEventListener('keydown', releaseArrivalHold)
     }
   }, [node.id])
 
@@ -771,16 +816,6 @@ export const NodeConversationPanel = ({
     }
   }, [conversation.streamStage, hasActiveStreamStatus])
 
-  // A11b (S17): the arrival scroll outranks pin-to-bottom. Declared after the
-  // pin effects, so on mount it runs after the one that pins; the merge event
-  // scrolls itself into view a frame later, and neither the re-pin frame nor
-  // a resize then pulls the thread back to the bottom.
-  useEffect(() => {
-    if (isArrivalInThread) {
-      isPinnedToBottomRef.current = false
-    }
-  }, [isArrivalInThread])
-
   // The merge timer only ticks here; beginMergeAction starts it.
   useEffect(() => {
     if (!mergeStatusLabel) {
@@ -856,6 +891,11 @@ export const NodeConversationPanel = ({
 
     setSendBlockAlert(null)
     setConversationInputText('')
+    // The user's own message and its reply land in view (review L4), even
+    // after an arrival or a scroll up left the thread off the bottom.
+    isArrivalHeldRef.current = false
+    isPinnedToBottomRef.current = true
+    scrollConversationToBottom()
     currentTimedStageRef.current = null
     currentStageStartedAtMsRef.current = null
     setStageDurationsMs({})
@@ -1029,6 +1069,14 @@ export const NodeConversationPanel = ({
           className={`m-0 shrink-0 border-t px-4 py-2 text-caption ${statusBarClass[activeStatusEntry.severity]}`}
         >
           {activeStatusEntry.message}
+        </p>
+      ) : mergeFlow.card.state !== 'absent' ? (
+        // R1 item 13: the message list is bottom-anchored, so a status line that
+        // clears under a pending proposal ("Proposal ready" after a few seconds)
+        // would drop the card, Approve included, under a resting pointer. The
+        // line keeps its height, empty, while the card is on screen.
+        <p aria-hidden="true" className="invisible m-0 shrink-0 border-t px-4 py-2 text-caption">
+          {' '}
         </p>
       ) : null}
       {runtimeSummary ? (

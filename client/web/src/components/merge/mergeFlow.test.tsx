@@ -66,6 +66,15 @@ jest.mock('../conversation/ModelMarkdown', () => ({
   ModelMarkdown: ({ content }: { content: string }) => <p>{content}</p>,
 }))
 
+// q-a: Approve's consequence is a Radix tooltip. As in the workspace seam,
+// floating-ui's two entry points are stubbed: jsdom has no layout to position
+// against, and its top-layer probes are pathologically slow there.
+jest.mock('@floating-ui/dom', () => ({
+  ...jest.requireActual<typeof import('@floating-ui/dom')>('@floating-ui/dom'),
+  computePosition: async () => ({ x: 0, y: 0, placement: 'bottom', strategy: 'fixed', middlewareData: {} }),
+  autoUpdate: () => () => {},
+}))
+
 const MERGE = 'Merge branch back to parent'
 const CANCEL_MERGE = 'Cancel merge proposal'
 const CONCLUSION = deterministicConclusion(BRANCH_TITLE, BRANCH_REPLY_TEXT)
@@ -535,9 +544,83 @@ describe('merge-loop seam (A11c)', () => {
       const actions = within(card).getAllByRole('button')
       expect(actions.map((button) => button.textContent)).toEqual([APPROVE, 'Edit', 'Reject'])
       for (const button of actions) expect(button.hasAttribute('aria-disabled')).toBe(false)
-      expect(within(card).getByText(CONSEQUENCE)).toBeTruthy()
+      expect(within(card).getByRole('button', { name: APPROVE, description: CONSEQUENCE })).toBe(actions[0])
       expect(card.textContent).toContain(CONCLUSION)
       expect(await seriousViolations(container)).toHaveLength(0)
+    })
+
+    describe('q-a: the consequence is a tooltip on Approve, and a visible line on touch screens', () => {
+      /** jsdom has no matchMedia; each case says whether the screen can hover. */
+      const screenCanHover = (canHover: boolean) => {
+        Object.defineProperty(window, 'matchMedia', {
+          configurable: true,
+          writable: true,
+          value: (query: string) => ({
+            matches: !canHover && query === '(hover: none)',
+            media: query,
+            onchange: null,
+            addListener() {},
+            removeListener() {},
+            addEventListener() {},
+            removeEventListener() {},
+            dispatchEvent: () => false,
+          }),
+        })
+      }
+      afterEach(() => {
+        Reflect.deleteProperty(window, 'matchMedia')
+      })
+      /** The consequence as text in the card, outside any tooltip. */
+      const consequenceLine = (card: HTMLElement) => within(card).getByText(CONSEQUENCE)
+      const isShown = (element: HTMLElement) => element.closest('[hidden]') === null
+
+      it('with hover: the line is not shown in the card; Approve is described by it', async () => {
+        screenCanHover(true)
+        const { container, proposeMerge } = renderLoop(APP_BRANCH)
+        const card = await proposeMerge()
+
+        expect(isShown(consequenceLine(card))).toBe(false)
+        expect(within(card).getByRole('button', { name: APPROVE, description: CONSEQUENCE })).toBeTruthy()
+        expect(screen.queryByRole('tooltip')).toBeNull()
+        expect(await seriousViolations(container)).toHaveLength(0)
+      })
+
+      it('with hover: hovering Approve shows the consequence as a tooltip', async () => {
+        screenCanHover(true)
+        const { proposeMerge } = renderLoop(APP_BRANCH)
+        const card = await proposeMerge()
+
+        fireEvent.pointerMove(cardButton(card, APPROVE), { pointerType: 'mouse' })
+
+        expect((await screen.findByRole('tooltip')).textContent).toBe(CONSEQUENCE)
+      })
+
+      it('with hover: keyboard focus on Approve shows the tooltip, still described by the line', async () => {
+        screenCanHover(true)
+        const { proposeMerge } = renderLoop(APP_BRANCH)
+        const card = await proposeMerge()
+        const approve = cardButton(card, APPROVE)
+
+        act(() => approve.focus())
+
+        expect((await screen.findByRole('tooltip')).textContent).toBe(CONSEQUENCE)
+        expect(within(card).getByRole('button', { name: APPROVE, description: CONSEQUENCE })).toBe(approve)
+      })
+
+      it('touch only (hover: none): the line stays shown in the card, as the description, with no tooltip', async () => {
+        screenCanHover(false)
+        const { container, proposeMerge } = renderLoop(APP_BRANCH)
+        const card = await proposeMerge()
+        const approve = cardButton(card, APPROVE)
+
+        expect(isShown(consequenceLine(card))).toBe(true)
+        expect(within(card).getByRole('button', { name: APPROVE, description: CONSEQUENCE })).toBe(approve)
+        act(() => approve.focus())
+        fireEvent.pointerMove(approve, { pointerType: 'mouse' })
+        await act(() => new Promise((resolve) => setTimeout(resolve, 300)))
+        expect(screen.queryByRole('tooltip')).toBeNull()
+        expect(await seriousViolations(container)).toHaveLength(0)
+      })
     })
 
     it('S9: Edit opens a labelled field; empty is invalid and Confirm edit waits; Discard returns to Edit', async () => {
@@ -806,6 +889,32 @@ describe('merge-loop seam (A11c)', () => {
       expect(await seriousViolations(container)).toHaveLength(0)
     })
 
+    it('L1: a pending card on a read-only panel shows its content and no actions, during and after the refresh', async () => {
+      const { container, backend, proposeMerge, settled } = renderLoop(APP_BRANCH)
+      await proposeMerge()
+      mergeElsewhere(backend)
+      const held = backend.hold('messagesByNode')
+
+      fireEvent.click(cardButton(APPROVE))
+
+      const expectContentOnly = () => {
+        expect(proposalCard()).toBeNull()
+        for (const name of [APPROVE, 'Edit', 'Reject']) {
+          expect(within(panel()).queryByRole('button', { name })).toBeNull()
+        }
+        expect(within(panel()).getByText('Proposed conclusion')).toBeTruthy()
+      }
+      await waitFor(() => expect(politeRegion().textContent).toBe(COPY.alreadyMerged))
+      expectContentOnly()
+      expect(document.activeElement).toBe(panel())
+      expect(await seriousViolations(container)).toHaveLength(0)
+
+      held.resolve()
+      await settled()
+      // The server still holds the stale pending proposal (A11c review L7.2).
+      expectContentOnly()
+    })
+
     it('S15 from approve: a proposal superseded elsewhere refreshes to the newer one, which takes focus', async () => {
       const { container, backend, calls, proposeMerge, settled } = renderLoop(APP_BRANCH)
       await proposeMerge()
@@ -891,7 +1000,9 @@ describe('merge-loop seam (A11c)', () => {
 
       const card = await findProposalCard()
       for (const name of [APPROVE, 'Edit', 'Reject']) {
-        const action = within(card).getByRole('button', { name, description: COPY.noBranchOrigin })
+        // Approve's description adds its consequence after the reason (q-a).
+        const description = name === APPROVE ? `${COPY.noBranchOrigin} ${CONSEQUENCE}` : COPY.noBranchOrigin
+        const action = within(card).getByRole('button', { name, description })
         expect(action.getAttribute('aria-disabled')).toBe('true')
         expect(action.hasAttribute('disabled')).toBe(false)
         fireEvent.click(action)
@@ -1012,20 +1123,79 @@ describe('merge-loop seam (A11c)', () => {
       expect(await seriousViolations(container)).toHaveLength(0)
     })
 
-    it('S17: the arrival scroll outranks pin-to-bottom, even after a resize', async () => {
-      const { proposeMerge, settled } = renderLoop(APP_BRANCH)
-      const card = await proposeMerge()
-      fireEvent.click(within(card).getByRole('button', { name: APPROVE }))
-      await findArrival()
-      await settled()
-      await flushFrames()
-
+    /**
+     * jsdom has no layout and fires no scroll events, so a case states the
+     * browser's: the list reports it rests at its bottom, and the `scroll`
+     * event a programmatic scroll queues is dispatched (review H1).
+     */
+    const scrollEventAtBottom = () => {
+      const list = arrivalEvent()!.closest<HTMLElement>('.overflow-y-auto')!
+      Object.defineProperty(list, 'scrollHeight', { configurable: true, value: 1000 })
+      Object.defineProperty(list, 'clientHeight', { configurable: true, value: 400 })
+      Object.defineProperty(list, 'scrollTop', { configurable: true, writable: true, value: 600 })
+      act(() => {
+        list.dispatchEvent(new Event('scroll'))
+      })
+      return list
+    }
+    const fireResize = () =>
       act(() => {
         for (const callback of resizeCallbacks) callback()
       })
+    const arriveInParent = async () => {
+      const loop = renderLoop(APP_BRANCH)
+      const card = await loop.proposeMerge()
+      fireEvent.click(within(card).getByRole('button', { name: APPROVE }))
+      await findArrival()
+      await loop.settled()
+      await flushFrames()
+      return loop
+    }
+
+    // The browser order is proved by the harness's tall-conclusion case; these
+    // cases model its parts: a resize, and a scroll event nobody caused.
+    it('S17: a resize does not pull the thread back to the bottom after the arrival scroll', async () => {
+      await arriveInParent()
+
+      fireResize()
       await flushFrames()
 
       expect(lastScroll().target).toBe(arrivalEvent())
+    })
+
+    it('S17: a scroll event the user did not cause does not re-pin the thread over the arrival (H1)', async () => {
+      await arriveInParent()
+
+      // The pin's own scroll queues an event that reads the bottom; frames and a resize follow.
+      scrollEventAtBottom()
+      await flushFrames()
+      fireResize()
+      await flushFrames()
+
+      expect(lastScroll().target).toBe(arrivalEvent())
+    })
+
+    it('S17: after the user scrolls to the bottom themselves, the thread follows new content again', async () => {
+      await arriveInParent()
+
+      const list = arrivalEvent()!.closest<HTMLElement>('.overflow-y-auto')!
+      fireEvent.wheel(list)
+      scrollEventAtBottom()
+      fireResize()
+
+      expect(lastScroll().options).toEqual({ block: 'end' })
+    })
+
+    it('S17: the user sending after the arrival pins the thread to the bottom (L4)', async () => {
+      const { backend, settled } = await arriveInParent()
+      const held = backend.hold('conversationSend')
+
+      sendMessage('What does this change for annual plans?')
+
+      await waitFor(() => expect(lastScroll().options).toEqual({ block: 'end' }))
+      expect(lastScroll().target).not.toBe(arrivalEvent())
+      held.reject('Send failed.')
+      await settled()
     })
 
     it('S17: the mark lasts while the parent is open and goes once another node opens', async () => {
