@@ -16,15 +16,7 @@ import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, Command
 
 export type ComboboxOption = { value: string; label: string }
 
-export function Combobox({
-  options,
-  value,
-  onValueChange,
-  placeholder = 'Select…',
-  searchPlaceholder = 'Search…',
-  emptyText = 'No match found.',
-  className,
-}: {
+type ComboboxBaseProps = {
   options: ComboboxOption[]
   value?: string
   onValueChange?: (value: string) => void
@@ -32,9 +24,40 @@ export function Combobox({
   searchPlaceholder?: string
   emptyText?: string
   className?: string
-}) {
+  /** The trigger's id, so a visible `<label htmlFor>` labels (and focuses) it. */
+  id?: string
+}
+
+// A role="combobox" trigger cannot take its name from its content (that text
+// is its value), so the name is required by type (A13). It also names the
+// popup, and the search box gets `searchLabel`. The aria-labelledby form must
+// pass searchLabel too: it carries no label text to build one from. A literal
+// empty string is rejected by type as well; a runtime `string` cannot be.
+type NonEmpty<S extends string> = S extends '' ? never : S
+type ComboboxName<L extends string> =
+  | { 'aria-label': NonEmpty<L>; 'aria-labelledby'?: never; searchLabel?: string } // searchLabel defaults to `Search ${aria-label}`
+  | { 'aria-labelledby': NonEmpty<L>; 'aria-label'?: never; searchLabel: string }
+
+export type ComboboxProps<L extends string = string> = ComboboxBaseProps & ComboboxName<L>
+
+export function Combobox<L extends string>({
+  options,
+  value,
+  onValueChange,
+  placeholder = 'Select…',
+  searchPlaceholder = 'Search…',
+  emptyText = 'No match found.',
+  className,
+  id,
+  ...name
+}: ComboboxProps<L>) {
   const [open, setOpen] = useState(false)
   const selected = options.find((o) => o.value === value)
+  const nameProps =
+    name['aria-label'] !== undefined
+      ? { 'aria-label': name['aria-label'] }
+      : { 'aria-labelledby': name['aria-labelledby'] }
+  const searchLabel = name.searchLabel ?? `Search ${name['aria-label']}`
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -42,7 +65,9 @@ export function Combobox({
         <button
           type="button"
           role="combobox"
+          id={id}
           aria-expanded={open}
+          {...nameProps}
           className={cn(
             'flex h-9 w-full items-center justify-between gap-2 rounded-md border border-border-default bg-bg-default px-3 text-label',
             selected ? 'text-text-default' : 'text-text-muted',
@@ -54,8 +79,8 @@ export function Combobox({
           <ChevronsUpDown className="h-4 w-4 shrink-0 text-text-muted" aria-hidden="true" />
         </button>
       </PopoverTrigger>
-      <PopoverContent className="w-[--radix-popover-trigger-width] p-0">
-        <Command>
+      <PopoverContent className="w-[--radix-popover-trigger-width] p-0" {...nameProps}>
+        <Command label={searchLabel}>
           <CommandInput placeholder={searchPlaceholder} />
           <CommandList>
             <CommandEmpty>{emptyText}</CommandEmpty>

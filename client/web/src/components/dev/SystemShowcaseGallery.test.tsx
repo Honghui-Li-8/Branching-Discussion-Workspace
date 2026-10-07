@@ -92,16 +92,19 @@ describe('SystemShowcaseGallery (A-T3d)', () => {
     expect(screen.getByText('Branch merged successfully.')).toBeTruthy()
   })
 
-  it('has no serious accessibility violations beyond the one recorded gap', async () => {
+  it('has no serious accessibility violations', async () => {
     const { container } = renderWithProviders(<SystemShowcaseGallery />)
     const violations = await seriousViolations(container)
 
-    // Known, recorded on the page and routed to A13: the shipped Combobox
-    // trigger (role="combobox") has no accessible name — a combobox cannot be
-    // named by its content, and the component exposes no label route. This
-    // assertion is exact so a second violation, or a fix, both show up here.
-    expect(violations.map((v) => v.id)).toEqual(['button-name'])
-    expect(violations[0].nodes).toHaveLength(1)
-    expect(violations[0].nodes[0].html).toContain('role="combobox"')
+    // The Combobox specimen was the one recorded gap (unnamed trigger); A13
+    // made its name required, and the specimen is labelled by its visible label.
+    expect(violations).toHaveLength(0)
+  })
+
+  it('the Combobox specimen label labels its trigger, so clicking it focuses the control', () => {
+    renderWithProviders(<SystemShowcaseGallery />)
+    const label = screen.getByText('Combobox', { selector: 'label' }) as HTMLLabelElement
+
+    expect(label.control).toBe(screen.getByRole('combobox', { name: 'Combobox' }))
   })
 })

@@ -1182,6 +1182,36 @@ const reachScanState = async (page: Page, size: Size, state: ScanState): Promise
   return { region: page.locator('[data-region="conversation"]') }
 }
 
+// ---------------------------------------------------------------------------
+// A13 stage 2, Step 0 (coordinator decision): a pending `ui` Button is
+// `aria-disabled` + `aria-busy` (A13 C9) and stays in the reachability scan, so
+// a required case scans one while it is pending. The welcome screen's "New
+// blank workspace" is held pending by a create that never answers.
+// ---------------------------------------------------------------------------
+
+test.describe('responsive sweep — a pending control stays reachable (A13)', () => {
+  for (const size of [
+    { width: 390, height: 844 },
+    { width: 1440, height: 900 },
+  ]) {
+    const at = `${size.width} × ${size.height}`
+
+    test(`welcome screen, "New blank workspace" pending, at ${at}`, async ({ page }) => {
+      await signIn(page, size, {
+        guidance: 'fresh',
+        fixtures: { workspaceCreate: () => new Promise(() => {}) },
+      })
+      const welcome = page.getByRole('region', { name: /opening or creating a workspace/i })
+      const blank = welcome.getByRole('button', { name: 'New blank workspace' })
+      await blank.click()
+      await expect(blank).toHaveAttribute('aria-busy', 'true')
+      await expect(blank).toHaveAttribute('aria-disabled', 'true')
+      await expectNoShellOverflow(page, `pending create ${at}`)
+      await expectReachableTargets(page, welcome, `welcome, create pending, ${at}`)
+    })
+  }
+})
+
 test.describe('responsive sweep — touch', () => {
   test.use(TOUCH_DEVICE)
 

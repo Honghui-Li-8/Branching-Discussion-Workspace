@@ -43,7 +43,8 @@ const fixtures: UiModuleFixtures = {
       source: 'radix',
       trigger: { role: 'button', name: 'Create' },
       openWith: 'click',
-      initialFocus: 'content',
+      // Radix's FocusScope focuses the first tabbable element in the content.
+      initialFocus: { role: 'textbox', name: 'Workspace name' },
       escapeCloses: true,
       returnsFocus: true,
       trapsTab: true,

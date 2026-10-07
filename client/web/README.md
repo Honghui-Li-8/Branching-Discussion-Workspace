@@ -71,19 +71,21 @@ Re-run it after changing the mark, the palette or the descriptor, and review the
 
 ### Accessibility
 
-The target is WCAG 2.2 AA. Two harnesses cover different halves of it, and neither covers
+The target is WCAG 2.2 AA. These harnesses cover different parts of it, and none covers
 everything:
 
 | Harness | Runs | Covers |
 |---|---|---|
 | `src/components/ui/accessibility.test.tsx`, `src/App.a11y.test.tsx`, `src/components/public/PublicShell.test.tsx` (jest-axe) | `yarn test:unit`, and CI | Accessible names, ARIA validity, landmarks, heading order — over the ui primitives and every public route composition |
+| `src/components/ui/ui-coverage.test.tsx`, `ui-keyboard.test.tsx`, `contrast.test.ts` (jest, jest-axe) | `yarn test:unit`, and CI | Every ui module: a required a11y fixture, open states opened and scanned; a keyboard contract; WCAG contrast arithmetic over every text/background token pair it paints; non-text pairs declared |
 | `e2e/a11y-reflow.e2e.ts` (Playwright) | `yarn test:e2e`, and CI via `yarn test` | No page-level horizontal overflow at sm/md/lg/xl/1440 and at 720px (the 200%-zoom equivalent) — over every public route (driven from `src/routePaths.ts`, sheet menu open below `lg`) and the signed-in workspace shell (auth and workspace-list requests intercepted, since CI runs no API); plus the cross-route section deep-link scroll-and-focus case |
 
-jsdom has no layout engine, so **contrast, target size, and reflow cannot be checked in the
-unit suite** — they are verified manually or in the Playwright harness. Treat a green unit run
-as evidence about structure only.
+jsdom has no layout engine, so **contrast as rendered, target size, and reflow cannot be checked
+in the unit suite** — they are verified manually or in the Playwright harness. Contrast of token
+pairs is checked by arithmetic (`contrast.test.ts`). Treat a green unit run as evidence about
+structure and token contrast only.
 
-Both harnesses ship with seeded failing cases that assert the harness itself can fail. Keep
+Each harness ships with seeded failing cases that assert the harness itself can fail. Keep
 them. They exist because a check that cannot go red is not evidence.
 
 Conventions worth knowing before building a surface:

@@ -505,8 +505,8 @@ function Components() {
           </FormField>
           <ValidationDemo />
           <div>
-            <p className="mb-1.5 text-label font-medium text-text-default">Combobox</p>
-            <Combobox options={COMBO_OPTIONS} value={combo} onValueChange={setCombo} placeholder="Pick a workspace…" />
+            <label id="g-combobox-label" htmlFor="g-combobox" className="mb-1.5 block text-label font-medium text-text-default">Combobox</label>
+            <Combobox id="g-combobox" aria-labelledby="g-combobox-label" searchLabel="Search workspaces" options={COMBO_OPTIONS} value={combo} onValueChange={setCombo} placeholder="Pick a workspace…" />
           </div>
           <Cluster gap="6">
             <label className="flex items-center gap-2 text-label text-text-default"><Checkbox defaultChecked /> Checkbox</label>
@@ -800,12 +800,6 @@ export function SystemShowcaseGallery() {
                     Contrast is not verified here (A13 owns it). The teal primary Button's white text was 3.95:1 on
                     accent-default; ADR-0007 (A10, 2026-09-22) repointed the fill one step down the ramp to 4.74:1.
                     The gallery shows it as shipped.
-                  </li>
-                  <li>
-                    The shipped Combobox trigger has no accessible name: a `role="combobox"` element
-                    cannot take its name from content, so the placeholder text is its value, not its
-                    label, and the component exposes no `aria-label`/`id` route (axe `button-name`,
-                    critical). Surfaced by this page's scan; routed to A13 rather than patched here.
                   </li>
                   <li>
                     The width sweep above renders the same card five times, and that card carries a real

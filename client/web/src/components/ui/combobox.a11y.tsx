@@ -1,10 +1,8 @@
 // A13 — a11y fixtures for ui/combobox (registry: testing/uiFixtures.ts).
-// The Combobox has no name route yet, so these two fixtures carry the
-// module's known violations, pinned exactly and compared order-insensitively:
-// the trigger is an unnamed role="combobox" (critical button-name), and once
-// open its popup is an unnamed dialog (serious aria-dialog-name). C5 adds
-// the label route and removes both pins. The open proof is cmdk's listbox,
-// which cmdk labels "Suggestions" by default.
+// The Combobox requires a name, in one of two forms: `aria-label` (the search
+// box then defaults to "Search <label>"), or `aria-labelledby` pointing at a
+// visible label, plus an explicit `searchLabel`. Both forms are audited open.
+// The open proof is cmdk's listbox, which cmdk labels "Suggestions" by default.
 import type { UiModuleFixtures } from '../../testing/uiFixtures'
 import { Combobox } from './combobox'
 
@@ -14,46 +12,70 @@ const OPTIONS = [
   { value: 'hiring', label: 'Hiring loop' },
 ]
 
-const combobox = () => <Combobox options={OPTIONS} placeholder="Select a workspace…" searchPlaceholder="Search workspaces…" />
+const labelled = () => (
+  <Combobox
+    aria-label="Workspace"
+    options={OPTIONS}
+    placeholder="Select a workspace…"
+    searchPlaceholder="Search workspaces…"
+  />
+)
+
+const labelledByVisibleLabel = () => (
+  <div>
+    <label id="a13-cb-merge-target" htmlFor="a13-cb-merge-target-trigger">
+      Merge target
+    </label>
+    <Combobox
+      id="a13-cb-merge-target-trigger"
+      aria-labelledby="a13-cb-merge-target"
+      searchLabel="Search merge targets"
+      options={OPTIONS}
+      placeholder="Pick a branch…"
+    />
+  </div>
+)
 
 const fixtures: UiModuleFixtures = {
   module: 'combobox',
   render: 'trigger',
   openPrimitives: ['Combobox'],
   fixtures: [
-    {
-      name: 'closed',
-      audits: 'static',
-      render: combobox,
-      known: [{ rule: 'button-name', removedBy: 'C5' }],
-    },
+    { name: 'closed', audits: 'static', render: labelled },
     {
       name: 'opened',
       audits: 'open',
       primitive: 'Combobox',
       where: 'portal',
-      render: combobox,
+      render: labelled,
       open: ({ screen, fireEvent }) => {
-        fireEvent.click(screen.getByRole('combobox'))
+        fireEvent.click(screen.getByRole('combobox', { name: 'Workspace' }))
       },
       proof: { role: 'listbox', name: 'Suggestions' },
-      known: [
-        { rule: 'aria-dialog-name', removedBy: 'C5' },
-        { rule: 'button-name', removedBy: 'C5' },
-      ],
+    },
+    {
+      name: 'opened, labelled by a visible label',
+      audits: 'open',
+      primitive: 'Combobox',
+      where: 'portal',
+      render: labelledByVisibleLabel,
+      open: ({ screen, fireEvent }) => {
+        fireEvent.click(screen.getByRole('combobox', { name: 'Merge target' }))
+      },
+      proof: { role: 'listbox', name: 'Suggestions' },
     },
   ],
   keyboard: [
     {
-      // The trigger is unnamed until C5 (hence name ''); focus moves into the
-      // popup's search box, and Escape returns it to the trigger. Radix
-      // Popover loops Tab inside the popup; Escape leaves (recorded, R15).
+      // Focus moves into the popup's search box, and Escape returns it to the
+      // trigger. Radix Popover loops Tab inside the popup; Escape leaves
+      // (recorded, R15).
       kind: 'overlay',
       fixture: 'opened',
       source: 'radix',
-      trigger: { role: 'combobox', name: '' },
+      trigger: { role: 'combobox', name: 'Workspace' },
       openWith: 'click',
-      initialFocus: 'content',
+      initialFocus: { role: 'combobox', name: 'Search Workspace' },
       escapeCloses: true,
       returnsFocus: true,
       trapsTab: true,

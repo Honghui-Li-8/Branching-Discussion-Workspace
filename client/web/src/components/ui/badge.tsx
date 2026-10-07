@@ -31,7 +31,12 @@ export type BadgeStatus =
 //   the decision instead of borrowing surface roles.
 // - pending is indigo (deliberately open: may not earn its own hue).
 // - info is blue (deliberately open: may repoint to teal).
-const STATUS_STYLES: Record<BadgeStatus, string> = {
+// - error text is error-hover (A13): error-default on error-tint is 3.95:1,
+//   under WCAG 1.4.3's 4.5:1; error-hover is 5.30:1.
+//
+// Exported for the contrast ledger (ui/contrast.test.ts), which reads each
+// pair from here rather than from a copy.
+export const STATUS_STYLES: Record<BadgeStatus, string> = {
   exploring: 'bg-accent-tint text-accent-active',
   selected: 'bg-accent-tint text-accent-active',
   merged: 'bg-merged-tint text-merged-strong',
@@ -39,7 +44,7 @@ const STATUS_STYLES: Record<BadgeStatus, string> = {
   warning: 'bg-warning-tint text-warning-strong',
   info: 'bg-info-tint text-info-strong',
   pending: 'bg-pending-tint text-pending-strong',
-  error: 'bg-error-tint text-error-default',
+  error: 'bg-error-tint text-error-hover',
   folded: 'bg-neutral-wash text-neutral-strong',
   'read-only': 'bg-neutral-wash text-neutral-strong',
 }

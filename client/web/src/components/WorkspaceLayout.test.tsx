@@ -809,7 +809,7 @@ describe('signed-in shell layout (A10)', () => {
 
     fireEvent.click(within(sidebar()).getByRole('button', { name: 'Create workspace' }))
     const dialog = await screen.findByRole('dialog', { name: 'Create workspace' })
-    expect(within(dialog).getByRole('button', { name: /new blank workspace/i })).toHaveProperty('disabled', true)
+    expect(within(dialog).getByRole('button', { name: /new blank workspace/i }).getAttribute('aria-disabled')).toBe('true')
     expect(within(dialog).getByRole('button', { name: /choose a database/i })).toHaveProperty('disabled', true)
   })
 

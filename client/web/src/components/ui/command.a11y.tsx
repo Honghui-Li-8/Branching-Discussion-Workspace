@@ -5,11 +5,9 @@
 // open state and the button that sets it. The title and description are
 // sr-only: a palette shows neither, but the dialog still needs a name.
 //
-// No CommandSeparator here: inside CommandList it renders role="separator"
-// as a child of the listbox, which axe reports as serious
-// aria-required-children. That is a module finding with no stage-1 fix
-// scheduled, so it is reported for a decision rather than pinned (A13 C2
-// deviation note).
+// The CommandSeparator between the groups is a child of cmdk's listbox, where
+// a separator role is not allowed (aria-required-children); command.tsx hides
+// it from the accessibility tree, and this fixture keeps it covered.
 import { useState } from 'react'
 
 import type { UiModuleFixtures } from '../../testing/uiFixtures'
@@ -22,6 +20,7 @@ import {
   CommandInput,
   CommandItem,
   CommandList,
+  CommandSeparator,
   CommandShortcut,
 } from './command'
 import { DialogDescription, DialogTitle } from './dialog'
@@ -38,6 +37,7 @@ function PaletteItems() {
           </CommandItem>
           <CommandItem>Rename workspace</CommandItem>
         </CommandGroup>
+        <CommandSeparator />
         <CommandGroup heading="Branch">
           <CommandItem>Branch from selection</CommandItem>
           <CommandItem>Merge into parent</CommandItem>
@@ -108,7 +108,11 @@ const fixtures: UiModuleFixtures = {
       source: 'radix',
       trigger: { role: 'button', name: 'Open command palette' },
       openWith: 'click',
-      initialFocus: 'content',
+      // The search box: cmdk keeps DOM focus there while options are selected.
+      // No name asserted: CommandDialog passes no `label` to cmdk, so the box
+      // computes an empty name here (axe falls back to its placeholder). No
+      // shipped consumer; recorded with R14 for the first adopter.
+      initialFocus: { role: 'combobox' },
       escapeCloses: true,
       returnsFocus: false,
       trapsTab: true,

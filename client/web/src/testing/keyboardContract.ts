@@ -112,15 +112,11 @@ export const observeOverlay = async (
 
   const active = document.activeElement
   const expected = contract.initialFocus
-  // 'content' means focus moved into the opened layer: the portal root the
-  // proof sits in (a Popover's search box need not be inside its listbox).
+  // The opened layer: the portal root the proof sits in (a Combobox's search
+  // box is not inside its listbox). Its Tab stops are what trapsTab checks.
   const layer = content.closest('body > *') ?? content
   const initialFocusMatches =
-    expected === 'trigger'
-      ? active === trigger
-      : expected === 'content'
-        ? active !== null && active !== trigger && layer.contains(active)
-        : hasRole(active, expected.role, expected.name)
+    expected === 'trigger' ? active === trigger : hasRole(active, expected.role, expected.name)
 
   // "Traps Tab": at both edges of the layer's Tab stops, Tab (forward from
   // the last, backward from the first) has its default prevented — so the

@@ -10,9 +10,14 @@
  * closed and are proven open before the scan; see auditFixture.ts.
  *
  * The scan is ADR-0004's serious/critical threshold over document.body, so
- * portalled content is included. Colour contrast is off in jsdom (ADR-0004).
+ * portalled content is included, and every fixture must come back clean: there
+ * is no pin for a known violation (the ticket's hard floor). Colour contrast is
+ * off in jsdom (ADR-0004).
+ *
+ * Whether a module needs an opened-state scan is read from its source, not
+ * from its fixture file's own `render` claim (overlaySourceProblems).
  */
-import { readdirSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { useState } from 'react'
 
@@ -22,7 +27,8 @@ import {
   fixtureFileProblems,
   listModuleStems,
   missingFixtures,
-  sortedRules,
+  overlaySourceProblems,
+  rendersOverlay,
   type UiFixture,
   type UiModuleFixtures,
 } from '../../testing/uiFixtures'
@@ -47,7 +53,12 @@ const LOADED: Array<[string, UiModuleFixtures]> = FIXTURE_STEMS.map((stem) => [
   jest.requireActual<{ default: UiModuleFixtures }>(join(__dirname, `${stem}${FIXTURE_SUFFIX}`)).default,
 ])
 
-const expectedRules = (fixture: UiFixture) => sortedRules((fixture.known ?? []).map((k) => k.rule))
+/** A module's own source, `.tsx` or `.ts`. */
+const sourceOf = (stem: string): string => {
+  const file = FILES.find((name) => name === `${stem}.tsx` || name === `${stem}.ts`)
+  if (!file) throw new Error(`ui/${stem}: no module source beside its fixture file`)
+  return readFileSync(join(__dirname, file), 'utf8')
+}
 
 const originalResizeObserver = globalThis.ResizeObserver
 const originalScrollIntoView = Element.prototype.scrollIntoView
@@ -83,13 +94,17 @@ describe('ui a11y registry (A13)', () => {
   it('each fixture file is well-formed', () => {
     expect(LOADED.flatMap(([stem, mod]) => fixtureFileProblems(stem, mod))).toEqual([])
   })
+
+  it('every module whose source renders an overlay has an opened state scanned', () => {
+    expect(LOADED.flatMap(([stem, mod]) => overlaySourceProblems(stem, sourceOf(stem), mod))).toEqual([])
+  })
 })
 
 describe.each(LOADED)('%s', (_stem, mod) => {
   it.each(mod.fixtures.map((fixture): [string, UiFixture] => [fixture.name, fixture]))(
     '%s',
     async (_name, fixture) => {
-      expect(await auditFixture(mod, fixture)).toEqual(expectedRules(fixture))
+      expect(await auditFixture(mod, fixture)).toEqual([])
     },
   )
 })
@@ -151,6 +166,36 @@ describe('the registry can fail', () => {
     })
 
     expect(problems).toEqual(["x: fixtures is empty", "x: module is 'y', expected 'x'"])
+  })
+
+  it('reports a Portal module that declares itself direct with nothing to open (review M1)', () => {
+    // The probe from the implementation review: Radix Popover wrapped with its
+    // Portal, declared 'direct' with one closed fixture. Before C10 this passed
+    // every registry check, and the content's critical violation was never scanned.
+    const source = [
+      "import * as PopoverPrimitive from '@radix-ui/react-popover'",
+      'export const SneakyContent = (props) => (',
+      '  <PopoverPrimitive.Portal><PopoverPrimitive.Content {...props}><button /></PopoverPrimitive.Content></PopoverPrimitive.Portal>',
+      ')',
+    ].join('\n')
+    const declared: UiModuleFixtures = {
+      module: 'zz-sneaky',
+      render: 'direct',
+      openPrimitives: [],
+      fixtures: [{ name: 'closed', audits: 'static', render: () => <p>Closed</p> }],
+      keyboard: [{ kind: 'none', reason: 'seeded' }],
+    }
+
+    expect(fixtureFileProblems('zz-sneaky', declared)).toEqual([])
+    expect(overlaySourceProblems('zz-sneaky', source, declared)).toEqual([
+      'zz-sneaky: its source renders an overlay (Portal or an overlay *Content), but its fixture lists no openPrimitives',
+    ])
+  })
+
+  it('treats importing an overlay module\'s Content as rendering an overlay', () => {
+    expect(rendersOverlay("import {\n  Popover,\n  PopoverContent,\n} from './popover'")).toBe(true)
+    expect(rendersOverlay("import { TabsContent } from './disclosure'")).toBe(false)
+    expect(rendersOverlay("import type { Elevation } from './dialog'")).toBe(false)
   })
 
   it('reports an opened primitive with no open fixture', () => {

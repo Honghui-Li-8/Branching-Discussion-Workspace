@@ -6,9 +6,11 @@ import type { Elevation } from './dialog'
 // Deliberately NOT the same as dialog.tsx, despite looking similar. Radix
 // AlertDialog differs in ways that matter for destructive confirms:
 //   - role="alertdialog" (screen readers announce it as interrupting)
-//   - an outside click does not dismiss it; Escape does (Radix's default),
-//     acting as Cancel and returning focus to the trigger — pinned by the
-//     keyboard contract in alert-dialog.a11y.tsx (A13)
+//   - an outside click does not dismiss it; Escape does (Radix's default)
+//     and returns focus to the trigger — pinned by the keyboard contract in
+//     alert-dialog.a11y.tsx (A13). Escape closes through onOpenChange(false),
+//     not through AlertDialogCancel's onClick, so Cancel-only logic in a
+//     consumer does not run on Escape
 //   - focus defaults to the Cancel action, not the destructive one
 // The delete-workspace confirm should be this, not the generic Dialog it
 // currently uses in the trials page.

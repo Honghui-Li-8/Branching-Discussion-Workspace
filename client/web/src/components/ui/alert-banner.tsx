@@ -15,6 +15,10 @@ export const ALERT_TONE_STYLES: Record<
   // hexes was exact — every value corresponds 1:1 to a ramp step, with
   // alert titles landing on the `hover` step, which the ramp design
   // anticipated ("one step darker: hover, or an alert title on white").
+  // A13: green and amber are light hues, so their hover step is 3.30:1 and
+  // 3.19:1 on white, under WCAG 1.4.3's 4.5:1; their titles sit one step
+  // further down, on `active` (5.02:1 each). Error and info pass on their
+  // current steps. Checked by ui/contrast.test.ts.
   // `raw` is the color as a plain CSS value for the one place opacity is
   // a continuous runtime number (alert-popup's progress bar) — Tailwind's
   // /N modifier can't express a slider input.
@@ -23,7 +27,7 @@ export const ALERT_TONE_STYLES: Record<
     stripe: 'border-l-success-default',
     dot: 'bg-success-default',
     tint: 'bg-success-default/20',
-    title: 'text-success-hover',
+    title: 'text-success-active',
     raw: 'var(--color-success-default)',
   },
   warning: {
@@ -31,7 +35,7 @@ export const ALERT_TONE_STYLES: Record<
     stripe: 'border-l-warning-default',
     dot: 'bg-warning-default',
     tint: 'bg-warning-default/20',
-    title: 'text-warning-hover',
+    title: 'text-warning-active',
     raw: 'var(--color-warning-default)',
   },
   error: {

@@ -14,30 +14,33 @@
 // Every opened state renders CLOSED and opens through its `open` step, so the
 // guard can prove the state was absent before and present after (no
 // `defaultOpen` in any fixture).
+//
+// There is no way to pin a known violation: every fixture must scan clean at
+// serious/critical (the ticket's hard floor, Q6). The `known` pins C3 used
+// until C5 were removed from the type in C10, so a pin cannot come back
+// without a reviewed type change.
 
 import type { ReactElement } from 'react'
 import type { act, fireEvent, Screen } from '@testing-library/react'
 import type { ARIARole } from 'aria-query'
 
 export type FixtureHelpers = { screen: Screen; fireEvent: typeof fireEvent; act: typeof act }
-export type Known = { rule: string; removedBy: string }          // compared order-insensitively
 export type OpenProof =
   | { role: ARIARole; name: string | RegExp }                      // the normal case: role and name required
   | { role: ARIARole; containing: { role: ARIARole; name: string | RegExp } } // a role left unnamed (ContextMenu's menu; alert/status)
   | { text: string }                                               // role-less content (HoverCard, Collapsible)
 export type UiFixture =
-  | { name: string; audits: 'static'; render: () => ReactElement; known?: Known[] }
+  | { name: string; audits: 'static'; render: () => ReactElement }
   | { name: string; audits: 'open'
       primitive: string                                            // which primitive this opens (e.g. 'Accordion')
       where: 'portal' | 'inline'                                   // portal: the proof must sit outside the render container
       render: () => ReactElement                                   // ALWAYS the closed state; no defaultOpen in any fixture
       open: (h: FixtureHelpers) => void | Promise<void>            // the interaction that opens it
-      proof: OpenProof                                             // absent before open, present after
-      known?: Known[] }
+      proof: OpenProof }                                           // absent before open, present after
 export type UiModuleFixtures = {
   module: string                                                   // must equal the file stem
   render: 'direct' | 'portal' | 'trigger'
-  openPrimitives: string[]                                         // each needs >= 1 'open' fixture; [] for direct modules without one
+  openPrimitives: string[]                                         // each needs >= 1 'open' fixture; [] only when the source renders no overlay (overlaySourceProblems)
   fixtures: UiFixture[]                                            // length >= 1
   keyboard: [KeyboardContract, ...KeyboardContract[]]              // required from C4; at least one entry
 }
@@ -45,13 +48,17 @@ export type KeyboardContract =
   | { kind: 'overlay'; fixture: string; source: 'radix' | 'cmdk' | 'custom'
       trigger: { role: ARIARole; name: string | RegExp }
       openWith: 'click' | 'Enter' | 'ArrowDown' | 'focus' | 'contextmenu'
-      initialFocus: { role: ARIARole; name?: string | RegExp } | 'content' | 'trigger'
-      escapeCloses: boolean; returnsFocus: boolean; trapsTab: boolean }
+      initialFocus: { role: ARIARole; name?: string | RegExp } | 'trigger'
+      escapeCloses: boolean
+      returnsFocus: boolean                                        // after Escape only; other close paths are stage 2's consumer flows
+      trapsTab: boolean }
   | { kind: 'composite'; fixture: string; source: 'radix' | 'cmdk' | 'react-resizable-panels' | 'custom'
       container: { role: ARIARole; name?: string | RegExp }; item: { role: ARIARole }
-      keys: Array<'ArrowDown' | 'ArrowUp' | 'ArrowLeft' | 'ArrowRight' | 'Home' | 'End'> }
+      keys: [CompositeKey, ...CompositeKey[]] }                    // at least one: an empty list would pass vacuously
   | { kind: 'native'; note: string }
   | { kind: 'none'; reason: string }
+
+type CompositeKey = 'ArrowDown' | 'ArrowUp' | 'ArrowLeft' | 'ArrowRight' | 'Home' | 'End'
 
 const MODULE_FILE = /\.tsx?$/
 const NOT_A_MODULE = /\.test\.tsx?$|\.a11y\.tsx$/
@@ -110,5 +117,38 @@ export const fixtureFileProblems = (stem: string, mod: UiModuleFixtures): string
   return problems
 }
 
-/** Rule ids in a stable order, so `known` pins compare order-insensitively. */
+// The ui modules whose `*Content` export renders in a portal. A module that
+// imports one composes an overlay, even with no Portal in its own source
+// (Combobox from popover, DataTable from dropdown-menu, Command from dialog).
+const OVERLAY_MODULES = [
+  'alert-dialog',
+  'context-menu',
+  'dialog',
+  'dropdown-menu',
+  'hover-card',
+  'popover',
+  'sheet',
+  'tooltip',
+]
+const OVERLAY_CONTENT_IMPORT = new RegExp(
+  `import\\s*\\{[^}]*\\b\\w+Content\\b[^}]*\\}\\s*from\\s*'\\./(${OVERLAY_MODULES.join('|')})'`,
+)
+
+/** Whether a module's source renders an overlay: a Portal of its own, or an overlay module's `*Content`. */
+export const rendersOverlay = (source: string): boolean =>
+  /Portal/.test(source) || OVERLAY_CONTENT_IMPORT.test(source)
+
+/**
+ * The registry's classification is checked against the module's source, not
+ * taken from the fixture file: a module that renders an overlay must list at
+ * least one opened primitive, so its open content is scanned. Without this a
+ * Portal module could declare itself `'direct'` with no opened primitive and
+ * have only its closed state audited (implementation review M1).
+ */
+export const overlaySourceProblems = (stem: string, source: string, mod: UiModuleFixtures): string[] =>
+  rendersOverlay(source) && mod.openPrimitives.length === 0
+    ? [`${stem}: its source renders an overlay (Portal or an overlay *Content), but its fixture lists no openPrimitives`]
+    : []
+
+/** Rule ids in a stable order, so a scan's result compares exactly. */
 export const sortedRules = (ids: string[]): string[] => [...ids].sort()
