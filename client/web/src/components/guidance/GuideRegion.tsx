@@ -13,6 +13,7 @@ import {
 } from '../../store/slices/appShellSlice'
 import { readGuidance } from '../../lib/guidancePreference'
 import {
+  GUIDE_LIVE_CLEAR_MS,
   GUIDE_STEP_NAMES,
   deriveGuide,
   type DerivedGuide,
@@ -186,9 +187,12 @@ export const GuideRegion = () => {
   const recordWrittenAt = record === null ? Number.NaN : Date.parse(record.updatedAt)
   const listPredatesRecord = !Number.isNaN(recordWrittenAt) && workspacesQuery.dataUpdatedAt < recordWrittenAt
   const listState = queryState(workspacesQuery)
+  const activeWorkspaceTitle =
+    workspacesQuery.data?.find((workspace) => workspace.id === activeWorkspaceId)?.title ?? null
   const guide = deriveGuide({
     record,
     activeWorkspaceId,
+    activeWorkspaceTitle,
     openNodeId,
     workspacesListState: listState === 'ready' && listPredatesRecord ? 'loading' : listState,
     workspaceIds: (workspacesQuery.data ?? []).map((workspace) => workspace.id),
@@ -201,9 +205,11 @@ export const GuideRegion = () => {
   })
   const showsStepText = guide.kind === 'step' || guide.kind === 'off-path' || guide.kind === 'completion'
 
-  // The polite region's text: empty when idle, cleared when the workspace
-  // changes, and written once per transition — the ready text once per
-  // focus request, the Explore text once on entry.
+  // The polite region's text: empty when idle — cleared when the workspace
+  // changes, when the guide moves to a state with nothing to say, or
+  // GUIDE_LIVE_CLEAR_MS after it was written — and written once per
+  // transition: the ready text once per focus request, the Explore text
+  // once on entry.
   const [liveText, setLiveText] = useState('')
   const [liveWorkspaceId, setLiveWorkspaceId] = useState(activeWorkspaceId)
   const [announcedRequest, setAnnouncedRequest] = useState<GuidanceSession['pendingRequest']>(null)
@@ -223,7 +229,17 @@ export const GuideRegion = () => {
     setLiveText(guide.announcement ?? '')
   } else if (changed && readyRequest === null && guide.announcement !== null) {
     setLiveText(guide.announcement)
+  } else if (changed && guide.announcement === null) {
+    // Said once, then gone (review L1): a state with nothing to say (a hold,
+    // Approve, completion, a note, the chip) must not leave the last step
+    // for a screen reader to find — and nor may a long idle on its own step.
+    setLiveText('')
   }
+  useEffect(() => {
+    if (liveText === '') return
+    const timer = setTimeout(() => setLiveText(''), GUIDE_LIVE_CLEAR_MS)
+    return () => clearTimeout(timer)
+  }, [liveText])
 
   const sectionRef = useRef<HTMLElement | null>(null)
   const stepTextRef = useRef<HTMLParagraphElement | null>(null)

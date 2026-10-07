@@ -11,6 +11,7 @@ import {
   type GuidanceFacts,
   type GuidanceNode,
 } from './guidanceState'
+import { INTRO_WORKSPACE_TITLE } from './introWorkspace'
 
 const WS = 'ws-guided'
 const OTHER_WS = 'ws-other'
@@ -43,6 +44,7 @@ const ACTIVE: GuidanceRecord = {
 const START: GuidanceFacts = {
   record: ACTIVE,
   activeWorkspaceId: WS,
+  activeWorkspaceTitle: 'Guided example',
   openNodeId: ROOT,
   workspacesListState: 'ready',
   workspaceIds: [WS, OTHER_WS],
@@ -73,6 +75,9 @@ const NOTHING: DerivedGuide = {
 
 const offer = (actions: GuideAction[]): DerivedGuide => ({ ...NOTHING, kind: 'offer', workspaceId: WS, actions })
 
+/** The offer's facts: no record in this browser, the login-seeded intro workspace active (R1 item 3). */
+const OFFER_FACTS: Partial<GuidanceFacts> = { record: null, activeWorkspaceTitle: INTRO_WORKSPACE_TITLE }
+
 const at = (
   kind: DerivedGuide['kind'],
   step: GuideStep,
@@ -99,29 +104,49 @@ const COMPLETION = [on('hide-guide'), on('continue-on-your-own'), on('start-fres
 const MATRIX: Array<[string, GuidanceFacts, DerivedGuide]> = [
   ['W0 no workspace: the welcome screen, not the guide', facts({ activeWorkspaceId: null, record: null }), NOTHING],
   [
-    'G0 offer: no record in this browser, a workspace active',
-    facts({ record: null }),
+    'G0 offer: no record in this browser, the intro workspace active',
+    facts(OFFER_FACTS),
     offer([on('try-guided-example'), on('new-blank-workspace'), on('not-now')]),
   ],
   [
     'G1 creating from the offer: Try guided example busy, the rest wait',
-    facts({ record: null, createInFlight: 'try-guided-example' }),
+    facts({ ...OFFER_FACTS, createInFlight: 'try-guided-example' }),
     offer([busy('try-guided-example'), waits('new-blank-workspace'), waits('not-now')]),
   ],
   [
     'G1 creating from the offer: New blank workspace busy, the rest wait',
-    facts({ record: null, createInFlight: 'new-blank-workspace' }),
+    facts({ ...OFFER_FACTS, createInFlight: 'new-blank-workspace' }),
     offer([waits('try-guided-example'), busy('new-blank-workspace'), waits('not-now')]),
   ],
   [
     'G1 creating from another surface: the offer waits',
-    facts({ record: null, createInFlight: 'other-surface' }),
+    facts({ ...OFFER_FACTS, createInFlight: 'other-surface' }),
     offer([waits('try-guided-example'), waits('new-blank-workspace'), waits('not-now')]),
   ],
   [
     'G1e create failed: the offer is ready to retry (the alert is the hook’s)',
-    facts({ record: null, createInFlight: 'none' }),
+    facts({ ...OFFER_FACTS, createInFlight: 'none' }),
     offer([on('try-guided-example'), on('new-blank-workspace'), on('not-now')]),
+  ],
+  [
+    'G0 no offer on any other workspace: no record, a workspace that is not the intro',
+    facts({ record: null, activeWorkspaceTitle: 'My own decisions' }),
+    NOTHING,
+  ],
+  [
+    'G0 no offer on a renamed intro workspace: the title no longer matches (known limitation)',
+    facts({ record: null, activeWorkspaceTitle: `${INTRO_WORKSPACE_TITLE} (renamed)` }),
+    NOTHING,
+  ],
+  [
+    'G0 no offer while the list has not returned the active workspace’s title',
+    facts({ record: null, activeWorkspaceTitle: null }),
+    NOTHING,
+  ],
+  [
+    'G0 a declined record suppresses the offer on the intro workspace too',
+    facts({ ...OFFER_FACTS, record: { ...ACTIVE, status: 'declined', workspaceId: null, startingNodeId: null } }),
+    NOTHING,
   ],
   ['S1 Branch', START, at('step', 1, ROOT, HIDE)],
   [

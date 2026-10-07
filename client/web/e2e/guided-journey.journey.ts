@@ -7,6 +7,7 @@ import {
   PRODUCT_LABELS,
   SUGGESTED_FOLLOW_UP,
 } from '../src/components/guidance/guidanceCopy'
+import { GUIDE_ANNOUNCEMENTS, GUIDE_LIVE_CLEAR_MS } from '../src/components/guidance/guidanceState'
 
 // A09b — the guided journey end to end against the real server, the dedicated
 // database bdw_a09_e2e and the placeholder provider (playwright.journey.config.ts,
@@ -14,7 +15,8 @@ import {
 // this reply → the suggested follow-up → Branch → Merge → Approve and bring back
 // → the completion card. Timed from the Try guided example action to the
 // completion card, once by mouse and once by keyboard only, each from a fresh
-// browser context (no guidance record, so the first-run offer shows). Each run
+// browser context (no guidance record, so the first-run offer shows on the
+// intro workspace, which the run opens from the sidebar first). Each run
 // creates a new "Guided example (n)" copy and leaves it: the database is the
 // journey's own.
 
@@ -25,6 +27,8 @@ const BUDGET_MS = 180_000
 // on the placeholder"), written out rather than derived, so drift in the seed,
 // the branch title or the conclusion format fails here.
 const ROOT_TITLE = 'Should I start my side project now?'
+/** The login-seeded intro workspace (`server/src/db/seeds/introWorkspace.json`), the offer's only home. */
+const INTRO_WORKSPACE_TITLE = 'Project Decision (dummy example)'
 /** The designated reply without its final period: the whole-reply selection ends at the last word character. */
 const BRANCH_TITLE = 'The biggest risk is scope: a four-week plan rarely survives week one, so start smaller'
 const EXPECTED_REPLY = 'echo - What should the smallest first version include?'
@@ -46,6 +50,9 @@ const shell = (page: Page) => ({
   tree: page.getByRole('tree', { name: 'Discussion tree' }),
   panel: page.getByRole('complementary', { name: 'Conversation' }),
 })
+
+/** The guide's polite region (A09 spec: one announcement per transition, empty when idle). */
+const guideLive = (page: Page) => shell(page).guide.getByRole('status', { name: 'Guide updates', exact: true })
 
 const guideButton = (page: Page, id: keyof typeof GUIDE_ACTION_LABELS) =>
   shell(page).guide.getByRole('button', { name: GUIDE_ACTION_LABELS[id], exact: true })
@@ -94,6 +101,23 @@ const runJourney = async (page: Page, mode: Mode) => {
     await tabTo(page, signIn, 'Continue as local developer')
     await page.keyboard.press('Enter')
   }
+  // Open the login-seeded intro workspace (not timed): the offer shows only
+  // there (A09 R1 item 3), and the auto-selected workspace is the newest — in
+  // this database, the last run's guided copy.
+  const workspaces = page.getByRole('navigation', { name: 'Workspaces' })
+  const intro = workspaces
+    .getByRole('button')
+    .filter({ has: page.getByText(INTRO_WORKSPACE_TITLE, { exact: true }) })
+  if (mode === 'mouse') {
+    await intro.click()
+  } else {
+    // Every run adds two copies above it, so the Tab budget follows the list.
+    await expect(intro, 'the intro workspace is listed').toBeVisible()
+    const tabStops = await workspaces.getByRole('button').count()
+    await tabTo(page, intro, INTRO_WORKSPACE_TITLE, tabStops + 40)
+    await page.keyboard.press('Enter')
+  }
+  await expect(intro).toHaveAttribute('aria-current', 'true')
   await expect(guide.getByText(OFFER_TEXT, { exact: true }), 'the first-run offer shows').toBeVisible()
 
   // The timed journey.
@@ -109,6 +133,7 @@ const runJourney = async (page: Page, mode: Mode) => {
     // The guide takes focus after the user's own create (A09 spec, focus rules).
     await expect(guide.locator('p[tabindex="-1"]')).toBeFocused()
   }
+  await expect(guideLive(page), 'the ready text is announced').toHaveText(GUIDE_ANNOUNCEMENTS.ready(1))
   mark('example created, step 1 Branch')
 
   // 1. Branch: the last reply's "Branch from this reply", the suggested follow-up, Branch.
@@ -135,6 +160,7 @@ const runJourney = async (page: Page, mode: Mode) => {
   const branchItem = tree.getByRole('treeitem', { name: BRANCH_TITLE, exact: true })
   await expect(branchItem, 'the branch is titled from the designated reply').toHaveAttribute('aria-selected', 'true')
   await expectGuideAtStep(page, 2)
+  await expect(guideLive(page), 'Explore is announced on entry').toHaveText(GUIDE_ANNOUNCEMENTS.explore)
   // The reply in the thread equals the placeholder's text. The panel header also
   // shows the latest reply as a clamped summary (its `title` holds the full text);
   // that copy is not the message, so it is excluded.
@@ -165,6 +191,11 @@ const runJourney = async (page: Page, mode: Mode) => {
   await expect(guideButton(page, 'continue-on-your-own')).toBeVisible()
   await expect(guideButton(page, 'start-fresh-example')).toBeVisible()
   mark('completion card')
+
+  // Not timed: the guide's live region empties once its last announcement settles (review L1).
+  await expect(guideLive(page), 'the guide live region is empty when idle').toHaveText('', {
+    timeout: GUIDE_LIVE_CLEAR_MS + 5_000,
+  })
 
   const totalMs = marks[marks.length - 1].atMs
   return { totalMs, marks, actions, keyPresses }

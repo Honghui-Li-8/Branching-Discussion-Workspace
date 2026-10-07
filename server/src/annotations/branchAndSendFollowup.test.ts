@@ -6,7 +6,7 @@ import {
   getBranchEventMetadataFromRecord,
   listMessagesByTurn,
 } from '../db/queries/message.js'
-import { getConversationTurnByIdempotencyKeyForAuthor } from '../db/index.js'
+import { getConversationTurnByIdempotencyKeyForAuthor, getCreditBalance } from '../db/index.js'
 import { runConversationTurnFlow } from '../chat/runConversationTurnFlow.js'
 import { validateChatTurnModelOrThrow } from '../chat/config.js'
 import { TRPCError } from '@trpc/server'
@@ -27,6 +27,7 @@ jest.mock('../db/queries/message.js', () => ({
 }))
 jest.mock('../db/index.js', () => ({
   getConversationTurnByIdempotencyKeyForAuthor: jest.fn(),
+  getCreditBalance: jest.fn(),
 }))
 jest.mock('../chat/runConversationTurnFlow.js', () => ({
   runConversationTurnFlow: jest.fn(),
@@ -74,6 +75,7 @@ const getConversationTurnByIdempotencyKeyForAuthorMock =
   getConversationTurnByIdempotencyKeyForAuthor as jest.MockedFunction<
     typeof getConversationTurnByIdempotencyKeyForAuthor
   >
+const getCreditBalanceMock = getCreditBalance as jest.MockedFunction<typeof getCreditBalance>
 const branchInTransactionMock = branchMessageFromSelectionInTransaction as jest.MockedFunction<
   typeof branchMessageFromSelectionInTransaction
 >
@@ -771,5 +773,37 @@ describe('branchAndSendFollowup — a refused turn model writes nothing', () => 
     expect(runTurnFlowMock).toHaveBeenCalledWith(
       expect.objectContaining({ input: expect.objectContaining({ model: 'gpt-5' }) }),
     )
+  })
+})
+
+describe('branchAndSendFollowup — a user with no credit left gets no branch', () => {
+  beforeEach(() => {
+    jest.resetAllMocks()
+  })
+
+  test.each([0, -5])('balance %d fails 403 INSUFFICIENT_CREDITS before the branch node, annotation, event or turn', async (balance) => {
+    getSourceContextMock.mockResolvedValueOnce(sourceContextRecord)
+    getCreditBalanceMock.mockResolvedValueOnce(balance)
+
+    await expect(
+      branchAndSendFollowup({ input: buildInput(), currentUserId: 'u1' }),
+    ).rejects.toMatchObject({ code: 'FORBIDDEN', message: 'INSUFFICIENT_CREDITS' })
+    expect(getCreditBalanceMock).toHaveBeenCalledWith('u1')
+    expect(branchInTransactionMock).not.toHaveBeenCalled()
+    expect(createOrGetBranchEventMessageForAuthorMock).not.toHaveBeenCalled()
+    expect(runTurnFlowMock).not.toHaveBeenCalled()
+  })
+
+  test('a positive balance writes branch, event and turn as before', async () => {
+    getSourceContextMock.mockResolvedValueOnce(sourceContextRecord)
+    getCreditBalanceMock.mockResolvedValueOnce(1)
+    branchInTransactionMock.mockResolvedValueOnce(branchResult)
+    createOrGetBranchEventMessageForAuthorMock.mockResolvedValueOnce(branchEventMessageRecord)
+    runTurnFlowMock.mockResolvedValueOnce(turnResult)
+
+    await expect(
+      branchAndSendFollowup({ input: buildInput(), currentUserId: 'u1' }),
+    ).resolves.toMatchObject({ branchNodeId: 'n-branch', turnId: 't1' })
+    expect(branchInTransactionMock).toHaveBeenCalledTimes(1)
   })
 })

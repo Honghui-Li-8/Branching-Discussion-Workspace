@@ -3,6 +3,7 @@ import type { AppRouter } from '@branching/shared'
 
 import { trpcFetch } from '../../testing/trpcFetch'
 import { nodeRow, type NodeRow, type NodeRowStatus } from '../../testing/treeFixtures'
+import { INTRO_WORKSPACE_TITLE } from './introWorkspace'
 
 // A09 — a stateful fake backend for the guide's jsdom seams. It serves the
 // procedures the guide reads or causes (`workspacesList`, `nodesByWorkspace`,
@@ -18,8 +19,11 @@ export type WorkspaceRow = inferRouterOutputs<AppRouter>['workspacesList'][numbe
 export const GUIDED_TITLE = 'Guided example'
 export const GUIDED_ROOT_TITLE = 'Should I start my side project now?'
 
-/** A workspace that is not the guided example, for the offer and O4. */
+/** A workspace that is neither the guided example nor the intro workspace: no offer, and O4. */
 export const OWN_WORKSPACE: WorkspaceRow = workspaceRow('own', 'My own decisions', 'own-root', 0)
+
+/** The login-seeded intro workspace, by its title: the only workspace the offer shows on (R1 item 3). */
+export const INTRO_WORKSPACE: WorkspaceRow = workspaceRow('intro', INTRO_WORKSPACE_TITLE, 'intro-root', 0)
 
 function workspaceRow(id: string, title: string, rootNodeId: string, at: number): WorkspaceRow {
   const timestamp = new Date(Date.UTC(2026, 0, 1) + at * 60_000).toISOString()
@@ -187,3 +191,6 @@ export const guidedExampleRows = (workspaceId: string, at = 1) => {
 }
 
 export const ownWorkspaceRoot = (): NodeRow => rootRow(OWN_WORKSPACE.id, OWN_WORKSPACE.rootNodeId, 'My root', 0)
+
+export const introWorkspaceRoot = (): NodeRow =>
+  rootRow(INTRO_WORKSPACE.id, INTRO_WORKSPACE.rootNodeId, 'Should I build this project now?', 0)
