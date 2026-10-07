@@ -236,26 +236,52 @@ const useFitHeight = (ref: RefObject<HTMLElement | null>): number | null => {
       setFitHeight(space > 0 ? space : null)
     }
     measure()
+    // Every scroll on the page while the menu is open lands here (the tree canvas
+    // included), so the scrolls of one frame share one measure (A12c review L5).
+    // A resize measures at once: the annotator places the popup from the same event.
+    let frame: number | null = null
+    const schedule = () => {
+      if (frame !== null) return
+      frame = window.requestAnimationFrame(() => {
+        frame = null
+        measure()
+      })
+    }
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
     for (let el = popup.parentElement; el && el !== document.body; el = el.parentElement) {
       const style = getComputedStyle(el)
       if (/auto|scroll|hidden|clip/.test(`${style.overflow} ${style.overflowX} ${style.overflowY}`)) observer?.observe(el)
     }
     window.visualViewport?.addEventListener('resize', measure)
-    window.visualViewport?.addEventListener('scroll', measure)
+    window.visualViewport?.addEventListener('scroll', schedule)
     window.addEventListener('resize', measure)
     // Capture: element scrolls do not bubble.
-    window.addEventListener('scroll', measure, true)
+    window.addEventListener('scroll', schedule, true)
     return () => {
+      if (frame !== null) window.cancelAnimationFrame(frame)
       observer?.disconnect()
       window.visualViewport?.removeEventListener('resize', measure)
-      window.visualViewport?.removeEventListener('scroll', measure)
+      window.visualViewport?.removeEventListener('scroll', schedule)
       window.removeEventListener('resize', measure)
-      window.removeEventListener('scroll', measure, true)
+      window.removeEventListener('scroll', schedule, true)
     }
   }, [ref])
 
   return fitHeight
+}
+
+/**
+ * Scrolls `menu` itself, and nothing behind it, so `target` is inside its
+ * scrollport: the least distance down or up, or to `target`'s top when it is
+ * taller than the menu. Scrolling the panel instead would move the box the cap
+ * is measured from, and the cap again.
+ */
+const keepInMenuScrollport = (menu: HTMLElement, target: HTMLElement) => {
+  const top = menu.getBoundingClientRect().top + menu.clientTop
+  const bottom = top + menu.clientHeight
+  const box = target.getBoundingClientRect()
+  if (box.top < top || box.bottom - box.top > menu.clientHeight) menu.scrollTop -= top - box.top
+  else if (box.bottom > bottom) menu.scrollTop += box.bottom - bottom
 }
 
 // ── AssistantSelectionMenu ────────────────────────────────────────────────────
@@ -293,7 +319,21 @@ export const AssistantSelectionMenu = ({
   const emptyReasonId = useId()
   const conflictId = useId()
   const menuRef = useRef<HTMLDivElement | null>(null)
+  const inputRowRef = useRef<HTMLDivElement | null>(null)
   const fitHeight = useFitHeight(menuRef)
+  // A12c: the browser scrolls a focused control into the menu at its height at
+  // that moment; a cap that then shrinks (the panel scrolled, by the caret, the
+  // focus or the reader) left it below the menu's own scrollport, out of sight
+  // until the next scroll. When the cap changes, the focused control is brought
+  // back inside it — the follow-up row whole when focus is in it, so Branch
+  // shows beside the box it sends.
+  useLayoutEffect(() => {
+    const menu = menuRef.current
+    const focused = document.activeElement
+    if (!menu || fitHeight === null || !(focused instanceof HTMLElement) || !menu.contains(focused)) return
+    const row = inputRowRef.current
+    keepInMenuScrollport(menu, row?.contains(focused) ? row : focused)
+  }, [fitHeight])
   // A11d (P5.5, M1): Branch needs a follow-up. While the input is empty it stays
   // focusable with `aria-disabled` and says why; a short press does nothing. The
   // long press (Suggest, Delete) needs no text and is unchanged (A11e's).
@@ -420,7 +460,7 @@ export const AssistantSelectionMenu = ({
         </div>
 
         {/* 4 + 5. Input area + Branch button inline (send-button layout) */}
-        <div className="flex items-end gap-2 rounded-lg border border-border-strong bg-bg-default px-2 py-2 transition-colors focus-within:border-focus">
+        <div ref={inputRowRef} className="flex items-end gap-2 rounded-lg border border-border-strong bg-bg-default px-2 py-2 transition-colors focus-within:border-focus">
           <AutoResizeTextarea
             value={inputText}
             onChange={handleInputChange}

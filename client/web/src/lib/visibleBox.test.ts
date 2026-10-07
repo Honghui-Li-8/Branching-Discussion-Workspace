@@ -58,6 +58,32 @@ describe('visibleBox', () => {
     expect(visibleBox(target)).toEqual({ left: 20, top: 30, right: 220, bottom: 130 })
   })
 
+  test('a fixed element escapes every clipping ancestor but one with a transform (A12c review L4)', () => {
+    const target = el({ position: 'fixed' })
+    const positionedClip = el({ position: 'relative', overflow: 'hidden' }, target)
+    const transformed = el({ transform: 'translateX(0px)', overflow: 'hidden' }, positionedClip)
+    const scroller = el({ overflow: 'auto' }, transformed)
+    document.body.append(scroller)
+    stubBox(positionedClip, 0, 0, 10, 10) // not its containing block: escaped
+    stubBox(transformed, 20, 30, 200, 100) // its containing block
+    stubBox(scroller, 0, 0, 400, 200) // clips the transformed block, so it too
+    expect(visibleBox(target)).toEqual({ left: 20, top: 30, right: 220, bottom: 130 })
+  })
+
+  test.each([
+    ['a size container (`container-type`, as `@container` sets it)', { containerType: 'inline-size' }],
+    ['`will-change: transform`', { willChange: 'transform' }],
+  ] as Array<[string, Partial<CSSStyleDeclaration>]>)(
+    '%s is the containing block of an absolute element, so its overflow clips it (A12c review L4)',
+    (_label, style) => {
+      const target = el({ position: 'absolute' })
+      const container = el({ ...style, overflowY: 'auto' }, target)
+      document.body.append(el({ position: 'relative' }, container))
+      stubBox(container, 20, 30, 200, 100)
+      expect(visibleBox(target)).toEqual({ left: 20, top: 30, right: 220, bottom: 130 })
+    },
+  )
+
   test('within the visual viewport: an iOS keyboard shrinks it and leaves the layout viewport as it was', () => {
     setVisualViewport({ offsetLeft: 0, offsetTop: 40, width: 400, height: 150 })
     const target = el({})

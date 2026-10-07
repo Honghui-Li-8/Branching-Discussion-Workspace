@@ -38,11 +38,20 @@ const clips = (style: CSSStyleDeclaration) =>
 const containsAbsolute = (style: CSSStyleDeclaration) =>
   positionOf(style) !== 'static' || containsFixed(style)
 
-/** Whether `style`'s element is the containing block for a fixed descendant. */
+/**
+ * Whether `style`'s element is the containing block for a fixed descendant: a
+ * transform, perspective, filter or backdrop filter; `will-change` naming one;
+ * layout or paint containment, which `contain`, a size container
+ * (`container-type`, as `@container` sets it) and `content-visibility` each apply.
+ */
 const containsFixed = (style: CSSStyleDeclaration) =>
-  [style.transform, style.translate, style.scale, style.rotate, style.perspective, style.filter].some(
+  [style.transform, style.translate, style.scale, style.rotate, style.perspective, style.filter, style.backdropFilter].some(
     (value) => !!value && value !== 'none',
-  ) || /paint|layout|strict|content/.test(style.contain ?? '')
+  ) ||
+  /transform|translate|scale|rotate|perspective|filter/.test(style.willChange ?? '') ||
+  /paint|layout|strict|content/.test(style.contain ?? '') ||
+  /size/.test(style.containerType ?? '') ||
+  /auto|hidden/.test(style.contentVisibility ?? '')
 
 /**
  * The box `element` can be seen in: the viewport (`viewportBox`) intersected
@@ -54,6 +63,11 @@ const containsFixed = (style: CSSStyleDeclaration) =>
  * `boundary: 'clippingAncestors'`, `rootBoundary: 'viewport'`), measured
  * without depending on that library. Empty (zero size) when nothing is laid
  * out, as in jsdom.
+ *
+ * Limits: an ancestor's box is its transformed `getBoundingClientRect` origin
+ * plus its untransformed client size, so a scaled ancestor is measured wrong;
+ * and a scrollbar is taken to sit on the right and bottom (the app is LTR).
+ * Neither holds a current caller.
  */
 export const visibleBox = (element: Element): Box => {
   let box = viewportBox()

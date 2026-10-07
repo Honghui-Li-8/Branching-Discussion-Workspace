@@ -979,6 +979,43 @@ test.describe('responsive sweep — follow-up menu under the soft keyboard (A12a
       expect(backend.state.branchCalls).toBe(1)
     })
   }
+
+  // A12c: under load the follow-up's caret and then Branch's focus each scrolled
+  // the panel, the list's visible part shrank to 70px, and the cap shrank after
+  // Branch had been scrolled into the menu's old height, leaving the focused
+  // Branch below the menu's own scrollport (ratio 0, never recovering). Panel
+  // scrolls with Branch focused reach the same state without the race: from the
+  // menu at its taller cap, to the end. Where Tab leaves the panel depends on
+  // the layout under it: on A11d `59f78dc` the cap grew 49px back (the gap the
+  // two scrolls left); since A11d's composer line hides while the menu is open
+  // (review F13), Tab already leaves it at its tallest (143px; 49px back is
+  // 121px). So step back 49px only when that grows it.
+  test('844 × 200: a panel scroll that shrinks the menu keeps the focused Branch on screen', async ({ page }) => {
+    const { panel, followup, branch } = await openFollowupUnderKeyboard(page)
+    await followup.fill(M1_FOLLOWUP)
+    await page.keyboard.press('Tab')
+    await expect(branch).toBeFocused()
+    await expect(branch).toBeInViewport({ ratio: 1 })
+    const menu = page.locator('.r6o-popup').getByRole('button', { name: 'Close selection menu' }).locator('..')
+    const menuHeight = () => menu.evaluate((el) => el.clientHeight)
+    const atStart = await menuHeight()
+    await panel.evaluate((el) => el.scrollBy(0, -49))
+    const grewBack = await expect
+      .poll(menuHeight, { timeout: 1000 })
+      .toBeGreaterThan(atStart)
+      .then(() => true)
+      .catch(() => false)
+    if (!grewBack) {
+      await panel.evaluate((el) => el.scrollBy(0, 49))
+      await expect.poll(menuHeight, { message: 'back where Tab left it, the cap is as it was' }).toBe(atStart)
+    }
+    test.info().annotations.push({ type: 'taller cap', description: grewBack ? '49px back' : 'where Tab left the panel' })
+    const grown = await menuHeight()
+    await panel.evaluate((el) => el.scrollTo(0, el.scrollHeight))
+    await expect.poll(menuHeight, { message: 'scrolling the panel to its end shrinks the menu' }).toBeLessThan(grown)
+    await expect(branch, 'the focused Branch is wholly in the viewport').toBeInViewport({ ratio: 1 })
+    expect(await isHitAtCentre(branch), 'Branch is the control at its centre').toBe(true)
+  })
 })
 
 // ---------------------------------------------------------------------------
