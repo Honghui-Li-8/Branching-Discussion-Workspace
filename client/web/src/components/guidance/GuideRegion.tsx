@@ -443,7 +443,10 @@ export const GuideRegion = () => {
   })()
 
   return (
-    <section ref={sectionRef} aria-label="Guide" className="shrink-0">
+    // A `region` named "Guide" only while it shows something (A13 stage 2,
+    // A-T3e §4: no empty landmark). Empty (O4), it stays mounted, unnamed, so
+    // its live region is in place before the next announcement.
+    <section ref={sectionRef} aria-label={body ? 'Guide' : undefined} data-guide="" className="shrink-0">
       {body ? (
         <div className="flex flex-col gap-2 border-b border-border-default bg-bg-subtle px-4 py-3">
           {body}

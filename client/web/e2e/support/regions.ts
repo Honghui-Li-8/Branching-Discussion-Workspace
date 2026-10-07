@@ -43,7 +43,7 @@ export const readRegionModel = (page: Page, expected: ShellRegion) =>
     const rowWidth =
       expected === 'workspaces'
         ? document.documentElement.clientWidth
-        : (target?.closest('section[aria-label="Discussion tree view"]')?.getBoundingClientRect().width ?? -1)
+        : (target?.closest('section[data-tree-view]')?.getBoundingClientRect().width ?? -1)
     return {
       visible: names((el) => getComputedStyle(el).visibility === 'visible'),
       interactive: names((el) => el.closest('[inert]') === null),

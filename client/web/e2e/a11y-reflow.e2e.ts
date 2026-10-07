@@ -105,6 +105,7 @@ import {
   toTree,
   treeLegibilityOffenders,
 } from './support/reflow'
+import { AXE_VERSION, BROWSER_AXE, auditAfterEach, auditPage, resolveAxeScript } from './support/axe'
 
 /**
  * A09: the same populated tree under the login-seeded intro workspace's title,
@@ -132,7 +133,7 @@ const openMergeableBranch = async (page: Page, width: number, merge = createMerg
   await page.waitForLoadState('networkidle')
   const tree = page.getByRole('tree', TREE_LOCATOR)
   await openNode(page, width, 'Pricing branch')
-  const panel = page.getByRole('complementary', PANEL_LOCATOR)
+  const panel = page.getByRole('region', PANEL_LOCATOR)
   await expect(panel.getByRole('group', { name: 'Branch provenance' })).toBeVisible()
   return { merge, tree, panel, branchCard: tree.getByRole('treeitem', { name: 'Pricing branch' }) }
 }
@@ -151,7 +152,7 @@ const expectRecenterControl = async (page: Page, width: number) => {
   await expect(recenter).toBeVisible()
   const widths = await recenter.evaluate((el) => ({
     region: el.parentElement?.getBoundingClientRect().width ?? 0,
-    view: el.closest('section[aria-label="Discussion tree view"]')?.getBoundingClientRect().width ?? 0,
+    view: el.closest('section[data-tree-view]')?.getBoundingClientRect().width ?? 0,
     card: el.parentElement?.querySelector('[role="treeitem"]')?.getBoundingClientRect().width ?? 0,
   }))
   expect(widths.region, `tree region at ${width}px`).toBeGreaterThan(0)
@@ -169,7 +170,7 @@ const expectRecenterControl = async (page: Page, width: number) => {
 
 /** Scrolls the open conversation's message list (the panel's vertical scroller) to its end. */
 const scrollConversationToEnd = async (page: Page) => {
-  const scrolled = await page.getByRole('complementary', { name: 'Conversation' }).evaluate((panel) => {
+  const scrolled = await page.getByRole('region', { name: 'Conversation' }).evaluate((panel) => {
     const scroller = [...panel.querySelectorAll<HTMLElement>('*')].find(
       (el) => getComputedStyle(el).overflowY === 'auto' && el.scrollHeight > el.clientHeight,
     )
@@ -179,6 +180,10 @@ const scrollConversationToEnd = async (page: Page) => {
   })
   expect(scrolled, 'the message list should overflow and scroll at this width').toBe(true)
 }
+
+// A13 stage 2 (slice 5): the opt-in browser audit of each case's final state at
+// 390 and 1440. Returns at once unless A13_BROWSER_AXE=1; asserts nothing.
+test.afterEach(auditAfterEach)
 
 test.describe('reflow contract (ADR-0004) — public routes', () => {
   for (const target of REFLOW_TARGETS) {
@@ -280,7 +285,7 @@ test.describe('reflow contract (ADR-0004) — signed-in workspace shell', () => 
       // (A12a's region model).
       await openNode(page, width, 'Pricing branch')
 
-      const panel = page.getByRole('complementary', { name: 'Conversation' })
+      const panel = page.getByRole('region', { name: 'Conversation' })
       await expect(panel).toBeVisible()
       await expect(panel.getByRole('group', { name: 'Branch provenance' })).toBeVisible()
       await expect(panel.getByRole('button', { name: 'Back to parent', exact: true })).toBeVisible()
@@ -364,7 +369,7 @@ test.describe('reflow contract (ADR-0004) — signed-in workspace shell', () => 
     await page.goto(PATHS.root)
     await page.waitForLoadState('networkidle')
     const tree = page.getByRole('tree', { name: 'Discussion tree' })
-    const panel = page.getByRole('complementary', { name: 'Conversation' })
+    const panel = page.getByRole('region', { name: 'Conversation' })
     await tree.getByRole('button', { name: 'Open Pricing branch' }).click()
     await expect(panel.getByRole('group', { name: 'Branch provenance' })).toBeVisible()
 
@@ -415,7 +420,7 @@ test.describe('reflow contract (ADR-0004) — signed-in workspace shell', () => 
 
     await page.keyboard.press('Enter')
     await expect(branch).toHaveAttribute('aria-selected', 'true')
-    await expect(page.getByRole('complementary', { name: 'Conversation' })).toBeVisible()
+    await expect(page.getByRole('region', { name: 'Conversation' })).toBeVisible()
 
     await page.keyboard.press('Tab')
     await expect(branch.getByRole('button', { name: 'Open Pricing branch' })).toBeFocused()
@@ -439,7 +444,7 @@ test.describe('narrow region moves (A12a) — focus lands on a defined target', 
     await page.goto(PATHS.root)
     await page.waitForLoadState('networkidle')
     const tree = page.getByRole('tree', TREE_LOCATOR)
-    const panel = page.getByRole('complementary', PANEL_LOCATOR)
+    const panel = page.getByRole('region', PANEL_LOCATOR)
     const heading = page.getByRole('heading', { level: 1, name: POPULATED[0].title, exact: true })
     const branchCard = tree.getByRole('treeitem', { name: 'Pricing branch' })
     await expect(page.getByRole('heading', LIST_HEADING)).toBeVisible()
@@ -559,7 +564,7 @@ test.describe('reflow contract (ADR-0004) — every narrow region (A12a)', () =>
 
       // The conversation, opened from its card.
       await tree.getByRole('button', { name: 'Open Pricing branch', exact: true }).click()
-      await expect(page.getByRole('complementary', PANEL_LOCATOR).getByRole('group', { name: 'Branch provenance' })).toBeVisible()
+      await expect(page.getByRole('region', PANEL_LOCATOR).getByRole('group', { name: 'Branch provenance' })).toBeVisible()
       await expectRegionModel(page, 'conversation', `${width}px, conversation`)
       await expectTargetSize(page.getByRole('button', BAR_TO_TREE), `‹ Tree at ${width}px`)
       await expectNoShellOverflow(page, `conversation region ${width}px`)
@@ -687,7 +692,7 @@ test.describe('reflow contract (ADR-0004) — merge generation states (A11c)', (
     await page.waitForLoadState('networkidle')
     // The long-title child has no branch event (a seeded node): no branch point to merge into.
     await openNode(page, 390, LONG_NODE_TITLE)
-    const panel = page.getByRole('complementary', { name: 'Conversation' })
+    const panel = page.getByRole('region', { name: 'Conversation' })
     const merge = panel.getByRole('button', MERGE_BUTTON)
     await expect(merge).toHaveAttribute('aria-disabled', 'true')
     await expect(merge).toHaveAccessibleDescription("This branch has no recorded branch point, so it can't be merged.")
@@ -829,7 +834,7 @@ const arrivalPlacement = (mark: ReturnType<Page['getByText']>) =>
  * (A12a: at narrow the tree is another region).
  */
 const expectArrivedInParent = async (page: Page, width: number) => {
-  const panel = page.getByRole('complementary', { name: 'Conversation' })
+  const panel = page.getByRole('region', { name: 'Conversation' })
   // The parent opens and the branch's panel goes.
   await expect(panel).toHaveCount(1)
   await expect(panel.getByRole('heading', { name: 'Pricing strategy' })).toBeVisible()
@@ -1181,7 +1186,7 @@ test.describe('reflow contract (ADR-0004) — merge review and resume (A11b)', (
       ).toBe(true)
       await page.keyboard.press('Enter')
 
-      const parentPanel = page.getByRole('complementary', { name: 'Conversation' })
+      const parentPanel = page.getByRole('region', { name: 'Conversation' })
       await expect(parentPanel.getByRole('heading', { name: 'Pricing strategy' })).toBeVisible()
       await expect(parentPanel).toBeFocused()
       const mark = parentPanel.getByText(ARRIVAL_MARK, { exact: true })
@@ -1370,6 +1375,8 @@ const readStoredGuidance = (page: Page) =>
   }, guidanceKey(E2E_USER_ID))
 
 const guideRegionOf = (page: Page) => page.getByRole('region', { name: 'Guide', exact: true })
+/** The guide strip whether or not it is named: unnamed while it shows nothing (A13 stage 2). */
+const guideStripOf = (page: Page) => page.locator('section[data-guide]')
 /** The step text (or off-path line): the guide's programmatic focus target. */
 const guideStepTextOf = (page: Page) => guideRegionOf(page).locator('p[tabindex="-1"]')
 const GUIDE_LIVE_REGION = { name: 'Guide updates', exact: true } as const
@@ -1392,7 +1399,7 @@ const openGuidedExample = async (
   return {
     guide,
     tree: page.getByRole('tree', { name: 'Discussion tree' }),
-    panel: page.getByRole('complementary', { name: 'Conversation' }),
+    panel: page.getByRole('region', { name: 'Conversation' }),
   }
 }
 
@@ -1411,17 +1418,23 @@ const guideTextOverflow = (page: Page) =>
   })
 
 /**
- * The guide's polite region: mounted, inside the Guide region and no other
+ * The guide's polite region: mounted, inside the guide strip and no other
  * labelled region, and under no ancestor that hides it (spec "A12a must
- * know": it stays outside any region a narrow layout hides).
+ * know": it stays outside any region a narrow layout hides). The strip is the
+ * `region` named "Guide" while it shows something, and unnamed while empty
+ * (A13 stage 2: no empty landmark), so it is found by its data hook; its name
+ * follows what it shows.
  */
 const expectGuideLiveRegion = async (page: Page) => {
   const live = page.getByRole('status', GUIDE_LIVE_REGION)
   await expect(live).toBeAttached()
   const placement = await live.evaluate((el) => {
     const labelledRegion = (from: Element | null) =>
-      from?.closest('section[aria-label], aside[aria-label], [role="region"], [role="tree"]') ?? null
-    const owner = labelledRegion(el.parentElement)
+      from?.closest('section[aria-label], aside[aria-label], nav[aria-label], [role="region"], [role="tree"]') ?? null
+    const strip = el.closest('section[data-guide]')
+    const nearest = labelledRegion(el.parentElement)
+    // No labelled region between the live region and the strip: the nearest is the strip itself, or none.
+    const owner = strip === null ? 'none' : nearest === null || nearest === strip ? 'guide strip' : 'another region'
     let hiddenBy: string | null = null
     for (let node = el.parentElement; node && hiddenBy === null; node = node.parentElement) {
       const style = getComputedStyle(node)
@@ -1435,14 +1448,24 @@ const expectGuideLiveRegion = async (page: Page) => {
         hiddenBy = `${node.tagName.toLowerCase()}[${node.getAttribute('aria-label') ?? ''}]`
       }
     }
+    const hasContent = strip !== null && (strip.textContent ?? '') !== (el.textContent ?? '')
     return {
-      owner: owner?.getAttribute('aria-label') ?? null,
-      outerRegion: labelledRegion(owner?.parentElement ?? null)?.getAttribute('aria-label') ?? null,
+      owner,
+      outerRegion: labelledRegion(strip?.parentElement ?? null)?.getAttribute('aria-label') ?? null,
       inMain: el.closest('main') !== null,
       hiddenBy,
+      named: strip?.getAttribute('aria-label') === 'Guide',
+      hasContent,
     }
   })
-  expect(placement).toEqual({ owner: 'Guide', outerRegion: null, inMain: true, hiddenBy: null })
+  expect(placement).toEqual({
+    owner: 'guide strip',
+    outerRegion: null,
+    inMain: true,
+    hiddenBy: null,
+    named: placement.hasContent,
+    hasContent: placement.hasContent,
+  })
 }
 
 /**
@@ -1663,7 +1686,7 @@ const openBranchWithTurn = async (
   await page.waitForLoadState('networkidle')
   // Region-aware (A12a): below lg the tree is its own region, reached first.
   await openNode(page, width, 'Pricing branch')
-  const panel = page.getByRole('complementary', { name: 'Conversation' })
+  const panel = page.getByRole('region', { name: 'Conversation' })
   await expect(panel.getByRole('group', { name: 'Branch provenance' })).toBeVisible()
   const composer = panel.getByRole('textbox', { name: 'Message' })
   const send = panel.getByRole('button', { name: 'Send', exact: true })
@@ -1723,13 +1746,14 @@ const contrastOf = (locator: ReturnType<Page['getByRole']>) =>
       return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
     }
     const [light, dark] = [luminance(text), luminance(background)].sort((x, y) => y - x)
-    return Math.round(((light + 0.05) / (dark + 0.05)) * 100) / 100
+    // Unrounded (review L7): 4.495:1 must not pass a 4.5:1 bar; the annotation rounds.
+    return (light + 0.05) / (dark + 0.05)
   })
 
 const expectContrast = async (locator: ReturnType<Page['getByRole']>, label: string) => {
   await expect(locator, `${label} is on screen`).toBeVisible()
   const ratio = await contrastOf(locator)
-  test.info().annotations.push({ type: 'contrast', description: `${label}: ${ratio}:1` })
+  test.info().annotations.push({ type: 'contrast', description: `${label}: ${Math.round(ratio * 100) / 100}:1` })
   expect(ratio, `${label} contrast (WCAG 1.4.3, 4.5:1)`).toBeGreaterThanOrEqual(4.5)
 }
 
@@ -1996,7 +2020,7 @@ test.describe('reflow contract (ADR-0004) — conversation (A11d)', () => {
     await page.waitForLoadState('networkidle')
     const tree = page.getByRole('tree', { name: 'Discussion tree' })
     await tree.getByRole('button', { name: `Open ${LONG_TOPIC}` }).click()
-    const panel = page.getByRole('complementary', { name: 'Conversation' })
+    const panel = page.getByRole('region', { name: 'Conversation' })
     await expect(panel.getByRole('group', { name: 'Branch provenance' })).toBeVisible()
     const header = panel.locator('header')
     const topic = header.getByRole('heading', { level: 2, name: LONG_TOPIC })
@@ -2148,8 +2172,11 @@ test.describe('reflow contract (ADR-0004) — guided first run (A09)', () => {
       for (const action of await actions.all()) {
         await expectTargetSize(action, `${await action.textContent()} at ${width}px`)
       }
-      // No workspace, no guide: the region and its live region are mounted and empty.
-      await expect(guideRegionOf(page).getByRole('button')).toHaveCount(0)
+      // No workspace, no guide: the strip and its live region are mounted and empty,
+      // and the empty strip is no landmark (A13 stage 2).
+      await expect(guideStripOf(page)).toBeAttached()
+      await expect(guideStripOf(page).getByRole('button')).toHaveCount(0)
+      await expect(guideRegionOf(page)).toHaveCount(0)
       await expect(page.getByRole('status', GUIDE_LIVE_REGION)).toHaveText('')
       await expectGuideLiveRegion(page)
 
@@ -2546,7 +2573,7 @@ test.describe('reflow harness self-check (ADR-0004) — these must be able to fa
     expect(
       (await shellRegionOverflow(page)).join(' '),
       'harness failed to detect a 1200px element inside the provenance bar at 390px',
-    ).toContain('aside[Conversation]')
+    ).toContain('section[Conversation]')
 
     await page.evaluate(() => document.getElementById('__seeded_open_node')?.remove())
     expect(await shellRegionOverflow(page)).toEqual([])
@@ -2569,7 +2596,7 @@ test.describe('reflow harness self-check (ADR-0004) — these must be able to fa
     expect(
       (await shellRegionOverflow(page)).join(' '),
       'harness failed to detect a 1200px element inside the composer at 390px',
-    ).toContain('aside[Conversation]')
+    ).toContain('section[Conversation]')
 
     await page.evaluate(() => document.getElementById('__seeded_composer')?.remove())
     expect(await shellRegionOverflow(page)).toEqual([])
@@ -2645,7 +2672,7 @@ test.describe('reflow harness self-check (ADR-0004) — these must be able to fa
     expect(
       (await shellRegionOverflow(page)).join(' '),
       'harness failed to detect a 1200px element inside the merge reason caption at 390px',
-    ).toContain('aside[Conversation]')
+    ).toContain('section[Conversation]')
 
     await page.evaluate(() => document.getElementById('__seeded_merge_caption')?.remove())
     expect(await shellRegionOverflow(page)).toEqual([])
@@ -2872,7 +2899,7 @@ test.describe('reflow harness self-check (ADR-0004) — these must be able to fa
     test(`a seeded element painted over Send is caught by the hit test at ${at}`, async ({ page }) => {
       await signInAt(page)
       await openNode(page, size.width, 'Pricing branch')
-      const send = page.getByRole('complementary', PANEL_LOCATOR).getByRole('button', { name: 'Send', exact: true })
+      const send = page.getByRole('region', PANEL_LOCATOR).getByRole('button', { name: 'Send', exact: true })
       await expect(send).toBeVisible()
       await send.evaluate((el) => {
         const box = el.getBoundingClientRect()
@@ -2990,3 +3017,231 @@ test.describe('identity assets (A08) — the favicon and social image resolve', 
     await expect(page.locator('meta[property="og:url"]')).toHaveAttribute('content', /^https?:\/\/[^/]+\/$/)
   })
 })
+
+/**
+ * A13 stage 2 (slice 6a; the browser audit's B-01, A11c L9 / A11b L7): the
+ * sidebar rows' captions — the summary and "Updated …" — clear 4.5:1 as
+ * rendered, on the active row's accent tint and on an inactive row, at 1440
+ * and 390. Measured per element with `contrastOf`, so the fix stays pinned in
+ * the required run whatever the owner decides about the browser audit.
+ */
+test.describe('contrast: sidebar row captions (A13 stage 2, A10b)', () => {
+  const OTHER = { id: 'e2e-w-other', title: 'Another workspace', summary: 'An inactive row’s summary' }
+  for (const width of [1440, 390]) {
+    test(`active and inactive row captions clear 4.5:1 at ${width}px`, async ({ page }) => {
+      const updatedAt = new Date().toISOString()
+      await mockAuthenticated(page, {
+        workspaces: POPULATED,
+        fixtures: {
+          ...TREE_FIXTURES,
+          workspacesList: () => [
+            { ...POPULATED[0], updatedAt },
+            { ...OTHER, updatedAt },
+          ],
+        },
+      })
+      await page.setViewportSize({ width, height: 900 })
+      await page.goto(PATHS.root)
+      await page.waitForLoadState('networkidle')
+
+      const sidebar = page.getByRole('navigation', { name: 'Workspace navigation' })
+      const active = sidebar.getByRole('button', { name: new RegExp(`^${POPULATED[0].title}`) })
+      const inactive = sidebar.getByRole('button', { name: new RegExp(`^${OTHER.title}`) })
+      await expect(active).toHaveAttribute('aria-current', 'true')
+      await expect(inactive).not.toHaveAttribute('aria-current', 'true')
+
+      await expectContrast(active.getByText(POPULATED[0].summary!, { exact: true }), `active row summary at ${width}px`)
+      await expectContrast(active.getByText('Updated today', { exact: true }), `active row updated at ${width}px`)
+      await expectContrast(inactive.getByText(OTHER.summary, { exact: true }), `inactive row summary at ${width}px`)
+      await expectContrast(inactive.getByText('Updated today', { exact: true }), `inactive row updated at ${width}px`)
+    })
+  }
+})
+
+/**
+ * A13 stage 2 (slice 6b; the browser audit's B-02 and B-03): the link colour
+ * (`text-link`, #007e97) clears 4.5:1 on white (4.74:1) but not on a tint — the
+ * public footer's and the landing hero's `bg-subtle` (4.36:1) and the
+ * session-expired notice's amber tint (4.26:1). Each link on a tint is measured
+ * as rendered, at 1440 and 390 (the hero link: B-05, the final flagged run).
+ */
+test.describe('contrast: links on a tinted background (A13 stage 2, A06 and A10)', () => {
+  for (const width of [1440, 390]) {
+    test(`the public footer's links clear 4.5:1 at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 })
+      await page.goto(PATHS.root)
+      await page.waitForLoadState('networkidle')
+      const footer = page.getByRole('contentinfo')
+      const links = await footer.getByRole('link').all()
+      expect(links.length, 'the footer has links to measure').toBeGreaterThan(3)
+      for (const link of links) {
+        await expectContrast(link, `footer link "${(await link.textContent())?.trim()}" at ${width}px`)
+      }
+    })
+
+    test(`the landing hero's "See how it works" link clears 4.5:1 at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 })
+      await page.goto(PATHS.root)
+      await page.waitForLoadState('networkidle')
+      const link = page.getByRole('main').getByRole('link', { name: 'See how it works', exact: true })
+      await expectContrast(link, `landing hero link at ${width}px`)
+    })
+
+    test(`the session-expired notice's sign-in link clears 4.5:1 at ${width}px`, async ({ page }) => {
+      await mockAuthenticated(page, { fixtures: { workspacesList: () => trpcError('Session ended', 'UNAUTHORIZED') } })
+      await page.setViewportSize({ width, height: 900 })
+      await page.goto(PATHS.root)
+      const notice = page.getByRole('status').filter({ hasText: 'Your session expired' })
+      await expect(notice).toBeVisible()
+      await expectContrast(notice.getByRole('link', { name: 'Sign in', exact: true }), `session notice link at ${width}px`)
+    })
+  }
+})
+
+/**
+ * A13 stage 2 (slice 6c; the browser audit's B-04, WCAG 1.4.1): a link inside a
+ * sentence is told from its text by more than colour. The terms page's contact
+ * link sits in `text-secondary` prose at 2.26:1 against it (axe's
+ * `link-in-text-block` needs 3:1), so it carries an underline at rest.
+ */
+test.describe('links in running text are underlined (A13 stage 2, A08b)', () => {
+  for (const width of [1440, 390]) {
+    test(`the terms page's contact link is underlined at rest at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 })
+      await page.goto(PATHS.terms)
+      await page.waitForLoadState('networkidle')
+      const link = page.getByRole('main').getByRole('link', { name: /GitHub issues/ })
+      await expect(link).toBeVisible()
+      const decoration = await link.evaluate((el) => getComputedStyle(el).textDecorationLine)
+      expect(decoration, `terms contact link at ${width}px`).toContain('underline')
+    })
+  }
+})
+
+/**
+ * A13 stage 2 (review M2; record B-06, B-07): keyboard focus never rests where
+ * a screen reader says nothing. The browser audit leaves two `aria-hidden-focus`
+ * classes, disposed as per-element false positives because of what Tab does:
+ * - B-06, the follow-up menu: `@floating-ui/react`'s focus guards are
+ *   `aria-hidden` and `tabindex=0` by design and pass focus on as it arrives.
+ *   The menu is not modal (A11d; its keyboard model is A11e's): Tab from its
+ *   last control closes it and lands on "Branch from this reply", Shift+Tab
+ *   from its first leaves it open and lands back in the panel. So each press is
+ *   checked until focus leaves the menu, and the first landing outside too.
+ * - B-07, the sidebar's Radix menus: while one is open, `hideOthers` hides the
+ *   shell, and the menu holds Tab and Shift+Tab, so focus stays in the menu.
+ * After every press, focus is on an element (never `body`), not a focus guard,
+ * and under no `aria-hidden` ancestor. Required, at 1440 and 390, so a library
+ * upgrade that breaks a guard's hand-off or the menu's hold fails here.
+ */
+type FocusRead = { label: string; body: boolean; guard: boolean; ariaHidden: boolean; inside: boolean }
+const readFocus = (page: Page, container: string) =>
+  page.evaluate((selector): FocusRead => {
+    const active = document.activeElement
+    const label = active
+      ? `${active.tagName.toLowerCase()} "${active.getAttribute('aria-label') ?? active.getAttribute('placeholder') ?? (active.textContent ?? '').trim().slice(0, 40)}"`
+      : 'nothing'
+    return {
+      label,
+      body: active === null || active === document.body,
+      guard: active?.matches('[data-floating-ui-focus-guard], [data-radix-focus-guard]') ?? false,
+      ariaHidden: active?.closest('[aria-hidden="true"]') != null,
+      inside: active?.closest(selector) != null,
+    }
+  }, container)
+const expectSpokenFocus = (read: FocusRead, label: string) => {
+  expect(read.body, `${label}: focus is on an element, not body (${read.label})`).toBe(false)
+  expect(read.guard, `${label}: focus does not rest on a focus guard (${read.label})`).toBe(false)
+  expect(read.ariaHidden, `${label}: focus is under no aria-hidden ancestor (${read.label})`).toBe(false)
+}
+
+test.describe('keyboard focus in open menus is never silent (A13 stage 2, review M2)', () => {
+  const PRESSES = { followup: 14, sidebar: 6 }
+  /** The follow-up menu's popup: the floating-ui portal around its close control. */
+  const FOLLOWUP = '[data-floating-ui-portal]'
+  const closeMenu = { name: 'Close selection menu' } as const
+
+  for (const width of [1440, 390]) {
+    for (const key of ['Tab', 'Shift+Tab'] as const) {
+      test(`follow-up menu (B-06), ${key} until focus leaves it, at ${width}px`, async ({ page }) => {
+        const { panel } = await openMergeableBranch(page, width)
+        await panel.getByRole('button', { name: 'Branch from this reply', exact: true }).click()
+        await expect(page.getByRole('button', closeMenu)).toBeVisible()
+        await expect(page.getByPlaceholder('Ask a follow-up question to explore this further…')).toBeFocused()
+        await expect(page.locator(`${FOLLOWUP} [data-floating-ui-focus-guard]`).first(), 'the guards are rendered').toBeAttached()
+
+        const trail: string[] = []
+        let left: FocusRead | null = null
+        for (let press = 1; press <= PRESSES.followup && !left; press += 1) {
+          await page.keyboard.press(key)
+          const read = await readFocus(page, FOLLOWUP)
+          trail.push(read.label)
+          expectSpokenFocus(read, `${key} ×${press} at ${width}px`)
+          if (!read.inside) left = read
+        }
+        test.info().annotations.push({ type: 'focus trail', description: `${key} at ${width}px: ${trail.join(' → ')}` })
+        expect(left, `${key} leaves the non-modal menu within ${PRESSES.followup} presses`).not.toBeNull()
+        if (key === 'Tab') {
+          // The end guard's hand-off: back to the control that opened the menu, which closes.
+          await expect(panel.getByRole('button', { name: 'Branch from this reply', exact: true })).toBeFocused()
+          await expect(page.getByRole('button', closeMenu)).toHaveCount(0)
+        } else {
+          // The start guard's hand-off: the previous control in the panel.
+          expect(await panel.evaluate((element) => element.contains(document.activeElement)), 'Shift+Tab lands in the panel').toBe(true)
+        }
+      })
+    }
+
+    test(`sidebar menus (B-07): Tab and Shift+Tab stay in the open menu at ${width}px`, async ({ page }) => {
+      await mockAuthenticated(page, { workspaces: POPULATED, fixtures: TREE_FIXTURES })
+      await page.setViewportSize({ width, height: 900 })
+      await page.goto(PATHS.root)
+      await page.waitForLoadState('networkidle')
+      const menus = [
+        { label: 'row actions menu', trigger: page.getByRole('button', { name: `Actions for ${POPULATED[0].title}`, exact: true }) },
+        { label: 'account menu', trigger: page.getByRole('button', { name: 'E2E reviewer, account menu' }) },
+      ]
+      for (const { label, trigger } of menus) {
+        await trigger.click()
+        await expect(page.getByRole('menu')).toBeVisible()
+        for (const key of ['Tab', 'Shift+Tab'] as const) {
+          for (let press = 1; press <= PRESSES.sidebar; press += 1) {
+            await page.keyboard.press(key)
+            const read = await readFocus(page, '[role="menu"]')
+            const at = `${label}, ${key} ×${press} at ${width}px`
+            expectSpokenFocus(read, at)
+            expect(read.inside, `${at}: focus stays in the menu (${read.label})`).toBe(true)
+            await expect(page.getByRole('menu'), `${at}: the menu stays open`).toBeVisible()
+          }
+        }
+        await page.keyboard.press('Escape')
+        await expect(page.getByRole('menu')).toHaveCount(0)
+      }
+    })
+  }
+})
+
+/**
+ * A13 stage 2 (slice 5): the opt-in browser audit can fail, and refuses the
+ * wrong axe. Registered only under `A13_BROWSER_AXE=1`, so the required run
+ * gains nothing that depends on the install layout (review M6; the owner's
+ * o-09: a measurement, not a gate). Not skipped: absent without the flag.
+ */
+if (BROWSER_AXE) {
+  test.describe('browser audit self-check (A13, opt-in) — these must be able to fail', () => {
+    test('a low-contrast paragraph is reported as color-contrast (serious)', async ({ page }) => {
+      await page.setContent(
+        '<!doctype html><html lang="en"><head><title>seeded</title></head><body><main><p style="color:#999;background:#fff">Seeded low-contrast text</p></main></body></html>',
+      )
+      const { violations } = await auditPage(page)
+      const contrast = violations.find((violation) => violation.id === 'color-contrast')
+      expect(contrast, 'the audit must report the seeded #999 on #fff (2.85:1)').toBeDefined()
+      expect(contrast!.nodes.map((node) => node.target)).toContain('p')
+    })
+
+    test(`the resolver refuses the project root's hoisted axe-core; jest-axe's is ${AXE_VERSION}`, async () => {
+      expect(resolveAxeScript()).toMatch(/axe\.min\.js$/)
+      expect(() => resolveAxeScript(process.cwd())).toThrow(/the audit needs jest-axe's 4\.12\.1/)
+    })
+  })
+}

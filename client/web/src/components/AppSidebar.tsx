@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useAppDispatch, useAppSelector } from '../store/hooks'
 import { WorkspaceItemActions } from './WorkspaceItemActions'
 import { CreateWorkspacePopover } from './CreateWorkspacePopover'
@@ -29,6 +29,7 @@ import { updatedLabel } from '../lib/updatedLabel'
 import { zIndex } from '../theme/zIndex'
 import { REGION_HIDDEN_CLASS, useIsNarrow, useRegionVisibility } from './shell/useRegionVisibility'
 import { isFocusStranded, useRegionMove } from './shell/useRegionMove'
+import { isFocusLost } from './shell/focusTargets'
 
 /**
  * The signed-in navigation frame (A10): identity, the workspace list with a
@@ -61,12 +62,22 @@ export const AppSidebar = () => {
     onError: () => setWorkspaceActionError('Couldn’t rename the workspace. Its name is unchanged — try again.'),
   })
 
+  // A13 stage 2, 7b: a confirmed delete unmounts the row whose control had focus
+  // (the dialog hands it back to the row's menu button or the row), so focus would
+  // fall to `body` when the refreshed list lands. It goes to the nearest meaningful
+  // surviving control (ticket Error Handling): the next row, else the previous
+  // one, else the create control (as A12a §7 does for an empty list).
+  const deleteFocusRef = useRef<{ id: string; next: string | null; previous: string | null } | null>(null)
+
   const deleteWorkspaceMutation = trpc.workspaceDelete.useMutation({
     onMutate: () => setWorkspaceActionError(null),
     onSuccess: async () => {
       await invalidateWorkspaceList()
     },
-    onError: () => setWorkspaceActionError('Couldn’t delete the workspace. It is still here — try again.'),
+    onError: () => {
+      deleteFocusRef.current = null
+      setWorkspaceActionError('Couldn’t delete the workspace. It is still here — try again.')
+    },
   })
 
   const isCollapsed = useAppSelector(selectSidebarCollapsed)
@@ -93,6 +104,12 @@ export const AppSidebar = () => {
   }
 
   const handleDelete = (workspaceId: string) => {
+    const index = workspaces.findIndex((workspace) => workspace.id === workspaceId)
+    deleteFocusRef.current = {
+      id: workspaceId,
+      next: workspaces[index + 1]?.id ?? null,
+      previous: index > 0 ? workspaces[index - 1].id : null,
+    }
     deleteWorkspaceMutation.mutate({ id: workspaceId })
   }
 
@@ -126,12 +143,35 @@ export const AppSidebar = () => {
     Array.from(rows).find((row) => row.dataset.workspaceId === id)?.querySelector<HTMLElement>('button')?.focus()
   }, [renamingId])
 
+  // A13 stage 2, 7b: see `deleteFocusRef`. Runs once the deleted row has left the
+  // list, in the commit that removed it, and only if focus went with it.
+  useLayoutEffect(() => {
+    const deleted = deleteFocusRef.current
+    if (deleted === null || workspaces.some((workspace) => workspace.id === deleted.id)) return
+    deleteFocusRef.current = null
+    if (!isFocusLost()) return
+    const rowButton = (id: string | null) =>
+      id === null
+        ? undefined
+        : Array.from(listRef.current?.querySelectorAll<HTMLElement>('li[data-workspace-id]') ?? [])
+            .find((row) => row.dataset.workspaceId === id)
+            ?.querySelector<HTMLElement>('button')
+    const target =
+      rowButton(deleted.next) ??
+      rowButton(deleted.previous) ??
+      asideRef.current?.querySelector<HTMLElement>('button[aria-label="Create workspace"]')
+    target?.focus()
+  }, [workspaces])
+
   const ExpandIcon = PANEL_TOGGLE_ICONS.left.open
   const CollapseIcon = PANEL_TOGGLE_ICONS.left.close
 
   return (
     <>
-      <aside
+      {/* A13 stage 2 (A-T3e §4): the sidebar is the shell's one navigation
+          landmark, not a complementary pane; the list inside it is a plain
+          group, so the landmark list reads one informative entry. */}
+      <nav
         ref={asideRef}
         aria-label="Workspace navigation"
         {...regionProps}
@@ -196,7 +236,7 @@ export const AppSidebar = () => {
               full-width primary button; each row is a one-line title over the
               summary (up to two lines) and when it was last updated, and the
               current row — overflow menu included — sits on a light accent tint. */}
-          <nav aria-label="Workspaces" className="flex min-h-0 flex-1 flex-col">
+          <div className="flex min-h-0 flex-1 flex-col">
             <div className="px-3 pt-3">
               <CreateWorkspacePopover />
             </div>
@@ -256,6 +296,10 @@ export const AppSidebar = () => {
                       const isActive = workspace.id === activeWorkspaceId
                       const summary = workspace.summary?.trim() || null
                       const updated = workspace.updatedAt ? updatedLabel(workspace.updatedAt) : null
+                      // A13 (browser audit B-01): muted (#666f73) is 4.22:1 on the active row's
+                      // accent tint, under 4.5:1; secondary is 8.81:1 there. Muted stays on the
+                      // other rows (5.14:1 on white).
+                      const captionTone = isActive ? 'text-text-secondary' : 'text-text-muted'
                       const isRenaming = renamingId === workspace.id
 
                       return (
@@ -293,10 +337,10 @@ export const AppSidebar = () => {
                               >
                                 <span className="truncate">{workspace.title}</span>
                                 {summary ? (
-                                  <span className="line-clamp-2 text-caption font-normal text-text-muted">{summary}</span>
+                                  <span className={cn('line-clamp-2 text-caption font-normal', captionTone)}>{summary}</span>
                                 ) : null}
                                 {updated ? (
-                                  <span className="text-caption font-normal text-text-muted">{updated}</span>
+                                  <span className={cn('text-caption font-normal', captionTone)}>{updated}</span>
                                 ) : null}
                               </button>
                             </WorkspaceItemActions>
@@ -311,7 +355,7 @@ export const AppSidebar = () => {
                 <WorkspaceOutline />
               </TabsContent>
             </Tabs>
-          </nav>
+          </div>
 
           <div className="border-t border-border-default px-3 py-3">
             <AccountMenu variant="row" detail={<CreditBalanceIndicator />} />
@@ -324,7 +368,7 @@ export const AppSidebar = () => {
             ) : null}
           </div>
         </div>
-      </aside>
+      </nav>
     </>
   )
 }

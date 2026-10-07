@@ -1156,10 +1156,12 @@ export const NodeConversationPanel = ({
   }, [compact.overflows])
 
   return (
-    <aside
+    // A13 stage 2 (A-T3e §4): a named region, not a complementary pane.
+    <section
       ref={panelRef}
       tabIndex={-1}
       aria-label="Conversation"
+      data-conversation-panel=""
       data-compact={compact.overflows || undefined}
       className={`relative flex h-full min-h-0 shrink-0 flex-col bg-bg-default focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus ${compact.overflows ? 'overflow-y-auto *:flex-none' : 'overflow-hidden'} ${isNarrow ? 'w-full' : 'border-l border-border-default'}`}
       style={
@@ -1308,6 +1310,6 @@ export const NodeConversationPanel = ({
       <div role="alert" aria-label="Merge alerts" className="sr-only">
         {mergeAnnouncements.assertive}
       </div>
-    </aside>
+    </section>
   )
 }

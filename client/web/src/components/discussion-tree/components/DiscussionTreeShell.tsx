@@ -26,7 +26,10 @@ export const DiscussionTreeShell = ({ workspaceTitle, isNarrow, children }: Disc
         // fills the screen: a short viewport must not push content out of it.
         isNarrow ? 'min-h-0' : 'min-h-96 lg:min-h-0',
       )}
-      aria-label="Discussion tree view"
+      // Unnamed, so not a landmark (A13 review M1): it holds the conversation
+      // panel too, and the tree region inside it is the named one. Found by
+      // this data hook for layout checks.
+      data-tree-view=""
     >
       {/* At narrow the region bar shows the workspace name as the page's `h1`. */}
       {isNarrow ? null : <h1 className="sr-only">{workspaceTitle}</h1>}

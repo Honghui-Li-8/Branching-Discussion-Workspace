@@ -57,6 +57,10 @@ const FooterGroup = ({ label, children }: { label: string; children: ReactNode }
 }
 
 const headerLinkClasses = 'text-gray-200 hover:text-text-inverse focus-visible:ring-accent-wash'
+// A13 (browser audit B-02): the link colour (#007e97) is 4.36:1 on the footer's
+// `bg-subtle`, under 4.5:1. One step darker in the accent ramp is 5.82:1 there;
+// hover goes darker again rather than back to the failing colour.
+const footerLinkClasses = 'text-accent-active hover:text-accent-strong'
 
 const AuthCta = ({ className }: { className?: string }) => {
   const authStatus = useAppSelector(selectAuthStatus)
@@ -198,12 +202,12 @@ export const PublicShell = ({ children }: { children: ReactNode }) => {
                     section link would misname what it contains (A-T3e). */}
                 {showSections ? (
                   <FooterGroup label="Sections">
-                    <SectionLinks sections={SECTIONS} />
+                    <SectionLinks sections={SECTIONS} className={footerLinkClasses} />
                   </FooterGroup>
                 ) : null}
                 <FooterGroup label="Project">
                   <li>
-                    <Link href={REPOSITORY_URL} target="_blank" className="inline-block py-2">
+                    <Link href={REPOSITORY_URL} target="_blank" className={cn('inline-block py-2', footerLinkClasses)}>
                       GitHub
                     </Link>
                   </li>
@@ -212,7 +216,7 @@ export const PublicShell = ({ children }: { children: ReactNode }) => {
                 <FooterGroup label="Legal">
                   {LEGAL_PAGES.map((page) => (
                     <li key={page.path}>
-                      <Link to={page.path} className="inline-block py-2">
+                      <Link to={page.path} className={cn('inline-block py-2', footerLinkClasses)}>
                         {page.label}
                       </Link>
                     </li>
@@ -226,7 +230,7 @@ export const PublicShell = ({ children }: { children: ReactNode }) => {
                 Trellis — a branching discussion workspace
               </p>
               <p className="m-0 text-text-muted">
-                <Link href={CONTACT_URL} target="_blank">
+                <Link href={CONTACT_URL} target="_blank" className={footerLinkClasses}>
                   Contact via GitHub
                 </Link>
               </p>

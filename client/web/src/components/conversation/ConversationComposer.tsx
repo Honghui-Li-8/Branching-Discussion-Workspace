@@ -81,11 +81,13 @@ export const ConversationComposer = ({
       </div>
       {/* Not shown while the follow-up menu is open: its own "Type a
           follow-up first." sits just above, and the menu is where the user is
-          (review F13). Still Send's description. */}
+          (review F13). Still Send's description. Keyed to the panel's
+          `data-conversation-panel`, not its element (A13 stage 2 made it a
+          section). */}
       {showsReason ? (
         <p
           id={reasonId}
-          className="m-0 mt-1 text-right text-caption text-text-muted [aside:has([data-followup-menu])_&]:hidden"
+          className="m-0 mt-1 text-right text-caption text-text-muted [[data-conversation-panel]:has([data-followup-menu])_&]:hidden"
         >
           {reason}
         </p>

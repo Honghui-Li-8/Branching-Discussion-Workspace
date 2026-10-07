@@ -57,7 +57,7 @@ beforeAll(() => {
 })
 
 const main = () => screen.getByRole('main', { name: 'Workspace' })
-const sidebar = () => screen.getByRole('complementary', { name: 'Workspace navigation' })
+const sidebar = () => screen.getByRole('navigation', { name: 'Workspace navigation' })
 
 const renderShell = (backend: ReturnType<typeof createGuidanceBackend>) =>
   renderWithProviders(<WorkspaceLayout />, {

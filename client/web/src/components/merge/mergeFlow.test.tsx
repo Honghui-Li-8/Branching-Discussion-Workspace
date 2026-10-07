@@ -85,7 +85,7 @@ const branchCard = () => within(treeRegion()).getByRole('treeitem', { name: BRAN
 /** The branch's treeitem once its description (the status the tree shows) reads `status`. */
 const findBranchWithStatus = (status: string) =>
   within(treeRegion()).findByRole('treeitem', { name: BRANCH_TITLE, description: status })
-const panel = () => screen.getByRole('complementary', { name: 'Conversation' })
+const panel = () => screen.getByRole('region', { name: 'Conversation' })
 const callsTo = (calls: string[], procedure: string) => calls.filter((call) => call === procedure).length
 /** The pending proposal card: a group the panel focuses when a proposal is ready (S8). */
 const proposalCard = () => within(panel()).queryByRole('group', { name: 'Merge proposal' })
@@ -1044,7 +1044,7 @@ describe('merge-loop seam (A11c)', () => {
     const ARRIVAL = 'Just brought back'
     const workspaceRegion = () => screen.getByRole('status', { name: 'Workspace updates' })
     const treeItem = (title: string) => within(treeRegion()).getByRole('treeitem', { name: title })
-    const conversationPanels = () => screen.queryAllByRole('complementary', { name: 'Conversation' })
+    const conversationPanels = () => screen.queryAllByRole('region', { name: 'Conversation' })
     const scrollIntoView = () => Element.prototype.scrollIntoView as jest.Mock
     /** Lets every animation frame already asked for run: the panel's re-pin, then the arrival scroll. */
     const flushFrames = () =>
