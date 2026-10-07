@@ -259,6 +259,10 @@ export const AppSidebar = () => {
                       const isActive = workspace.id === activeWorkspaceId
                       const summary = workspace.summary?.trim() || null
                       const updated = workspace.updatedAt ? updatedLabel(workspace.updatedAt) : null
+                      // A13 (browser audit B-01): muted (#666f73) is 4.22:1 on the active row's
+                      // accent tint, under 4.5:1; secondary is 8.81:1 there. Muted stays on the
+                      // other rows (5.14:1 on white).
+                      const captionTone = isActive ? 'text-text-secondary' : 'text-text-muted'
                       const isRenaming = renamingId === workspace.id
 
                       return (
@@ -296,10 +300,10 @@ export const AppSidebar = () => {
                               >
                                 <span className="truncate">{workspace.title}</span>
                                 {summary ? (
-                                  <span className="line-clamp-2 text-caption font-normal text-text-muted">{summary}</span>
+                                  <span className={cn('line-clamp-2 text-caption font-normal', captionTone)}>{summary}</span>
                                 ) : null}
                                 {updated ? (
-                                  <span className="text-caption font-normal text-text-muted">{updated}</span>
+                                  <span className={cn('text-caption font-normal', captionTone)}>{updated}</span>
                                 ) : null}
                               </button>
                             </WorkspaceItemActions>

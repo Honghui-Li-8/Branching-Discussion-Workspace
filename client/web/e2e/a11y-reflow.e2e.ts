@@ -3019,6 +3019,106 @@ test.describe('identity assets (A08) — the favicon and social image resolve', 
 })
 
 /**
+ * A13 stage 2 (slice 6a; the browser audit's B-01, A11c L9 / A11b L7): the
+ * sidebar rows' captions — the summary and "Updated …" — clear 4.5:1 as
+ * rendered, on the active row's accent tint and on an inactive row, at 1440
+ * and 390. Measured per element with `contrastOf`, so the fix stays pinned in
+ * the required run whatever the owner decides about the browser audit.
+ */
+test.describe('contrast: sidebar row captions (A13 stage 2, A10b)', () => {
+  const OTHER = { id: 'e2e-w-other', title: 'Another workspace', summary: 'An inactive row’s summary' }
+  for (const width of [1440, 390]) {
+    test(`active and inactive row captions clear 4.5:1 at ${width}px`, async ({ page }) => {
+      const updatedAt = new Date().toISOString()
+      await mockAuthenticated(page, {
+        workspaces: POPULATED,
+        fixtures: {
+          ...TREE_FIXTURES,
+          workspacesList: () => [
+            { ...POPULATED[0], updatedAt },
+            { ...OTHER, updatedAt },
+          ],
+        },
+      })
+      await page.setViewportSize({ width, height: 900 })
+      await page.goto(PATHS.root)
+      await page.waitForLoadState('networkidle')
+
+      const sidebar = page.getByRole('navigation', { name: 'Workspace navigation' })
+      const active = sidebar.getByRole('button', { name: new RegExp(`^${POPULATED[0].title}`) })
+      const inactive = sidebar.getByRole('button', { name: new RegExp(`^${OTHER.title}`) })
+      await expect(active).toHaveAttribute('aria-current', 'true')
+      await expect(inactive).not.toHaveAttribute('aria-current', 'true')
+
+      await expectContrast(active.getByText(POPULATED[0].summary!, { exact: true }), `active row summary at ${width}px`)
+      await expectContrast(active.getByText('Updated today', { exact: true }), `active row updated at ${width}px`)
+      await expectContrast(inactive.getByText(OTHER.summary, { exact: true }), `inactive row summary at ${width}px`)
+      await expectContrast(inactive.getByText('Updated today', { exact: true }), `inactive row updated at ${width}px`)
+    })
+  }
+})
+
+/**
+ * A13 stage 2 (slice 6b; the browser audit's B-02 and B-03): the link colour
+ * (`text-link`, #007e97) clears 4.5:1 on white (4.74:1) but not on a tint — the
+ * public footer's and the landing hero's `bg-subtle` (4.36:1) and the
+ * session-expired notice's amber tint (4.26:1). Each link on a tint is measured
+ * as rendered, at 1440 and 390 (the hero link: B-05, the final flagged run).
+ */
+test.describe('contrast: links on a tinted background (A13 stage 2, A06 and A10)', () => {
+  for (const width of [1440, 390]) {
+    test(`the public footer's links clear 4.5:1 at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 })
+      await page.goto(PATHS.root)
+      await page.waitForLoadState('networkidle')
+      const footer = page.getByRole('contentinfo')
+      const links = await footer.getByRole('link').all()
+      expect(links.length, 'the footer has links to measure').toBeGreaterThan(3)
+      for (const link of links) {
+        await expectContrast(link, `footer link "${(await link.textContent())?.trim()}" at ${width}px`)
+      }
+    })
+
+    test(`the landing hero's "See how it works" link clears 4.5:1 at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 })
+      await page.goto(PATHS.root)
+      await page.waitForLoadState('networkidle')
+      const link = page.getByRole('main').getByRole('link', { name: 'See how it works', exact: true })
+      await expectContrast(link, `landing hero link at ${width}px`)
+    })
+
+    test(`the session-expired notice's sign-in link clears 4.5:1 at ${width}px`, async ({ page }) => {
+      await mockAuthenticated(page, { fixtures: { workspacesList: () => trpcError('Session ended', 'UNAUTHORIZED') } })
+      await page.setViewportSize({ width, height: 900 })
+      await page.goto(PATHS.root)
+      const notice = page.getByRole('status').filter({ hasText: 'Your session expired' })
+      await expect(notice).toBeVisible()
+      await expectContrast(notice.getByRole('link', { name: 'Sign in', exact: true }), `session notice link at ${width}px`)
+    })
+  }
+})
+
+/**
+ * A13 stage 2 (slice 6c; the browser audit's B-04, WCAG 1.4.1): a link inside a
+ * sentence is told from its text by more than colour. The terms page's contact
+ * link sits in `text-secondary` prose at 2.26:1 against it (axe's
+ * `link-in-text-block` needs 3:1), so it carries an underline at rest.
+ */
+test.describe('links in running text are underlined (A13 stage 2, A08b)', () => {
+  for (const width of [1440, 390]) {
+    test(`the terms page's contact link is underlined at rest at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 })
+      await page.goto(PATHS.terms)
+      await page.waitForLoadState('networkidle')
+      const link = page.getByRole('main').getByRole('link', { name: /GitHub issues/ })
+      await expect(link).toBeVisible()
+      const decoration = await link.evaluate((el) => getComputedStyle(el).textDecorationLine)
+      expect(decoration, `terms contact link at ${width}px`).toContain('underline')
+    })
+  }
+})
+
+/**
  * A13 stage 2 (slice 5): the opt-in browser audit can fail, and refuses the
  * wrong axe. Registered only under `A13_BROWSER_AXE=1`, so the required run
  * gains nothing that depends on the install layout (review M6; the owner's

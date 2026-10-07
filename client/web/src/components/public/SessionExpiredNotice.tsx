@@ -23,7 +23,11 @@ export const SessionExpiredNotice = () => {
         <div className="flex items-start gap-3 py-3">
           <p role="status" className="m-0 flex-1 text-label">
             Your session expired, so you’ve been signed out.{' '}
-            <SignInLink underline="always">Sign in</SignInLink> to pick up where you left off.
+            {/* A13 (browser audit B-03): the link colour is 4.26:1 on the amber
+                tint; one step darker is 5.68:1. */}
+            <SignInLink underline="always" className="text-accent-active hover:text-accent-strong">
+              Sign in
+            </SignInLink> to pick up where you left off.
           </p>
           <button
             type="button"
