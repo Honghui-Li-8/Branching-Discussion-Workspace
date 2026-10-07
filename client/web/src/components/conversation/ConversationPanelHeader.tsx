@@ -1,7 +1,7 @@
 import { type Ref, useId } from 'react'
 import { Button } from '../ui/button'
 import { FULLSCREEN_TOGGLE_ICONS, ICONS } from '../../lib/icons'
-import type { MergeControl, MergeFlow } from '../merge/mergeFlowState'
+import { mergeControlProps, type MergeFlow } from '../merge/mergeFlowState'
 
 type ConversationPanelHeaderProps = {
   topic: string
@@ -19,18 +19,9 @@ type ConversationPanelHeaderProps = {
 
 const NO_MERGE_FLOW: Pick<MergeFlow, 'merge' | 'cancel'> = { merge: { state: 'absent' }, cancel: { state: 'absent' } }
 
-/**
- * A11c: merge controls never use native `disabled`, which drops focus. A
- * disabled or busy control stays focusable with `aria-disabled`, links its
- * visible reason as its description, and ignores activation.
- */
-const mergeControlProps = (control: MergeControl, reasonId: string, onActivate?: () => void) => ({
-  'aria-disabled': control.state === 'disabled' || control.state === 'busy' || undefined,
-  'aria-busy': control.state === 'busy' || undefined,
-  'aria-describedby': control.state === 'disabled' ? reasonId : undefined,
-  onClick: control.state === 'enabled' ? onActivate : undefined,
-})
-
+// A11c: merge controls never use native `disabled`, which drops focus. A
+// disabled or busy control stays focusable with `aria-disabled`, links its
+// visible reason as its description, and ignores activation (`mergeControlProps`).
 const MERGE_CONTROL_STATE_CLASS = 'aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-busy:cursor-wait'
 
 export const ConversationPanelHeader = ({
@@ -118,12 +109,12 @@ export const ConversationPanelHeader = ({
           </Button>
         </div>
       </div>
-      {merge.state === 'disabled' ? (
+      {merge.state === 'disabled' && merge.reason ? (
         <p id={mergeReasonId} className="m-0 mt-1 text-right text-caption text-text-muted">
           {merge.reason}
         </p>
       ) : null}
-      {cancel.state === 'disabled' ? (
+      {cancel.state === 'disabled' && cancel.reason ? (
         <p id={cancelReasonId} className="m-0 mt-1 text-right text-caption text-text-muted">
           {cancel.reason}
         </p>

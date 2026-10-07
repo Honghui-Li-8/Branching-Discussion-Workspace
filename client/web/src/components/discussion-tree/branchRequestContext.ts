@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, type RefObject } from 'react'
+import type { MergeArrival, MergeResumeRequest, MergeResumeResult } from './hooks/useDiscussionTreeUiState'
 
 /**
  * A11a — signals between the open conversation panel and the tree's UI-state
@@ -16,6 +17,11 @@ import { createContext, useContext, useEffect, type RefObject } from 'react'
  * so a keyboard user lands in the new conversation instead of on `<body>`. It
  * is one-shot and names its node: opens from the tree or the Outline never set
  * it, and any open of another node drops it.
+ *
+ * A11b — resume after an approved merge: the panel asks the tree to open the
+ * parent (`resumeAfterMerge`), the parent's panel reads which merge event to
+ * mark (`mergeArrival`), and the arrival is announced from a region the tree
+ * view renders outside every panel (`announceInTree`), so it survives the swap.
  */
 export type BranchRequestSignals = {
   /**
@@ -31,18 +37,28 @@ export type BranchRequestSignals = {
   panelFocusRequestNodeId: string | null
   /** The panel took focus: the request is spent. */
   panelFocusRequestConsumed: () => void
+  /** Approve succeeded: open the parent, unless the user already left the branch or the parent is not in the tree. */
+  resumeAfterMerge: (request: MergeResumeRequest) => MergeResumeResult
+  /** The merge just brought back into the open parent, or null. */
+  mergeArrival: MergeArrival | null
+  /** Writes `text` into the tree-level polite region. */
+  announceInTree: (text: string) => void
 }
 
 const noop = () => {}
 
 // No-ops by default, so a conversation rendered outside the tree (the e2e
 // harnesses) branches exactly as before, marks nothing and moves no focus.
+// Outside the tree there is no parent to open, so resume never moves.
 export const BranchRequestContext = createContext<BranchRequestSignals>({
   branchRequestStarted: () => null,
   branchRequestFailed: noop,
   requestPanelFocus: noop,
   panelFocusRequestNodeId: null,
   panelFocusRequestConsumed: noop,
+  resumeAfterMerge: () => 'no-parent',
+  mergeArrival: null,
+  announceInTree: noop,
 })
 
 export const useBranchRequest = (): BranchRequestSignals => useContext(BranchRequestContext)

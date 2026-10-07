@@ -40,6 +40,12 @@ export type MergeBackend = {
   hold: (procedure: string) => HeldResponse
   /** Makes the next call to `procedure` fail with `message`, changing nothing. */
   failNext: (procedure: string, message: string) => void
+  /**
+   * Adds a pending proposal behind the client's back, as another tab or a
+   * half-failed initiate would; any pending one is superseded first. Returns
+   * the new proposal's message id.
+   */
+  propose: (nodeId: string, conclusion: string) => string
 }
 
 export const ROOT_ID = 'mf-root'
@@ -175,6 +181,83 @@ export const MERGED_BRANCH: MergeFixture = {
       }),
     ],
   },
+}
+
+export const INHERITED_PENDING_TEXT = 'Lead with annual plans for teams.'
+export const INHERITED_APPROVED_TEXT = 'Monthly plans stay as the entry point.'
+
+const proposalRow = (n: number, nodeId: string, conclusion: string, mergeStatus: 'pending' | 'approved') =>
+  message({
+    n,
+    nodeId,
+    role: 'assistant',
+    content: conclusion,
+    metadata: {
+      eventType: STRUCTURAL_MESSAGE_TYPES.mergeProposal,
+      proposalId: `proposal-${n}`,
+      proposedConclusion: conclusion,
+      mergeStatus,
+      revisionRound: 1,
+    },
+  })
+
+/**
+ * `APP_BRANCH` whose parent's history, up to the reply the branch came from,
+ * holds proposal messages: one pending, one approved. The branch inherits
+ * them (S19). The arrangement is a fixture's, not a server path: it isolates
+ * how an inherited proposal renders.
+ */
+export const INHERITED_PROPOSAL_BRANCH: MergeFixture = {
+  nodes: branchNodes('open'),
+  messagesByNode: {
+    [ROOT_ID]: [
+      ROOT_MESSAGES[0],
+      proposalRow(7, ROOT_ID, INHERITED_APPROVED_TEXT, 'approved'),
+      proposalRow(8, ROOT_ID, INHERITED_PENDING_TEXT, 'pending'),
+      ROOT_MESSAGES[1],
+    ],
+    [BRANCH_ID]: [BRANCH_EVENT, BRANCH_REPLY],
+  },
+}
+
+export const SUB_BRANCH_ID = 'mf-sub-branch'
+export const SUB_BRANCH_TITLE = 'Team seats'
+export const SUB_BRANCH_REPLY_TEXT = 'Teams buy seats in blocks of five, so annual seat packs fit how they plan.'
+
+/** A mergeable branch of the branch, made in the app from the branch's reply. */
+const SUB_BRANCH_MESSAGES: MessageRow[] = [
+  message({
+    n: 20,
+    nodeId: SUB_BRANCH_ID,
+    role: 'user',
+    content: `Branched from: ${BRANCH_REPLY_TEXT}`,
+    metadata: {
+      eventType: STRUCTURAL_MESSAGE_TYPES.branchEvent,
+      sourceNodeId: BRANCH_ID,
+      sourceMessageId: BRANCH_REPLY.id,
+      sourceContext: BRANCH_REPLY_TEXT,
+      branchNodeId: SUB_BRANCH_ID,
+    },
+  }),
+  message({ n: 21, nodeId: SUB_BRANCH_ID, role: 'assistant', content: SUB_BRANCH_REPLY_TEXT, turnId: 'turn-sub' }),
+]
+
+const subBranchNode = nodeRow({ id: SUB_BRANCH_ID, parent: BRANCH_ID, depth: 2, title: SUB_BRANCH_TITLE, at: 2 })
+
+/** `APP_BRANCH` with a mergeable branch of its own under the Open branch: approving it resumes into the branch. */
+export const NESTED_BRANCH: MergeFixture = {
+  nodes: [...APP_BRANCH.nodes, subBranchNode],
+  messagesByNode: { ...APP_BRANCH.messagesByNode, [SUB_BRANCH_ID]: SUB_BRANCH_MESSAGES },
+}
+
+/**
+ * `MERGED_BRANCH` with a mergeable branch made from the merged branch's reply,
+ * which is allowed today (spec, open question 3): approving it brings the
+ * conclusion into a read-only parent (review M4).
+ */
+export const MERGED_PARENT_BRANCH: MergeFixture = {
+  nodes: [...MERGED_BRANCH.nodes, subBranchNode],
+  messagesByNode: { ...MERGED_BRANCH.messagesByNode, [SUB_BRANCH_ID]: SUB_BRANCH_MESSAGES },
 }
 
 /** The server's error messages, which the client classifies. */
@@ -352,6 +435,11 @@ export const createMergeBackend = (fixture: MergeFixture): MergeBackend => {
     },
     failNext: (procedure, message) => {
       failures.set(procedure, [...(failures.get(procedure) ?? []), message])
+    },
+    propose: (nodeId, conclusion) => {
+      const current = pendingProposal(nodeId)
+      if (current?.metadata) current.metadata.mergeStatus = 'superseded'
+      return appendProposal(nodeId, conclusion, (current?.metadata?.revisionRound ?? 0) + 1).id
     },
   }
 }

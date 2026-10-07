@@ -24,16 +24,18 @@ import {
   MERGE_FLOW_TEXT,
   MERGE_OUTCOME_TEXT,
   deriveMergeFlow,
+  isMergedOutcome,
   mergeProposalCardId,
   type MergeInFlight,
   type MergeOutcome,
 } from './merge/mergeFlowState'
+import { MergeReviewContext, type MergeReview } from './merge/mergeReviewContext'
 import { ConversationComposer } from './conversation/ConversationComposer'
 import { CHAT_INPUT_MAX_HEIGHT, CHAT_INPUT_MIN_HEIGHT, CHAT_MODELS } from './conversation/conversationComposerConstants'
 import { ConversationMessageList } from './conversation/ConversationMessageList'
 import { ConversationPanelHeader } from './conversation/ConversationPanelHeader'
 import { BranchProvenanceBar } from './conversation/BranchProvenanceBar'
-import { usePanelFocusRequest } from './discussion-tree/branchRequestContext'
+import { useBranchRequest, usePanelFocusRequest } from './discussion-tree/branchRequestContext'
 
 const RESIZE_KEY_STEP = 24
 
@@ -57,12 +59,22 @@ type NodeConversationPanelProps = {
 }
 
 /** Outcomes the status line keeps until the next merge action starts. */
-type MergeFailure = Extract<MergeOutcome, 'generation_failed' | 'cancel_failed' | 'already_merged'>
+type MergeFailure = Extract<
+  MergeOutcome,
+  'generation_failed' | 'cancel_failed' | 'already_merged' | 'proposal_changed' | 'parent_missing'
+>
 /** Outcomes the status line shows for a few seconds. */
 type MergeCompletion = Extract<MergeOutcome, 'proposal_ready' | 'cancelled'>
 type MergeAnnouncements = { polite: string; assertive: string }
 
 const MERGE_COMPLETION_VISIBLE_MS = 4000
+/**
+ * How long a settled merge action waits for its focus target to render. The
+ * target's data is already fetched when the wait starts, so it normally
+ * renders at once; one that never does (a failed refetch) must not pull
+ * focus later, from wherever the user is by then (A11c review L4).
+ */
+const MERGE_FOCUS_WAIT_MS = 3000
 
 const formatStatusElapsed = (elapsedSeconds: number): string => {
   if (elapsedSeconds < 60) {
@@ -181,10 +193,6 @@ export const NodeConversationPanel = ({
     ])
   }, [utils.messagesByNode.invalidate, utils.nodesByWorkspace.invalidate, node.id, activeWorkspace])
 
-  const onNodeIsMerged = useCallback(async () => {
-    await invalidateAfterMergeAction()
-  }, [invalidateAfterMergeAction])
-
   // Declared ahead of the callbacks and mutation handlers that capture them, so the
   // React Compiler lint can see they are refs before a hook closes over them.
   const mergeCompletionTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -197,8 +205,17 @@ export const NodeConversationPanel = ({
   // unmounts. An action that settles then refreshes data only: it moves no
   // focus and announces nothing.
   const isMountedRef = useRef(false)
-  /** Finds the element a settled merge action moves focus to; tried on each render until it exists. */
-  const pendingMergeFocusRef = useRef<(() => HTMLElement | null) | null>(null)
+  /**
+   * Whether the user is still in this panel, so a settled merge action may
+   * move focus, show its outcome or resume into the parent (review M3). The
+   * one "user left" test: today, the panel is still mounted.
+   */
+  const isUserPresent = useCallback(() => isMountedRef.current, [])
+  // The panel is keyed per node (`DiscussionTreeView`), so another node gets a
+  // fresh panel: nothing here resets on a node change, and the cleanup below
+  // is what stops this panel's timers once it is gone (A11b).
+  /** Finds the element a settled merge action moves focus to; tried on each render until it exists or the wait ends. */
+  const pendingMergeFocusRef = useRef<{ find: () => HTMLElement | null; until: number } | null>(null)
   const announceFramesRef = useRef<Record<keyof MergeAnnouncements, number | null>>({ polite: null, assertive: null })
 
   useEffect(() => {
@@ -213,7 +230,13 @@ export const NodeConversationPanel = ({
   }, [])
 
   useLayoutEffect(() => {
-    const target = pendingMergeFocusRef.current?.()
+    const pending = pendingMergeFocusRef.current
+    if (!pending) return
+    if (Date.now() > pending.until) {
+      pendingMergeFocusRef.current = null
+      return
+    }
+    const target = pending.find()
     if (target) {
       pendingMergeFocusRef.current = null
       target.focus()
@@ -227,7 +250,7 @@ export const NodeConversationPanel = ({
       target.focus()
       return
     }
-    pendingMergeFocusRef.current = find
+    pendingMergeFocusRef.current = { find, until: Date.now() + MERGE_FOCUS_WAIT_MS }
   }, [])
 
   /**
@@ -297,13 +320,24 @@ export const NodeConversationPanel = ({
     [announceMerge],
   )
 
-  const onMergeActionPending = beginMergeAction
+  /** A proposal card action starts (S11): its label shows in the status line, and Cancel merge waits. */
+  const onMergeActionPending = useCallback(
+    (label: string) => {
+      const token = beginMergeAction(label)
+      setMergeInFlight('review')
+      return token
+    },
+    [beginMergeAction],
+  )
 
-  const onMergeActionSettled = useCallback((token: number) => {
-    if (token === mergeActionTokenRef.current) {
-      setMergeStatusLabel(null)
-    }
-  }, [])
+  const onMergeActionSettled = useCallback(
+    (token: number) => {
+      if (token === mergeActionTokenRef.current) {
+        endMergeAction()
+      }
+    },
+    [endMergeAction],
+  )
 
   const parentNodeId = parentNode?.id ?? null
   const refreshAfterNodeIsMerged = useCallback(async () => {
@@ -321,12 +355,51 @@ export const NodeConversationPanel = ({
    */
   const handleMergedElsewhere = useCallback(async () => {
     endMergeAction()
-    if (isMountedRef.current) {
+    if (isUserPresent()) {
       reportMergeOutcome('already_merged')
       panelRef.current?.focus()
     }
     await refreshAfterNodeIsMerged()
-  }, [endMergeAction, reportMergeOutcome, refreshAfterNodeIsMerged])
+  }, [endMergeAction, reportMergeOutcome, refreshAfterNodeIsMerged, isUserPresent])
+
+  /**
+   * S15's focus, chosen from the refreshed data rather than the screen, which
+   * still shows the old proposal: the current pending card, else Merge, else
+   * the panel root (a branch that is Merged now).
+   */
+  const focusCurrentMergeState = useCallback(() => {
+    const freshMessages = utils.messagesByNode.getData({ nodeId: node.id }) ?? []
+    const pending = freshMessages.find((row) => isMergeProposalPending(parseMergeProposalMetadata(row.metadata)))
+    if (pending) {
+      moveMergeFocusWhenReady(() => document.getElementById(mergeProposalCardId(pending.id)))
+      return
+    }
+    const freshNode = activeWorkspace
+      ? utils.nodesByWorkspace.getData({ workspaceId: activeWorkspace.id })?.find((row) => row.id === node.id)
+      : undefined
+    if (freshNode?.status === 'merged') {
+      panelRef.current?.focus()
+      return
+    }
+    moveMergeFocusWhenReady(() => mergeButtonRef.current)
+  }, [utils.messagesByNode, utils.nodesByWorkspace, node.id, activeWorkspace, moveMergeFocusWhenReady])
+
+  /**
+   * S15: the proposal on screen stopped being pending elsewhere (superseded,
+   * cancelled or approved). The node list refreshes with the conversation
+   * (review M2), so neither the tree nor a reappearing Merge contradicts the
+   * server; then the status line says so and focus goes to what is there now.
+   * Also a cancel that found nothing to cancel (A11c review L5).
+   */
+  const handleProposalChanged = useCallback(async () => {
+    await invalidateAfterMergeAction()
+    endMergeAction()
+    if (!isUserPresent()) {
+      return
+    }
+    reportMergeOutcome('proposal_changed')
+    focusCurrentMergeState()
+  }, [invalidateAfterMergeAction, endMergeAction, reportMergeOutcome, focusCurrentMergeState, isUserPresent])
 
   const initiateNodeMergeMutation = trpc.initiateNodeMerge.useMutation({
     onError: async (error) => {
@@ -335,7 +408,7 @@ export const NodeConversationPanel = ({
         return
       }
       endMergeAction()
-      if (isMountedRef.current) {
+      if (isUserPresent()) {
         reportMergeOutcome('generation_failed')
       }
       // L5: the proposal can exist although its status write failed; a refresh shows its card.
@@ -344,7 +417,7 @@ export const NodeConversationPanel = ({
     onSuccess: async ({ proposalMessageId }) => {
       await invalidateAfterMergeAction()
       endMergeAction()
-      if (!isMountedRef.current) {
+      if (!isUserPresent()) {
         return
       }
       reportMergeOutcome('proposal_ready')
@@ -360,20 +433,100 @@ export const NodeConversationPanel = ({
       }
       endMergeAction()
       // S14: Cancel merge stays, enabled again, and keeps focus.
-      if (isMountedRef.current) {
+      if (isUserPresent()) {
         reportMergeOutcome('cancel_failed')
       }
     },
-    onSuccess: async () => {
+    onSuccess: async ({ cancelledCount }) => {
+      // L5: nothing was pending any more (cancelled in another tab, or an approve won the lock).
+      if (cancelledCount === 0) {
+        await handleProposalChanged()
+        return
+      }
       await invalidateAfterMergeAction()
       endMergeAction()
-      if (!isMountedRef.current) {
+      if (!isUserPresent()) {
         return
       }
       reportMergeOutcome('cancelled')
       moveMergeFocusWhenReady(() => mergeButtonRef.current)
     },
   })
+
+  /** S8 after a revision: the new card replaces the old one, takes focus and is announced. */
+  const handleRevised = useCallback(
+    async (proposalMessageId: string) => {
+      await invalidateMessagesByNode(utils.messagesByNode.invalidate, node.id)
+      if (!isUserPresent()) {
+        return
+      }
+      reportMergeOutcome('proposal_ready')
+      moveMergeFocusWhenReady(() => document.getElementById(mergeProposalCardId(proposalMessageId)))
+    },
+    [utils.messagesByNode.invalidate, node.id, reportMergeOutcome, moveMergeFocusWhenReady, isUserPresent],
+  )
+
+  const { resumeAfterMerge, mergeArrival, announceInTree } = useBranchRequest()
+
+  /**
+   * Approved (S17): the branch, the tree and the parent's thread refresh, and
+   * the parent opens with its merge event marked and its panel focused, which
+   * closes this one. A user who already left is not pulled back (review M3):
+   * the refresh still runs and the arrival is announced from the tree. With no
+   * parent to open, this panel stays, read-only, and says so.
+   */
+  const handleApproved = useCallback(
+    async (parentMessageId: string) => {
+      // The node the server wrote the merge event to is the branch's own parent
+      // row; the tree draws a branch whose parent is gone under the root instead.
+      const row = activeWorkspace
+        ? utils.nodesByWorkspace.getData({ workspaceId: activeWorkspace.id })?.find((candidate) => candidate.id === node.id)
+        : undefined
+      const resumeParentId = row ? (row.parentNodeId === row.id ? null : row.parentNodeId) : parentNodeId
+      const resumeParentTitle = parentNode && parentNode.id === resumeParentId ? parentNode.title : null
+      const refresh = Promise.all([
+        invalidateAfterMergeAction(),
+        resumeParentId ? invalidateMessagesByNode(utils.messagesByNode.invalidate, resumeParentId) : Promise.resolve(),
+      ])
+      const announceArrival = () =>
+        announceInTree(`Brought back into ${resumeParentTitle ?? 'the parent'}`)
+
+      if (!isUserPresent()) {
+        announceArrival()
+        await refresh
+        return
+      }
+      const result = resumeAfterMerge({
+        childNodeId: node.id,
+        parentNodeId: resumeParentId,
+        mergeEventMessageId: parentMessageId,
+        branchTitle: node.title,
+      })
+      if (result === 'no-parent') {
+        reportMergeOutcome('parent_missing')
+        panelRef.current?.focus()
+      } else {
+        announceArrival()
+      }
+      await refresh
+    },
+    [
+      activeWorkspace,
+      utils.nodesByWorkspace,
+      utils.messagesByNode.invalidate,
+      node.id,
+      node.title,
+      parentNodeId,
+      parentNode,
+      invalidateAfterMergeAction,
+      announceInTree,
+      isUserPresent,
+      resumeAfterMerge,
+      reportMergeOutcome,
+    ],
+  )
+
+  const announcePolitely = useCallback((text: string) => announceMerge(text, 'polite'), [announceMerge])
 
   const startXRef = useRef(0)
   const startWidthRef = useRef(0)
@@ -382,6 +535,11 @@ export const NodeConversationPanel = ({
   const conversationBottomAnchorRef = useRef<HTMLDivElement | null>(null)
   const conversationInputRef = useRef<HTMLTextAreaElement | null>(null)
   const isPinnedToBottomRef = useRef(true)
+  // A11b (S17, review H1): set once the thread has been scrolled to an arrival.
+  // While it holds, nothing re-pins the thread to the bottom; the user's own
+  // scroll gesture or send releases it.
+  const isArrivalHeldRef = useRef(false)
+  const arrivedMessageIdRef = useRef<string | null>(null)
   const currentTimedStageRef = useRef<TurnStage | null>(null)
   const currentStageStartedAtMsRef = useRef<number | null>(null)
   const [statusTimerStartedAtMs, setStatusTimerStartedAtMs] = useState<number | null>(null)
@@ -409,7 +567,18 @@ export const NodeConversationPanel = ({
     inFlight: mergeInFlight,
     lastOutcome: mergeError ?? mergeCompletionMessage,
   })
-  const isReadOnly = isMerged || mergeError === 'already_merged'
+  const isReadOnly = isMerged || isMergedOutcome(mergeError)
+  // A11b (S17): the merge event this panel's node just received, once it is in the thread.
+  const arrivalMessageId = mergeArrival?.parentNodeId === node.id ? mergeArrival.mergeEventMessageId : null
+  const isArrivalInThread = arrivalMessageId !== null && messages.some((message) => message.id === arrivalMessageId)
+  const mergeReview: MergeReview = {
+    gate: mergeFlow.card,
+    parentTitle: parentNode?.title ?? null,
+    announce: announcePolitely,
+    onProposalChanged: handleProposalChanged,
+    onRevised: handleRevised,
+    onApproved: handleApproved,
+  }
 
   const handleInitiateMerge = () => {
     if (mergeFlow.merge.state !== 'enabled') {
@@ -510,22 +679,62 @@ export const NodeConversationPanel = ({
     }
   }, [lastMessageContent, messages.length, node.id])
 
+  // A11b (S17, review H1): the arrival scroll wins over pin-to-bottom. Declared
+  // after the pin effect, so in the commit that brings the merge event into the
+  // thread it runs second and in the same task: the scroll event the browser
+  // queues for both reads the event's position, not the bottom. The hold then
+  // keeps every later re-pin off (the pin frame, a resize, a scroll the user
+  // did not cause, the mount pin below) until the user scrolls or sends.
+  // Instant, never animated (reduced motion).
+  useLayoutEffect(() => {
+    if (!isArrivalInThread || arrivedMessageIdRef.current === arrivalMessageId) {
+      return
+    }
+    const arrivalEvent = conversationScrollRef.current?.querySelector<HTMLElement>('[data-merge-arrival]')
+    if (!arrivalEvent) {
+      return
+    }
+    arrivedMessageIdRef.current = arrivalMessageId
+    isArrivalHeldRef.current = true
+    isPinnedToBottomRef.current = false
+    arrivalEvent.scrollIntoView({ block: 'start', behavior: 'auto' })
+  }, [isArrivalInThread, arrivalMessageId])
+
   useEffect(() => {
     const scrollContainer = conversationScrollRef.current
     if (!scrollContainer) {
       return
     }
 
-    isPinnedToBottomRef.current = true
-    scrollConversationToBottom()
-
-    const handleScroll = () => {
-      isPinnedToBottomRef.current = isNearBottom(scrollContainer)
+    // An arrival already in the thread at mount was scrolled to above.
+    isPinnedToBottomRef.current = !isArrivalHeldRef.current
+    if (!isArrivalHeldRef.current) {
+      scrollConversationToBottom()
     }
 
+    const handleScroll = () => {
+      if (isArrivalHeldRef.current) {
+        return
+      }
+      isPinnedToBottomRef.current = isNearBottom(scrollContainer)
+    }
+    // The user's own gesture, which comes before the scroll it causes.
+    const releaseArrivalHold = () => {
+      isArrivalHeldRef.current = false
+    }
+    const panel = panelRef.current
+
     scrollContainer.addEventListener('scroll', handleScroll, { passive: true })
+    scrollContainer.addEventListener('wheel', releaseArrivalHold, { passive: true })
+    scrollContainer.addEventListener('touchstart', releaseArrivalHold, { passive: true })
+    scrollContainer.addEventListener('pointerdown', releaseArrivalHold)
+    panel?.addEventListener('keydown', releaseArrivalHold)
     return () => {
       scrollContainer.removeEventListener('scroll', handleScroll)
+      scrollContainer.removeEventListener('wheel', releaseArrivalHold)
+      scrollContainer.removeEventListener('touchstart', releaseArrivalHold)
+      scrollContainer.removeEventListener('pointerdown', releaseArrivalHold)
+      panel?.removeEventListener('keydown', releaseArrivalHold)
     }
   }, [node.id])
 
@@ -607,24 +816,6 @@ export const NodeConversationPanel = ({
     }
   }, [conversation.streamStage, hasActiveStreamStatus])
 
-  useEffect(() => {
-    currentTimedStageRef.current = null
-    currentStageStartedAtMsRef.current = null
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- deliberate reset on node.id change; the timer and stage state must clear together with the refs above. Restructuring belongs to A11a's conversation-panel rework, not a lint pass.
-    setStageDurationsMs({})
-    setStatusTimerStartedAtMs(null)
-    setStatusTimerNowMs(0)
-    setMergeTimerStartedAtMs(null)
-    setMergeTimerNowMs(0)
-    setMergeCompletionMessage(null)
-    setMergeStatusLabel(null)
-    mergeActionTokenRef.current = 0
-    if (mergeCompletionTimeoutRef.current !== null) {
-      clearTimeout(mergeCompletionTimeoutRef.current)
-      mergeCompletionTimeoutRef.current = null
-    }
-  }, [node.id])
-
   // The merge timer only ticks here; beginMergeAction starts it.
   useEffect(() => {
     if (!mergeStatusLabel) {
@@ -700,6 +891,11 @@ export const NodeConversationPanel = ({
 
     setSendBlockAlert(null)
     setConversationInputText('')
+    // The user's own message and its reply land in view (review L4), even
+    // after an arrival or a scroll up left the thread off the bottom.
+    isArrivalHeldRef.current = false
+    isPinnedToBottomRef.current = true
+    scrollConversationToBottom()
     currentTimedStageRef.current = null
     currentStageStartedAtMsRef.current = null
     setStageDurationsMs({})
@@ -843,33 +1039,44 @@ export const NodeConversationPanel = ({
           sourceLabel={conversationView.branchSummaryLabel}
         />
       ) : null}
-      <ConversationMessageList
-        nodeId={node.id}
-        messages={messages}
-        inheritedMessages={conversationView.inheritedMessages}
-        branchEventMessage={conversationView.branchEventMessage}
-        branchSummaryLabel={conversationView.branchSummaryLabel}
-        conversationModel={conversationModel}
-        isLoading={conversation.isLoadingMessages}
-        errorMessage={conversation.messagesLoadError}
-        inheritedErrorMessage={conversationView.inheritedMessagesLoadError}
-        pendingMessageIds={conversation.pendingMessageIds}
-        failedMessageIds={conversation.failedMessageIds}
-        onRetryFailedMessage={conversation.retryFailedMessage}
-        onDismissFailedMessage={conversation.dismissFailedMessage}
-        onBranchFollowupCreated={onOpenBranchConversation}
-        onNodeIsMerged={onNodeIsMerged}
-        onMergeActionPending={onMergeActionPending}
-        onMergeActionSettled={onMergeActionSettled}
-        conversationScrollRef={conversationScrollRef}
-        bottomAnchorRef={conversationBottomAnchorRef}
-      />
+      <MergeReviewContext.Provider value={mergeReview}>
+        <ConversationMessageList
+          nodeId={node.id}
+          messages={messages}
+          inheritedMessages={conversationView.inheritedMessages}
+          branchEventMessage={conversationView.branchEventMessage}
+          branchSummaryLabel={conversationView.branchSummaryLabel}
+          conversationModel={conversationModel}
+          isLoading={conversation.isLoadingMessages}
+          errorMessage={conversation.messagesLoadError}
+          inheritedErrorMessage={conversationView.inheritedMessagesLoadError}
+          pendingMessageIds={conversation.pendingMessageIds}
+          failedMessageIds={conversation.failedMessageIds}
+          onRetryFailedMessage={conversation.retryFailedMessage}
+          onDismissFailedMessage={conversation.dismissFailedMessage}
+          onBranchFollowupCreated={onOpenBranchConversation}
+          onNodeIsMerged={handleMergedElsewhere}
+          onMergeActionPending={onMergeActionPending}
+          onMergeActionSettled={onMergeActionSettled}
+          mergeArrivalMessageId={arrivalMessageId}
+          conversationScrollRef={conversationScrollRef}
+          bottomAnchorRef={conversationBottomAnchorRef}
+        />
+      </MergeReviewContext.Provider>
       {activeStatusEntry ? (
         <p
           role={activeStatusEntry.isLive ? 'status' : undefined}
           className={`m-0 shrink-0 border-t px-4 py-2 text-caption ${statusBarClass[activeStatusEntry.severity]}`}
         >
           {activeStatusEntry.message}
+        </p>
+      ) : mergeFlow.card.state !== 'absent' ? (
+        // R1 item 13: the message list is bottom-anchored, so a status line that
+        // clears under a pending proposal ("Proposal ready" after a few seconds)
+        // would drop the card, Approve included, under a resting pointer. The
+        // line keeps its height, empty, while the card is on screen.
+        <p aria-hidden="true" className="invisible m-0 shrink-0 border-t px-4 py-2 text-caption">
+          {' '}
         </p>
       ) : null}
       {runtimeSummary ? (
