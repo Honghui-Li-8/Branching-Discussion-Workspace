@@ -82,7 +82,9 @@ export const CommandGroup = ({
 }: React.ComponentProps<typeof CommandPrimitive.Group>) => (
   <CommandPrimitive.Group
     className={cn(
-      'overflow-hidden text-text-default',
+      // No overflow-hidden: it would clip the selected item's offset ring.
+      // CommandList's p-1 holds the ring's 4px inside its scroll box.
+      'text-text-default',
       '[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5',
       '[&_[cmdk-group-heading]]:text-caption [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-text-muted',
       className,
@@ -99,6 +101,10 @@ export const CommandItem = ({
     className={cn(
       'flex cursor-pointer select-none items-center gap-2 rounded-sm px-2 py-2 text-label outline-none',
       'data-[selected=true]:bg-bg-subtle',
+      // ADR-0005's ring recipe on the selected option (the highlight alone is
+      // 1.09:1). cmdk keeps DOM focus in the input, so :focus-visible never
+      // matches an item; the ring follows selection, pointer hover included.
+      'data-[selected=true]:ring-2 data-[selected=true]:ring-accent-default data-[selected=true]:ring-offset-2',
       'data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50',
       className,
     )}
@@ -106,11 +112,16 @@ export const CommandItem = ({
   />
 )
 
+// cmdk renders the separator as role="separator" (not overridable) inside its
+// role="listbox", which may own only groups and options, so axe reports
+// serious aria-required-children. The line is visual only — the group
+// headings already divide the list — so it is hidden from the accessibility
+// tree (A13).
 export const CommandSeparator = ({
   className,
   ...props
 }: React.ComponentProps<typeof CommandPrimitive.Separator>) => (
-  <CommandPrimitive.Separator className={cn('my-1 h-px bg-border-default', className)} {...props} />
+  <CommandPrimitive.Separator aria-hidden="true" className={cn('my-1 h-px bg-border-default', className)} {...props} />
 )
 
 export const CommandShortcut = ({ className, ...props }: React.ComponentProps<'span'>) => (

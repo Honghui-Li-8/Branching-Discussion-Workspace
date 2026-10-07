@@ -86,7 +86,9 @@ const Hero = () => {
                 Sign in with Google
               </SignInLink>
             )}
-            <Link to={sectionHref('features')} className="text-label">
+            {/* A13 (browser audit B-05): the link colour is 4.36:1 on the hero's
+                `bg-subtle`; one step darker is 5.82:1, hover darker again. */}
+            <Link to={sectionHref('features')} className="text-label text-accent-active hover:text-accent-strong">
               See how it works
             </Link>
           </Cluster>

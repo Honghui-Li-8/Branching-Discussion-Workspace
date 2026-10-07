@@ -82,9 +82,9 @@ jest.mock('./NodeConversationPanel', () => {
       usePanelFocusRequest(props.node.id, panelRef)
       return (
         <>
-          <aside ref={panelRef} tabIndex={-1} aria-label="Conversation (stub)">
+          <section ref={panelRef} tabIndex={-1} aria-label="Conversation (stub)">
             {props.node.title}
-          </aside>
+          </section>
           <div role="group" aria-label="Conversation stub controls">
             {props.parentNode ? (
               <BranchProvenanceBar parentId={props.parentNode.id} parentTitle={props.parentNode.title} sourceLabel={null} />
@@ -140,13 +140,22 @@ const renderTree = (rows: NodeRow[], fetchImpl?: typeof fetch) =>
     fetchImpl: fetchImpl ?? trpcFetch({ workspacesList: () => [WORKSPACE], nodesByWorkspace: () => rows }),
   })
 
-const treeRegion = () => screen.getByRole('region', { name: 'Discussion tree view' })
+/**
+ * The tree view's section, found by its data hook: it is never a landmark
+ * itself. The tree region inside it is named only while it is shown, so at
+ * narrow in the list or conversation state a role query cannot find it
+ * (asserted below, in "never under inert, in any region").
+ */
+const treeRegion = () => {
+  const section = document.querySelector<HTMLElement>('section[data-tree-view]')
+  if (!section) throw new Error('the tree view is not rendered')
+  return section
+}
 /** Every rendered card: each is a treeitem named by its title. */
 const cards = () => within(treeRegion()).queryAllByRole('treeitem')
 /** The card whose title is `title`. */
 const card = (title: string) => within(treeRegion()).getByRole('treeitem', { name: title })
-const findCard = async (title: string) =>
-  within(await screen.findByRole('region', { name: 'Discussion tree view' })).findByRole('treeitem', { name: title })
+const findCard = async (title: string) => within(await waitFor(treeRegion)).findByRole('treeitem', { name: title })
 /** A card's accessible name: the title it is labelled by. */
 const titleOf = (item: Element) => document.getElementById(item.getAttribute('aria-labelledby') ?? '')?.textContent
 
@@ -318,7 +327,7 @@ describe('discussion tree seam (A11a)', () => {
 
     fireEvent.click(open)
 
-    const panel = await screen.findByRole('complementary', { name: 'Conversation (stub)' })
+    const panel = await screen.findByRole('region', { name: 'Conversation (stub)' })
     expect(panel.textContent).toBe('Wide child 3')
     expect(store.getState().appShell.openNodeId).toBe('w3')
     expect(card('Wide child 3').getAttribute('aria-selected')).toBe('true')
@@ -331,7 +340,7 @@ describe('discussion tree seam (A11a)', () => {
 
     fireEvent.doubleClick(child)
 
-    const panel = await screen.findByRole('complementary', { name: 'Conversation (stub)' })
+    const panel = await screen.findByRole('region', { name: 'Conversation (stub)' })
     expect(panel.textContent).toBe('Wide child 3')
     expect(store.getState().appShell.openNodeId).toBe('w3')
     expect(await seriousViolations(container)).toHaveLength(0)
@@ -760,7 +769,7 @@ describe('discussion tree seam (A11a)', () => {
       // The child is open but not in the tree yet, so the panel is gone — and with
       // it any settle callback — while the parent keeps its mark.
       expect(store.getState().appShell.openNodeId).toBe(NEW_CHILD_ID)
-      expect(screen.queryByRole('complementary', { name: 'Conversation (stub)' })).toBeNull()
+      expect(screen.queryByRole('region', { name: 'Conversation (stub)' })).toBeNull()
       expect(within(card('Wide child 3')).getByText(CREATING_BRANCH)).toBeTruthy()
 
       // A refetch that still lacks the child leaves the mark in place.
@@ -774,7 +783,7 @@ describe('discussion tree seam (A11a)', () => {
       expect(marks()).toHaveLength(0)
       expect(within(card('Wide child 3')).getByText('1 branch')).toBeTruthy()
       expect(card('New branch').getAttribute('aria-selected')).toBe('true')
-      expect(await screen.findByRole('complementary', { name: 'Conversation (stub)' })).toBeTruthy()
+      expect(await screen.findByRole('region', { name: 'Conversation (stub)' })).toBeTruthy()
       expect(await seriousViolations(container)).toHaveLength(0)
     })
 
@@ -812,7 +821,7 @@ describe('discussion tree seam (A11a)', () => {
   })
 
   describe('focus after a node change from inside the panel (A11a review)', () => {
-    const panel = () => screen.getByRole('complementary', { name: 'Conversation (stub)' })
+    const panel = () => screen.getByRole('region', { name: 'Conversation (stub)' })
     const openFromTree = (title: string) =>
       fireEvent.click(within(card(title)).getByRole('button', { name: `Open ${title}` }))
 
@@ -848,6 +857,37 @@ describe('discussion tree seam (A11a)', () => {
 
       await waitFor(() => expect(panel().textContent).toBe('New branch'))
       expect(document.activeElement).toBe(panel())
+    })
+
+    it('while the created branch is awaited, focus holds on the parent’s card, the tree’s one tab stop (A13 7a)', async () => {
+      let rows = WIDE
+      const { queryClient } = renderTree(
+        WIDE,
+        trpcFetch({ workspacesList: () => [WORKSPACE], nodesByWorkspace: () => rows }),
+      )
+      await findCard('Wide child 3')
+      openFromTree('Wide child 3')
+      // Confirmed from the follow-up menu, then created: the parent is marked and the child awaited.
+      fireEvent.click(await screen.findByRole('button', { name: 'Stub: confirm branch' }))
+      const created = screen.getByRole('button', { name: 'Stub: branch created' })
+      act(() => created.focus())
+
+      fireEvent.click(created)
+
+      // The gap: the child is open but not in the tree, so the panel is gone.
+      expect(screen.queryByRole('region', { name: 'Conversation (stub)' })).toBeNull()
+      const parent = card('Wide child 3')
+      expect(document.activeElement).toBe(parent)
+      const cardStops = () => tabStops(document.body).filter((stop) => stop.getAttribute('role') === 'treeitem')
+      expect(cardStops()).toEqual([parent])
+
+      rows = [...WIDE, nodeRow({ id: NEW_CHILD_ID, parent: 'w3', depth: 2, title: 'New branch', at: 99 })]
+      await act(() => queryClient.invalidateQueries({ queryKey: [['nodesByWorkspace']] }))
+
+      await waitFor(() => expect(panel().textContent).toBe('New branch'))
+      expect(document.activeElement).toBe(panel())
+      // The parent held the tab stop for the wait only: it follows the open node again (A11a).
+      expect(cardStops()).toEqual([card('New branch')])
     })
 
     it('the request is one-shot: later opens from the tree leave focus where it is', async () => {
@@ -999,7 +1039,7 @@ describe('discussion tree seam (A11a)', () => {
       press('Enter')
 
       expect(store.getState().appShell.openNodeId).toBe('p6')
-      expect((await screen.findByRole('complementary', { name: 'Conversation (stub)' })).textContent).toBe('Intro node 6')
+      expect((await screen.findByRole('region', { name: 'Conversation (stub)' })).textContent).toBe('Intro node 6')
       expect(document.activeElement).toBe(card('Intro node 6'))
       expect(cards().filter((item) => item.getAttribute('aria-selected') === 'true')).toEqual([card('Intro node 6')])
 
@@ -1023,6 +1063,19 @@ describe('discussion tree seam (A11a)', () => {
       expect(expandable.length).toBeGreaterThan(0)
       expect(expandable.every((element) => element.tagName === 'BUTTON')).toBe(true)
       expect(await seriousViolations(container)).toHaveLength(0)
+    })
+
+    it('no expand or collapse keys: Right, Left, *, + and - fold, unfold and open nothing (A13 7d)', async () => {
+      const { store } = renderTree(POPULATED)
+      const root = await findCard('Intro root')
+      const before = cards().map(titleOf)
+      for (const key of ['ArrowRight', 'ArrowLeft', '*', '+', '-']) {
+        act(() => root.focus())
+        press(key)
+        expect(cards().map(titleOf)).toEqual(before)
+        expect(within(card('Intro root')).getByRole('button', { name: '1 folded node' })).toBeTruthy()
+        expect(store.getState().appShell.openNodeId).toBeNull()
+      }
     })
 
     it('an open from the Outline moves the tab stop without taking focus; a canvas open marks the Outline row', async () => {
@@ -1402,7 +1455,7 @@ describe('discussion tree seam (A11a)', () => {
     // so each case writes it. jsdom does not apply `inert`, and role queries
     // ignore it, so hiding is read from the attribute: what axe and Tab honour.
     const isHidden = (element: Element) => element.closest('[inert]') !== null
-    const panelStub = () => screen.getByRole('complementary', { name: 'Conversation (stub)' })
+    const panelStub = () => screen.getByRole('region', { name: 'Conversation (stub)' })
     const statusRegion = () => screen.getByRole('status', { name: 'Workspace updates' })
     const recenterButton = () => within(treeRegion()).getByRole('button', { name: 'Recenter on open node' })
     const tabStopsInTree = () => tabStops(document.body).filter((element) => treeRegion().contains(element))
@@ -1424,7 +1477,7 @@ describe('discussion tree seam (A11a)', () => {
 
       openIntroRoot()
 
-      expect(await screen.findByRole('complementary', { name: 'Conversation (stub)' })).toBeTruthy()
+      expect(await screen.findByRole('region', { name: 'Conversation (stub)' })).toBeTruthy()
       expect(isHidden(panelStub())).toBe(false)
       expect(isHidden(card('Intro root'))).toBe(true)
       expect(isHidden(treeRegion())).toBe(false)
@@ -1438,7 +1491,7 @@ describe('discussion tree seam (A11a)', () => {
     it('back to the tree keeps the node selected and Recenter in the tree region; the panel is never remounted', async () => {
       const { container, store } = await renderNarrow()
       openIntroRoot()
-      await screen.findByRole('complementary', { name: 'Conversation (stub)' })
+      await screen.findByRole('region', { name: 'Conversation (stub)' })
       expect(mockPanelMounts).toHaveBeenCalledTimes(1)
 
       act(() => {
@@ -1469,7 +1522,7 @@ describe('discussion tree seam (A11a)', () => {
     it('the tree-level status region and the tree view are never under inert, in any region', async () => {
       const { store } = await renderNarrow()
       openIntroRoot()
-      await screen.findByRole('complementary', { name: 'Conversation (stub)' })
+      await screen.findByRole('region', { name: 'Conversation (stub)' })
 
       for (const region of ['workspaces', 'tree', 'conversation'] as const) {
         act(() => {
@@ -1478,6 +1531,12 @@ describe('discussion tree seam (A11a)', () => {
         expect(store.getState().appShell.region).toBe(region)
         expect(isHidden(statusRegion())).toBe(false)
         expect(isHidden(treeRegion())).toBe(false)
+        // A13 stage 2: a named landmark only while the tree is on screen, and
+        // it is the tree region's own box, not the view that also holds the
+        // conversation (review M1).
+        expect(screen.queryAllByRole('region', { name: 'Discussion tree view' })).toEqual(
+          region === 'tree' ? [treeRegion().querySelector('[data-region="tree"]')] : [],
+        )
       }
       // While the list is on screen, both of the view's own regions are hidden.
       act(() => {
@@ -1552,7 +1611,7 @@ describe('discussion tree seam (A11a)', () => {
     // jsdom does not refuse focus inside `inert` (review M6), so each case also
     // checks the focused element is outside every inert container; Playwright
     // proves the browser's ordering against `inert`.
-    const panelStub = () => screen.getByRole('complementary', { name: 'Conversation (stub)' })
+    const panelStub = () => screen.getByRole('region', { name: 'Conversation (stub)' })
     const scrollIntoView = () => Element.prototype.scrollIntoView as jest.Mock
     const scrolledTitles = () => scrollIntoView().mock.contexts.map((element) => titleOf(element as Element))
     const expectFocusOn = (element: Element) => {
@@ -1677,7 +1736,7 @@ describe('discussion tree seam (A11a)', () => {
       const { store } = renderTree(POPULATED)
       await findCard('Intro node 1')
       fireEvent.click(within(card('Intro node 1')).getByRole('button', { name: 'Open Intro node 1' }))
-      await screen.findByRole('complementary', { name: 'Conversation (stub)' })
+      await screen.findByRole('region', { name: 'Conversation (stub)' })
       // At wide an open from the tree leaves focus where it was (A11a).
       const open = within(card('Intro node 1')).getByRole('button', { name: 'Open Intro node 1' })
       act(() => open.focus())
@@ -1730,7 +1789,7 @@ describe('discussion tree seam (A11a)', () => {
       fireEvent.click(guideAction)
 
       expect(rendered.store.getState().appShell.region).toBe('conversation')
-      await screen.findByRole('complementary', { name: 'Conversation (stub)' })
+      await screen.findByRole('region', { name: 'Conversation (stub)' })
       // The panel's request would land on the next commit; give it the chance.
       await act(async () => {})
       expectFocusOn(guideAction)
@@ -1759,7 +1818,7 @@ describe('discussion tree seam (A11a)', () => {
         })
         await findCard('Intro node 1')
         fireEvent.click(within(card('Intro node 1')).getByRole('button', { name: 'Open Intro node 1' }))
-        await screen.findByRole('complementary', { name: 'Conversation (stub)' })
+        await screen.findByRole('region', { name: 'Conversation (stub)' })
         const control = screen.getByRole('button', { name: 'Resize conversation panel' })
         act(() => control.focus())
 
@@ -1786,7 +1845,7 @@ describe('discussion tree seam (A11a)', () => {
         })
         await findCard('Intro node 1')
         fireEvent.click(within(card('Intro node 1')).getByRole('button', { name: 'Open Intro node 1' }))
-        await screen.findByRole('complementary', { name: 'Conversation (stub)' })
+        await screen.findByRole('region', { name: 'Conversation (stub)' })
         act(() => (document.activeElement as HTMLElement | null)?.blur())
         expect(document.activeElement).toBe(document.body)
 
@@ -1820,7 +1879,7 @@ describe('discussion tree seam (A11a)', () => {
       jest.useRealTimers()
     })
     const marks = () => within(treeRegion()).queryAllByText(CREATING_BRANCH)
-    const panelStub = () => screen.getByRole('complementary', { name: 'Conversation (stub)' })
+    const panelStub = () => screen.getByRole('region', { name: 'Conversation (stub)' })
     const withChild = [...WIDE, nodeRow({ id: NEW_CHILD_ID, parent: 'w3', depth: 2, title: 'New branch', at: 99 })]
     /** Renders WIDE, goes narrow, opens Wide child 3 and confirms a branch from it. */
     const confirmFromChild3 = async () => {

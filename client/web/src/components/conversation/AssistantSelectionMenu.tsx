@@ -206,6 +206,24 @@ const getLongPressButtonStyle = (progress: number): CSSProperties => {
 const POPUP_SHIFT_PADDING_PX = 10
 
 /**
+ * Whether the element's content overflows its height (A13 B-08): measured after
+ * layout, again whenever its box or its `content` changes.
+ */
+const useScrollsVertically = (ref: RefObject<HTMLElement | null>, content: string): boolean => {
+  const [scrolls, setScrolls] = useState(false)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const measure = () => setScrolls(el.scrollHeight > el.clientHeight + 1)
+    measure()
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
+    observer?.observe(el)
+    return () => observer?.disconnect()
+  }, [ref, content])
+  return scrolls
+}
+
+/**
  * The tallest the menu may be and still show whole: the height of the box that
  * clips the popup, less the popup's shift padding. A menu taller than the box
  * less both paddings is shifted to the top padding, so one padding is what it
@@ -321,6 +339,8 @@ export const AssistantSelectionMenu = ({
   const menuRef = useRef<HTMLDivElement | null>(null)
   const inputRowRef = useRef<HTMLDivElement | null>(null)
   const fitHeight = useFitHeight(menuRef)
+  const quoteRef = useRef<HTMLDivElement | null>(null)
+  const quoteScrolls = useScrollsVertically(quoteRef, selectedText)
   // A12c: the browser scrolls a focused control into the menu at its height at
   // that moment; a cap that then shrinks (the panel scrolled, by the caret, the
   // focus or the reader) left it below the menu's own scrollport, out of sight
@@ -416,7 +436,16 @@ export const AssistantSelectionMenu = ({
 
       {/* 1. Selected text — read-only, left-border accent as visual quote indicator */}
       <div className="px-4 pt-4 pb-0">
-        <div className="max-h-60 overflow-y-auto border-l-2 border-accent-default bg-bg-subtle px-2.5 py-2 text-caption font-medium italic leading-relaxed text-text-secondary">
+        {/* A13 (browser audit B-08, WCAG 2.1.1): while the quote overflows its box it
+            is a named, focusable region, so the keyboard can reach and scroll it; a
+            quote that fits adds no Tab stop. */}
+        <div
+          ref={quoteRef}
+          data-followup-quote=""
+          tabIndex={quoteScrolls ? 0 : undefined}
+          role={quoteScrolls ? 'region' : undefined}
+          aria-label={quoteScrolls ? 'Selected text' : undefined}
+          className="max-h-60 overflow-y-auto border-l-2 border-accent-default bg-bg-subtle px-2.5 py-2 text-caption font-medium italic leading-relaxed text-text-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus">
           {selectedText.trim() || 'No text selected.'}
         </div>
       </div>

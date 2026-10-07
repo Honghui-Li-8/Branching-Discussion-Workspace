@@ -48,7 +48,7 @@ type Mark = { step: string; atMs: number }
 const shell = (page: Page) => ({
   guide: page.getByRole('region', { name: 'Guide', exact: true }),
   tree: page.getByRole('tree', { name: 'Discussion tree' }),
-  panel: page.getByRole('complementary', { name: 'Conversation' }),
+  panel: page.getByRole('region', { name: 'Conversation' }),
 })
 
 /** The guide's polite region (A09 spec: one announcement per transition, empty when idle). */
@@ -104,7 +104,7 @@ const runJourney = async (page: Page, mode: Mode) => {
   // Open the login-seeded intro workspace (not timed): the offer shows only
   // there (A09 R1 item 3), and the auto-selected workspace is the newest — in
   // this database, the last run's guided copy.
-  const workspaces = page.getByRole('navigation', { name: 'Workspaces' })
+  const workspaces = page.getByRole('navigation', { name: 'Workspace navigation' })
   const intro = workspaces
     .getByRole('button')
     .filter({ has: page.getByText(INTRO_WORKSPACE_TITLE, { exact: true }) })

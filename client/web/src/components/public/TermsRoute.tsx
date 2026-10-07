@@ -35,7 +35,9 @@ export const TermsRoute = () => (
         body={
           <>
             Questions, problems and deletion requests go through{' '}
-            <Link href={CONTACT_URL} target="_blank">
+            {/* A13 (browser audit B-04, WCAG 1.4.1): inside a sentence, a link is
+                told from its text by an underline, not by colour alone (2.26:1). */}
+            <Link href={CONTACT_URL} target="_blank" underline="always">
               the project&rsquo;s GitHub issues
             </Link>
             .

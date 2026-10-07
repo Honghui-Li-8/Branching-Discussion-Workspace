@@ -16,6 +16,8 @@ import { TEST_USER, pendingFetch, renderWithProviders } from '../testing/renderW
 import { trpcFetch } from '../testing/trpcFetch'
 import { seriousViolations } from '../testing/axe'
 import { tabStops } from '../testing/tabStops'
+import { expectPendingKeepsName, injectPendingSheet } from '../testing/pendingName'
+import { landmarkNames } from '../testing/landmarks'
 import { installMatchMedia, type MatchMediaControl } from '../testing/matchMedia'
 import { clearAuthenticatedUser, setAuthState } from '../store/slices/authSlice'
 import { setOpenNodeId } from '../store/slices/appShellSlice'
@@ -102,7 +104,7 @@ const WORKSPACES = [
 /** A row's accessible name starts with its title; the actions button starts with "Actions for". */
 const rowName = (workspace: { title: string }) => new RegExp(`^${workspace.title}`)
 
-const sidebar = () => screen.getByRole('complementary', { name: 'Workspace navigation' })
+const sidebar = () => screen.getByRole('navigation', { name: 'Workspace navigation' })
 /** The expanded account row is named after the user it shows (WCAG 2.5.3). */
 /** The sidebar's live region: announces failures whichever sidebar state is showing. */
 const announcer = () => sidebar().querySelector('[aria-live="assertive"]')
@@ -190,7 +192,8 @@ describe('signed-in shell layout (A10)', () => {
     const first = within(sidebar()).getByRole('button', { name: rowName(WORKSPACES[0]) })
     expect(first.getAttribute('aria-current')).toBe('true')
     expect(within(sidebar()).getByRole('button', { name: rowName(WORKSPACES[1]) }).getAttribute('aria-current')).toBeNull()
-    expect(within(sidebar()).getByRole('navigation', { name: 'Workspaces' })).toBeTruthy()
+    // A13 stage 2: the sidebar is the one navigation landmark; nothing inside it is another.
+    expect(within(sidebar()).queryByRole('navigation')).toBeNull()
     expect(store.getState().appShell.activeWorkspaceId).toBe('w1')
     expect(await seriousViolations(container)).toHaveLength(0)
   })
@@ -235,6 +238,8 @@ describe('signed-in shell layout (A10)', () => {
     fireEvent.keyDown(trigger, { key: 'Enter' })
     const menu = await screen.findByRole('menu')
     expect(within(menu).getByRole('menuitem', { name: /rename/i })).toBeTruthy()
+    // A13 stage 2: the open menu itself is scanned (it portals into the body).
+    expect(await seriousViolations(container)).toHaveLength(0)
     fireEvent.click(within(menu).getByRole('menuitem', { name: /delete/i }))
 
     const dialog = await screen.findByRole('alertdialog')
@@ -262,7 +267,7 @@ describe('signed-in shell layout (A10)', () => {
   })
 
   it('row actions: right-clicking a row still opens its context menu', async () => {
-    renderWithProviders(<WorkspaceLayout />, {
+    const { container } = renderWithProviders(<WorkspaceLayout />, {
       authStatus: 'authenticated',
       fetchImpl: trpcFetch({ workspacesList: () => WORKSPACES }),
     })
@@ -272,6 +277,8 @@ describe('signed-in shell layout (A10)', () => {
     const menu = await screen.findByRole('menu')
     expect(within(menu).getByRole('menuitem', { name: /rename/i })).toBeTruthy()
     expect(within(menu).getByRole('menuitem', { name: /delete/i })).toBeTruthy()
+    // A13 stage 2 (Surface row 8): scanned while open.
+    expect(await seriousViolations(container)).toHaveLength(0)
   })
 
   it('row actions: cancelling the delete confirm returns focus to whichever control opened it', async () => {
@@ -295,6 +302,63 @@ describe('signed-in shell layout (A10)', () => {
     fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Cancel' }))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
     await waitFor(() => expect(document.activeElement).toBe(row))
+  })
+
+  describe('focus after a confirmed delete (A13 stage 2, 7b)', () => {
+    const THIRD = { id: 'w3', title: 'Pricing Research', summary: null }
+    /** A list the delete really shortens, so the deleted row unmounts as it would on the server's answer. */
+    const renderDeletable = (initial: Array<{ id: string; title: string; summary: string | null }>) => {
+      let rows = initial
+      return renderWithProviders(<WorkspaceLayout />, {
+        authStatus: 'authenticated',
+        fetchImpl: trpcFetch({
+          workspacesList: () => rows,
+          workspaceDelete: (input) => {
+            const { id } = input as { id: string }
+            rows = rows.filter((row) => row.id !== id)
+            return { id }
+          },
+        }),
+      })
+    }
+    const deleteFrom = async (title: string, via: 'menu' | 'context menu') => {
+      if (via === 'menu') {
+        const trigger = await within(sidebar()).findByRole('button', { name: `Actions for ${title}` })
+        act(() => trigger.focus())
+        fireEvent.keyDown(trigger, { key: 'Enter' })
+      } else {
+        const row = await within(sidebar()).findByRole('button', { name: rowName({ title }) })
+        act(() => row.focus())
+        fireEvent.contextMenu(row)
+      }
+      fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: /delete/i }))
+      fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Delete' }))
+      await waitFor(() => expect(within(sidebar()).queryByRole('button', { name: rowName({ title }) })).toBeNull())
+    }
+
+    it('from the actions menu, the active row: focus goes to the next row', async () => {
+      renderDeletable([...WORKSPACES, THIRD])
+      await deleteFrom(WORKSPACES[0].title, 'menu')
+      await waitFor(() =>
+        expect(document.activeElement).toBe(within(sidebar()).getByRole('button', { name: rowName(WORKSPACES[1]) })),
+      )
+    })
+
+    it('from the context menu, the last row: focus goes to the previous row', async () => {
+      renderDeletable([...WORKSPACES, THIRD])
+      await deleteFrom(THIRD.title, 'context menu')
+      await waitFor(() =>
+        expect(document.activeElement).toBe(within(sidebar()).getByRole('button', { name: rowName(WORKSPACES[1]) })),
+      )
+    })
+
+    it('the only row: focus goes to the create control', async () => {
+      renderDeletable([WORKSPACES[0]])
+      await deleteFrom(WORKSPACES[0].title, 'menu')
+      await waitFor(() =>
+        expect(document.activeElement).toBe(within(sidebar()).getByRole('button', { name: 'Create workspace' })),
+      )
+    })
   })
 
   it('rename and delete failures: the row keeps its value, the newest failure is shown, a success clears it', async () => {
@@ -809,7 +873,7 @@ describe('signed-in shell layout (A10)', () => {
 
     fireEvent.click(within(sidebar()).getByRole('button', { name: 'Create workspace' }))
     const dialog = await screen.findByRole('dialog', { name: 'Create workspace' })
-    expect(within(dialog).getByRole('button', { name: /new blank workspace/i })).toHaveProperty('disabled', true)
+    expect(within(dialog).getByRole('button', { name: /new blank workspace/i }).getAttribute('aria-disabled')).toBe('true')
     expect(within(dialog).getByRole('button', { name: /choose a database/i })).toHaveProperty('disabled', true)
   })
 
@@ -889,6 +953,31 @@ describe('signed-in shell layout (A10)', () => {
     expect(within(sidebar()).getByRole('tab', { name: 'Outline' })).toHaveProperty('disabled', true)
   })
 
+  it('landmarks (A-T3e §4; A13 stage 2): one navigation, one main, no complementary pane', async () => {
+    renderWithProviders(<WorkspaceLayout />, {
+      authStatus: 'authenticated',
+      fetchImpl: trpcFetch({ workspacesList: () => WORKSPACES }),
+    })
+    await within(sidebar()).findByRole('button', { name: rowName(WORKSPACES[0]) })
+
+    expect(landmarkNames('complementary')).toEqual([])
+    expect(landmarkNames('navigation')).toEqual(['Workspace navigation'])
+    expect(landmarkNames('main')).toEqual(['Workspace'])
+  })
+
+  it('skip link (A-T3e §4; A13 stage 2): the first tab stop is "Skip to content", and it lands on main', async () => {
+    renderWithProviders(<WorkspaceLayout />, {
+      authStatus: 'authenticated',
+      fetchImpl: trpcFetch({ workspacesList: () => WORKSPACES }),
+    })
+    await within(sidebar()).findByRole('button', { name: rowName(WORKSPACES[0]) })
+
+    const skip = screen.getByRole('link', { name: 'Skip to content' })
+    expect(tabStops(document.body)[0]).toBe(skip)
+    fireEvent.click(skip)
+    expect(document.activeElement).toBe(screen.getByRole('main', { name: 'Workspace' }))
+  })
+
   it('seeded: an unnamed icon button inside the shell turns the scan red', async () => {
     const { container } = renderWithProviders(<WorkspaceLayout />, {
       authStatus: 'authenticated',
@@ -901,6 +990,52 @@ describe('signed-in shell layout (A10)', () => {
     sidebar().appendChild(rogue)
 
     expect(await seriousViolations(container)).not.toHaveLength(0)
+  })
+})
+
+describe('pending buttons keep their action name (A13 stage 2; A10 flag)', () => {
+  let removeSheet = () => {}
+  beforeEach(() => {
+    removeSheet = injectPendingSheet()
+  })
+  afterEach(() => removeSheet())
+
+  it.each([
+    ['Try guided example', 'workspaceCreateFromExample'],
+    ['New blank workspace', 'workspaceCreate'],
+    ['Choose a Database', 'workspaceCreateFromExample'],
+  ] as const)('welcome screen: "%s" while its create is in flight', async (label, procedure) => {
+    renderWithProviders(<WorkspaceLayout />, {
+      authStatus: 'authenticated',
+      fetchImpl: neverSettling(procedure, trpcFetch({ workspacesList: () => [] })),
+    })
+    const main = screen.getByRole('main', { name: 'Workspace' })
+    const button = await within(main).findByRole('button', { name: label })
+    await waitFor(() => expect(button).toHaveProperty('disabled', false))
+
+    fireEvent.click(button)
+
+    await waitFor(() => expect(button.getAttribute('aria-busy')).toBe('true'))
+    expect(expectPendingKeepsName(main, label)).toBe(button)
+  })
+
+  it.each([
+    ['New blank workspace', /^New blank workspace/, 'workspaceCreate'],
+    ['Choose a Database', /^Choose a Database/, 'workspaceCreateFromExample'],
+  ] as const)('create popover: "%s" while its create is in flight', async (_, name, procedure) => {
+    renderWithProviders(<WorkspaceLayout />, {
+      authStatus: 'authenticated',
+      fetchImpl: neverSettling(procedure, trpcFetch({ workspacesList: () => WORKSPACES })),
+    })
+    await within(sidebar()).findByRole('button', { name: rowName(WORKSPACES[0]) })
+    fireEvent.click(within(sidebar()).getByRole('button', { name: 'Create workspace' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Create workspace' })
+    const button = within(dialog).getByRole('button', { name })
+
+    fireEvent.click(button)
+
+    await waitFor(() => expect(button.getAttribute('aria-busy')).toBe('true'))
+    expect(expectPendingKeepsName(dialog, name)).toBe(button)
   })
 })
 
@@ -1160,6 +1295,24 @@ describe('narrow shell: one region at a time (A12a)', () => {
       expect(document.activeElement?.getAttribute('aria-current')).toBe('true')
     })
 
+    it('skip link (A13 stage 2): it lands on the region on screen — the list’s heading, then the bar’s', async () => {
+      renderWithProviders(<WorkspaceLayout />, {
+        authStatus: 'authenticated',
+        fetchImpl: trpcFetch({ workspacesList: () => WORKSPACES }),
+      })
+      const row = await within(sidebar()).findByRole('button', { name: rowName(WORKSPACES[1]) })
+      const skip = screen.getByRole('link', { name: 'Skip to content' })
+      expect(tabStops(document.body)[0]).toBe(skip)
+
+      fireEvent.click(skip)
+      expectFocusOn(within(sidebar()).getByRole('heading', { level: 1, name: 'Workspaces' }))
+
+      fireEvent.click(row)
+      act(() => (barButton('Workspaces') as HTMLElement).focus())
+      fireEvent.click(skip)
+      expectFocusOn(barHeading(WORKSPACES[1].title))
+    })
+
     it('with no workspaces, ‹ Workspaces focuses the create control', async () => {
       renderWithProviders(<WorkspaceLayout />, {
         authStatus: 'authenticated',
@@ -1196,6 +1349,34 @@ describe('narrow shell: one region at a time (A12a)', () => {
       fireEvent.click(blank)
 
       const heading = await screen.findByRole('heading', { level: 1, name: /^New Workspace 3/ }, { timeout: 4000 })
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Create workspace' })).toBeNull())
+      await flushTimers()
+
+      expectFocusOn(heading)
+    })
+
+    it('an example create from the popover also focuses the new tree’s heading (A13 7d)', async () => {
+      const list = [...WORKSPACES]
+      renderWithProviders(<WorkspaceLayout />, {
+        authStatus: 'authenticated',
+        fetchImpl: trpcFetch({
+          workspacesList: () => list,
+          workspaceCreateFromExample: () => {
+            const created = { id: 'w3', title: 'Example: pick a database', summary: null }
+            list.push(created)
+            return created
+          },
+        }),
+      })
+      await within(sidebar()).findByRole('button', { name: rowName(WORKSPACES[0]) })
+      fireEvent.click(within(sidebar()).getByRole('button', { name: 'Create workspace' }))
+      const example = within(await screen.findByRole('dialog', { name: 'Create workspace' })).getByRole('button', {
+        name: /choose a database/i,
+      })
+      act(() => example.focus())
+      fireEvent.click(example)
+
+      const heading = await screen.findByRole('heading', { level: 1, name: 'Example: pick a database' }, { timeout: 4000 })
       await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Create workspace' })).toBeNull())
       await flushTimers()
 

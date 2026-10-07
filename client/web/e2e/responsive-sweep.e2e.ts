@@ -76,6 +76,7 @@ import {
   openNode,
   toTree,
 } from './support/reflow'
+import { auditAfterEach, auditMoment } from './support/axe'
 
 const FOLLOWUP_PLACEHOLDER = 'Ask a follow-up question to explore this further…'
 const M1_FOLLOWUP = 'What would usage tiers look like?'
@@ -125,6 +126,10 @@ const SIGNED_IN_PUBLIC = [
   { row: 'P12', route: 'privacy', path: PATHS.privacy, heading: 'Privacy' },
   { row: 'P12', route: 'terms', path: PATHS.terms, heading: 'Terms' },
 ] as const
+
+// A13 stage 2 (slice 5): the opt-in browser audit of each case's final state at
+// 390 and 1440. Returns at once unless A13_BROWSER_AXE=1; asserts nothing.
+test.afterEach(auditAfterEach)
 
 test.describe('responsive sweep — public states', () => {
   for (const { name, width, height } of MEASURED_SIZES) {
@@ -398,7 +403,7 @@ const openTreeForMenus = async (page: Page, size: Size) => {
     await expectRegionModel(page, 'tree', `${size.width} × ${size.height}, tree`)
   } else {
     await openNode(page, size.width, 'Pricing branch')
-    await expect(page.getByRole('complementary', PANEL_LOCATOR)).toBeVisible()
+    await expect(page.getByRole('region', PANEL_LOCATOR)).toBeVisible()
     await assertTreeVisible(page)
   }
   await markCanvas(page)
@@ -561,6 +566,8 @@ test.describe('responsive sweep — signed-in states', () => {
           }
           await soft.check(`${label}: floor with it open`, () => expectNoShellOverflow(page, `${label} open at ${at}`))
           await evidenceScreenshot(page, width, `a12-s5-${label.replace(/ /g, '-')}`)
+          // A13 slice 5 (opt-in): the overlay is closed before the case ends, so it is audited open here.
+          await auditMoment(page, test.info(), `${label} open`)
           await soft.check(`${label}: closes`, async () => {
             await close()
             await expect(overlay!).toHaveCount(0)
@@ -623,6 +630,7 @@ test.describe('responsive sweep — signed-in states', () => {
           const open = await openTreeMenu(page, tree, menu, card)
           await expectNoShellOverflow(page, `${menu.row} ${card.which} card menu open at ${at}`)
           await evidenceScreenshot(page, width, `a12-${menu.row.toLowerCase()}-${card.which}`)
+          await auditMoment(page, test.info(), `${menu.name}, ${card.which} card, open`)
           await closeTreeMenu(page, open)
         }
       })
@@ -641,7 +649,7 @@ test.describe('responsive sweep — signed-in states', () => {
       const annotations = armAnnotationsAnswer(page, BRANCH_MESSAGES[2].id)
       await signIn(page, size)
       await openNode(page, width, 'Pricing branch')
-      const panel = page.getByRole('complementary', PANEL_LOCATOR)
+      const panel = page.getByRole('region', PANEL_LOCATOR)
       await expect(panel.getByRole('group', { name: 'Branch provenance' })).toBeVisible()
       await annotations()
       await panel.getByRole('button', { name: 'Branch from this reply', exact: true }).click()
@@ -650,6 +658,24 @@ test.describe('responsive sweep — signed-in states', () => {
       const clip = await markMenuScroller(menu)
       test.info().annotations.push({ type: 'clip box', description: clip })
       await expectOverlayInViewport(menu, `follow-up menu at ${at}`, page.locator('[data-e2e="menu-scroller"]'), { timeout: 1500 })
+
+      // A13 browser audit B-08 (axe scrollable-region-focusable, serious): a quote
+      // that overflows its box must be reachable and scrollable by keyboard, so while
+      // it scrolls it is a named, focusable region; one that fits is no Tab stop.
+      const quote = page.locator('[data-followup-quote]')
+      const scrolls = await quote.evaluate((el) => el.scrollHeight > el.clientHeight + 1)
+      // The whole reply is quoted here: it overflows at the audited widths.
+      if (width === 390 || width === 1440) expect(scrolls, `the quote scrolls at ${at}`).toBe(true)
+      if (scrolls) {
+        await expect(quote).toHaveRole('region')
+        await expect(quote).toHaveAccessibleName('Selected text')
+        await expect(quote).toHaveAttribute('tabindex', '0')
+        await quote.focus()
+        await page.keyboard.press('PageDown')
+        await expect.poll(() => quote.evaluate((el) => el.scrollTop), { message: 'the keyboard scrolls the quote' }).toBeGreaterThan(0)
+      } else {
+        await expect(quote).not.toHaveAttribute('tabindex', /.*/)
+      }
     })
 
     if (narrow) {
@@ -675,7 +701,7 @@ test.describe('responsive sweep — signed-in states', () => {
         await refetched
         const body = page.getByText('This conversation isn’t available.', { exact: true })
         await expect(body).toBeVisible()
-        await expect(page.getByRole('complementary', PANEL_LOCATOR)).toHaveCount(0)
+        await expect(page.getByRole('region', PANEL_LOCATOR)).toHaveCount(0)
         await expectRegionModel(page, 'conversation', `S16 ${at}, unavailable`)
         await expectNoShellOverflow(page, `conversation unavailable ${at}`)
         await evidenceScreenshot(page, width, 'a12-s16-unavailable')
@@ -684,7 +710,7 @@ test.describe('responsive sweep — signed-in states', () => {
       test(`collapsed sidebar strip (S17) at ${at}`, async ({ page }) => {
         await signIn(page, size)
         await page.getByRole('button', { name: 'Collapse sidebar', exact: true }).click()
-        const sidebar = page.getByRole('complementary', { name: 'Workspace navigation' })
+        const sidebar = page.getByRole('navigation', { name: 'Workspace navigation' })
         await expect(sidebar.getByRole('button', { name: 'Expand sidebar', exact: true })).toBeVisible()
         await expect(sidebar.getByRole('button', { name: 'Account menu', exact: true })).toBeVisible()
         await expect(sidebar.getByRole('button', { name: 'Create workspace' })).toBeHidden()
@@ -698,7 +724,7 @@ test.describe('responsive sweep — signed-in states', () => {
     test(`merged branch read-only conversation (S18) at ${at}`, async ({ page }) => {
       await signIn(page, size)
       await openNode(page, width, 'Merged pricing idea')
-      const panel = page.getByRole('complementary', PANEL_LOCATOR)
+      const panel = page.getByRole('region', PANEL_LOCATOR)
       await expect(panel.getByRole('heading', { name: 'Merged pricing idea' })).toBeVisible()
       await expect(panel.getByText('This branch has been merged. The conversation is read-only.')).toBeVisible()
       await expectNoShellOverflow(page, `merged read-only ${at}`)
@@ -748,7 +774,7 @@ test.describe('responsive sweep — signed-in states', () => {
       await soft.check('conversation loading', async () => {
         await page.getByRole('tree', TREE_LOCATOR).getByRole('button', { name: 'Open Pricing branch', exact: true }).click()
         if (narrow) await expectRegionModel(page, 'conversation', `S19 conversation loading ${at}`)
-        await expect(page.getByRole('complementary', PANEL_LOCATOR).getByText('Loading messages...')).toBeVisible()
+        await expect(page.getByRole('region', PANEL_LOCATOR).getByText('Loading messages...')).toBeVisible()
         await expectNoShellOverflow(page, `conversation loading ${at}`)
         await evidenceScreenshot(page, width, 'a12-s19-conversation-loading')
       })
@@ -939,7 +965,7 @@ const openFollowupUnderKeyboard = async (page: Page) => {
   const annotations = armAnnotationsAnswer(page, M1_REPLY_ID)
   await signIn(page, M1_DEVICE, { workspaces: POPULATED, fixtures: backend.fixtures })
   await openNode(page, M1_DEVICE.width, LONG_NODE_TITLE)
-  const panel = page.getByRole('complementary', PANEL_LOCATOR)
+  const panel = page.getByRole('region', PANEL_LOCATOR)
   await annotations()
   await panel.getByRole('button', { name: 'Branch from this reply', exact: true }).click()
   const followup = page.getByPlaceholder(FOLLOWUP_PLACEHOLDER)
@@ -1074,7 +1100,7 @@ test.describe('responsive sweep — guided example from the first-run offer at n
 
     // The created example: listed, active, its main topic open in the conversation
     // region under the guide at step 1, focus on the guide's step text.
-    const panel = page.getByRole('complementary', PANEL_LOCATOR)
+    const panel = page.getByRole('region', PANEL_LOCATOR)
     await expect(panel.getByRole('heading', { name: GUIDED_ROOT })).toBeVisible()
     expect(backend.state.created, 'one create').toBe(1)
     await expect(guide.getByRole('list', { name: 'Guide steps' }).locator('[aria-current="step"]')).toHaveText('1. Branch')
@@ -1149,7 +1175,7 @@ const reachScanState = async (page: Page, size: Size, state: ScanState): Promise
     await signIn(page, size, { workspaces: INTRO_WORKSPACES, fixtures: backend.fixtures, guidance: 'fresh' })
     const guide = page.getByRole('region', { name: 'Guide', exact: true })
     await guide.getByRole('button', { name: 'Try guided example', exact: true }).click()
-    await expect(page.getByRole('complementary', PANEL_LOCATOR).getByRole('heading', { name: GUIDED_ROOT })).toBeVisible()
+    await expect(page.getByRole('region', PANEL_LOCATOR).getByRole('heading', { name: GUIDED_ROOT })).toBeVisible()
     await expect(guide.getByRole('list', { name: 'Guide steps' }).locator('[aria-current="step"]')).toHaveText('1. Branch')
     if (isNarrow(size.width)) await expectRegionModel(page, 'conversation', `${at}, guide over the main topic`)
     return { region: guide }
@@ -1161,7 +1187,7 @@ const reachScanState = async (page: Page, size: Size, state: ScanState): Promise
     return { region: page.locator('[data-region="workspaces"]') }
   }
   await openNode(page, size.width, 'Pricing branch')
-  const panel = page.getByRole('complementary', PANEL_LOCATOR)
+  const panel = page.getByRole('region', PANEL_LOCATOR)
   await expect(panel.getByRole('group', { name: 'Branch provenance' })).toBeVisible()
   if (state === 'tree, node open') {
     if (isNarrow(size.width)) {
@@ -1182,6 +1208,36 @@ const reachScanState = async (page: Page, size: Size, state: ScanState): Promise
   return { region: page.locator('[data-region="conversation"]') }
 }
 
+// ---------------------------------------------------------------------------
+// A13 stage 2, Step 0 (coordinator decision): a pending `ui` Button is
+// `aria-disabled` + `aria-busy` (A13 C9) and stays in the reachability scan, so
+// a required case scans one while it is pending. The welcome screen's "New
+// blank workspace" is held pending by a create that never answers.
+// ---------------------------------------------------------------------------
+
+test.describe('responsive sweep — a pending control stays reachable (A13)', () => {
+  for (const size of [
+    { width: 390, height: 844 },
+    { width: 1440, height: 900 },
+  ]) {
+    const at = `${size.width} × ${size.height}`
+
+    test(`welcome screen, "New blank workspace" pending, at ${at}`, async ({ page }) => {
+      await signIn(page, size, {
+        guidance: 'fresh',
+        fixtures: { workspaceCreate: () => new Promise(() => {}) },
+      })
+      const welcome = page.getByRole('region', { name: /opening or creating a workspace/i })
+      const blank = welcome.getByRole('button', { name: 'New blank workspace' })
+      await blank.click()
+      await expect(blank).toHaveAttribute('aria-busy', 'true')
+      await expect(blank).toHaveAttribute('aria-disabled', 'true')
+      await expectNoShellOverflow(page, `pending create ${at}`)
+      await expectReachableTargets(page, welcome, `welcome, create pending, ${at}`)
+    })
+  }
+})
+
 test.describe('responsive sweep — touch', () => {
   test.use(TOUCH_DEVICE)
 
@@ -1194,7 +1250,7 @@ test.describe('responsive sweep — touch', () => {
       await signIn(page, size, { workspaces: POPULATED, fixtures })
       expect(await page.evaluate(() => matchMedia('(hover: none)').matches), 'the device reports no hover').toBe(true)
       const tree = page.getByRole('tree', TREE_LOCATOR)
-      const panel = page.getByRole('complementary', PANEL_LOCATOR)
+      const panel = page.getByRole('region', PANEL_LOCATOR)
 
       // Workspaces: the list landing; tap the workspace.
       await expectListLanding(page, width, `${at}, list`)
