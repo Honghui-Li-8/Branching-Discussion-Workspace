@@ -44,6 +44,7 @@ import {
   SUGGESTED_FOLLOW_UP,
   chipText,
 } from '../src/components/guidance/guidanceCopy'
+import { INTRO_WORKSPACE_TITLE } from '../src/components/guidance/introWorkspace'
 
 /** ADR-0004 — Tailwind's default set. `lg` is the product's canonical boundary. */
 const BREAKPOINTS = [
@@ -293,6 +294,12 @@ const TREE_WORKSPACE_ID = 'e2e-w1'
 const POPULATED: MockWorkspace[] = [
   { id: TREE_WORKSPACE_ID, title: 'MVP Branching Decisions', summary: 'Should we branch this?' },
 ]
+
+/**
+ * A09: the same populated tree under the login-seeded intro workspace's title,
+ * the only workspace the first-run offer shows on (R1 item 3).
+ */
+const POPULATED_INTRO: MockWorkspace[] = [{ ...POPULATED[0], title: INTRO_WORKSPACE_TITLE }]
 
 const nodeRow = (
   id: string,
@@ -1796,7 +1803,7 @@ test.describe('reflow contract (ADR-0004) — guided first run (A09)', () => {
     })
 
     test(`first-run offer (G0) at ${name} (${width}px)`, async ({ page }) => {
-      await mockAuthenticated(page, { workspaces: POPULATED, fixtures: TREE_FIXTURES, guidance: 'fresh' })
+      await mockAuthenticated(page, { workspaces: POPULATED_INTRO, fixtures: TREE_FIXTURES, guidance: 'fresh' })
       await page.setViewportSize({ width, height: 900 })
       await page.goto(PATHS.root)
       await page.waitForLoadState('networkidle')
@@ -1809,7 +1816,7 @@ test.describe('reflow contract (ADR-0004) — guided first run (A09)', () => {
         GUIDE_ACTION_LABELS['new-blank-workspace'],
         GUIDE_ACTION_LABELS['not-now'],
       ])
-      // The workspace under the offer is the populated tree, not the welcome.
+      // The workspace under the offer is the populated intro tree, not the welcome.
       await expect(page.getByRole('tree', { name: 'Discussion tree' }).getByRole('treeitem')).toHaveCount(
         VISIBLE_CARD_COUNT,
       )

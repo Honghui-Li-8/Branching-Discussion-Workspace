@@ -18,6 +18,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 
 import { WorkspaceLayout } from '../WorkspaceLayout'
+import { GUIDE_LIVE_CLEAR_MS } from './guidanceState'
 import { TEST_USER, renderWithProviders } from '../../testing/renderWithProviders'
 import { seriousViolations } from '../../testing/axe'
 import { setActiveWorkspaceId, setOpenNodeId } from '../../store/slices/appShellSlice'
@@ -25,9 +26,11 @@ import { readGuidance, writeGuidance, type GuidanceRecord } from '../../lib/guid
 import { getGuidanceSession } from './guidanceSession'
 import { CLOSING_NOTES, OFFER_TEXT, OFF_PATH_COPY } from './guidanceCopy'
 import {
+  INTRO_WORKSPACE,
   OWN_WORKSPACE,
   createGuidanceBackend,
   guidedExampleRows,
+  introWorkspaceRoot,
   ownWorkspaceRoot,
   type GuidanceBackend,
 } from './guidanceFixtures'
@@ -104,19 +107,25 @@ const openWhenSelected = async (
   })
 }
 
-/** The offer, once the own workspace and its tree have loaded and create is available. */
+/** The intro workspace's main topic in the tree. */
+const INTRO_ROOT = /Should I build this project now/
+
+/** A backend holding only the login-seeded intro workspace: the offer's one home (R1 item 3). */
+const introBackend = () => createGuidanceBackend({ workspaces: [INTRO_WORKSPACE], nodes: [introWorkspaceRoot()] })
+
+/** The offer, once the intro workspace and its tree have loaded and create is available. */
 const offerReady = async () => {
   const tryButton = await within(await screen.findByRole('region', { name: 'Guide' })).findByRole('button', {
     name: 'Try guided example',
   })
   await waitFor(() => expect(tryButton).toHaveProperty('disabled', false))
-  await screen.findByRole('treeitem', { name: /My root/ })
+  await screen.findByRole('treeitem', { name: INTRO_ROOT })
   return tryButton
 }
 
 describe('guide region: offer, steps and completion (A09)', () => {
-  it('offer: a populated workspace with no record offers the guided example first; the live region is empty', async () => {
-    const backend = createGuidanceBackend({ workspaces: [OWN_WORKSPACE], nodes: [ownWorkspaceRoot()] })
+  it('offer: the populated intro workspace with no record offers the guided example first; the live region is empty', async () => {
+    const backend = introBackend()
     const { container } = renderGuide(backend)
     await offerReady()
 
@@ -130,8 +139,36 @@ describe('guide region: offer, steps and completion (A09)', () => {
     expect(await seriousViolations(container)).toHaveLength(0)
   })
 
+  it('offer: only on the login-seeded intro workspace; any other workspace shows nothing and writes no record', async () => {
+    // The own workspace is listed first, so it is the one auto-selected.
+    const backend = createGuidanceBackend({
+      workspaces: [OWN_WORKSPACE, INTRO_WORKSPACE],
+      nodes: [ownWorkspaceRoot(), introWorkspaceRoot()],
+    })
+    const { store } = renderGuide(backend)
+    await screen.findByRole('treeitem', { name: /My root/ })
+
+    expect(store.getState().appShell.activeWorkspaceId).toBe(OWN_WORKSPACE.id)
+    expect(guide().textContent).toBe('')
+    expect(guideButtons()).toEqual([])
+    expect(readGuidance(TEST_USER.id)).toBeNull()
+
+    act(() => {
+      store.dispatch(setActiveWorkspaceId(INTRO_WORKSPACE.id))
+    })
+    await offerReady()
+    expect(within(guide()).getByText(OFFER_TEXT)).toBeTruthy()
+
+    act(() => {
+      store.dispatch(setActiveWorkspaceId(OWN_WORKSPACE.id))
+    })
+    await screen.findByRole('treeitem', { name: /My root/ })
+    expect(guide().textContent).toBe('')
+    expect(live().textContent).toBe('')
+  })
+
   it('journey: steps follow the workspace, focus lands once after the create and never on a derived change', async () => {
-    const backend = createGuidanceBackend({ workspaces: [OWN_WORKSPACE], nodes: [ownWorkspaceRoot()] })
+    const backend = introBackend()
     const { store, queryClient, container } = renderGuide(backend)
     const tryButton = await offerReady()
 
@@ -178,7 +215,7 @@ describe('guide region: offer, steps and completion (A09)', () => {
     await refetch(queryClient)
     await waitFor(() => expect(within(guide()).getByText(STEP_3)).toBeTruthy())
     expect(currentStep()?.textContent).toBe('3. Approve')
-    expect(live().textContent).toBe('Step 2 of 4: Explore.')
+    expect(live().textContent).toBe('')
     expect(document.activeElement).toBe(step1)
     expect(await seriousViolations(container)).toHaveLength(0)
 
@@ -193,7 +230,7 @@ describe('guide region: offer, steps and completion (A09)', () => {
     expect(currentStep()?.textContent).toBe('4. Resume')
     expect(guideButtons()).toEqual(['Hide guide', 'Continue on your own', 'Start a fresh example'])
     await waitFor(() => expect(readGuidance(TEST_USER.id)?.status).toBe('completed'))
-    expect(live().textContent).toBe('Step 2 of 4: Explore.')
+    expect(live().textContent).toBe('')
     expect(document.activeElement).toBe(step1)
     expect(await seriousViolations(container)).toHaveLength(0)
   })
@@ -268,7 +305,7 @@ describe('guide region: offer, steps and completion (A09)', () => {
   })
 
   it('offer: Not now records declined and leaves a focused note, with no tRPC call', async () => {
-    const backend = createGuidanceBackend({ workspaces: [OWN_WORKSPACE], nodes: [ownWorkspaceRoot()] })
+    const backend = introBackend()
     const { container } = renderGuide(backend)
     await offerReady()
     const callsBefore = backend.calls.length
@@ -283,7 +320,7 @@ describe('guide region: offer, steps and completion (A09)', () => {
   })
 
   it('offer: New blank workspace creates a blank workspace and the offer does not follow it', async () => {
-    const backend = createGuidanceBackend({ workspaces: [OWN_WORKSPACE], nodes: [ownWorkspaceRoot()] })
+    const backend = introBackend()
     const { store } = renderGuide(backend)
     await offerReady()
 
@@ -297,14 +334,14 @@ describe('guide region: offer, steps and completion (A09)', () => {
   })
 
   it('offer: a failed create says so in the guide and the same button retries', async () => {
-    const backend = createGuidanceBackend({ workspaces: [OWN_WORKSPACE], nodes: [ownWorkspaceRoot()] })
+    const backend = introBackend()
     backend.failNext('workspaceCreateFromExample')
     const { store, container } = renderGuide(backend)
     const tryButton = await offerReady()
 
     fireEvent.click(tryButton)
     expect((await within(guide()).findByRole('alert')).textContent).toMatch(/went wrong/i)
-    expect(store.getState().appShell.activeWorkspaceId).toBe(OWN_WORKSPACE.id)
+    expect(store.getState().appShell.activeWorkspaceId).toBe(INTRO_WORKSPACE.id)
     expect(readGuidance(TEST_USER.id)).toBeNull()
     expect(await seriousViolations(container)).toHaveLength(0)
 
@@ -315,17 +352,17 @@ describe('guide region: offer, steps and completion (A09)', () => {
   })
 
   it('existing suites: the shared harness seeds declined by default, so a signed-in shell shows no offer', async () => {
-    const backend = createGuidanceBackend({ workspaces: [OWN_WORKSPACE], nodes: [ownWorkspaceRoot()] })
+    const backend = introBackend()
     // No `guidance` option: what WorkspaceLayout.test.tsx and every other signed-in suite get (H2).
     renderWithProviders(<WorkspaceLayout />, { authStatus: 'authenticated', fetchImpl: backend.fetchImpl })
-    await screen.findByRole('treeitem', { name: /My root/ })
+    await screen.findByRole('treeitem', { name: INTRO_ROOT })
 
     expect(within(guide()).queryByText(OFFER_TEXT)).toBeNull()
     expect(guideButtons()).toEqual([])
   })
 
   it('a declined record shows nothing; the region and its live region stay mounted, empty', async () => {
-    const backend = createGuidanceBackend({ workspaces: [OWN_WORKSPACE], nodes: [ownWorkspaceRoot()] })
+    const backend = introBackend()
     renderGuide(backend, {
       v: 1,
       status: 'declined',
@@ -334,7 +371,7 @@ describe('guide region: offer, steps and completion (A09)', () => {
       collapsed: false,
       updatedAt: '2026-01-01T00:00:00.000Z',
     })
-    await screen.findByRole('treeitem', { name: /My root/ })
+    await screen.findByRole('treeitem', { name: INTRO_ROOT })
 
     expect(guide().textContent).toBe('')
     expect(live().textContent).toBe('')
@@ -413,6 +450,83 @@ describe('guide region: holds, off-path, hide and end, cross-tab reads (A09)', (
     expect(live().textContent).toBe('Step 2 of 4: Explore.')
     expect(guideButton('Open main topic')).toBeNull()
     expect(document.activeElement).toBe(document.body)
+  })
+
+  /** Every non-empty text the guide's live region takes, in order, until `stop()`. */
+  const recordLive = () => {
+    const said: string[] = []
+    const observer = new MutationObserver(() => {
+      if (live().textContent) said.push(live().textContent as string)
+    })
+    observer.observe(live(), { childList: true, characterData: true, subtree: true })
+    return { said, stop: () => observer.disconnect() }
+  }
+
+  it('L1: each step change is said once; the next state with nothing to say empties the live region', async () => {
+    const { store, queryClient, backend } = await startedGuide()
+    await waitFor(() => expect(within(guide()).getByText(STEP_1)).toBeTruthy())
+    // Reached without a create: mounted and idle, so empty.
+    expect(live().textContent).toBe('')
+    const live$ = recordLive()
+
+    act(() => {
+      store.dispatch(setOpenNodeId('child-1'))
+    })
+    backend.addChild('guided-0-root', 'child-1')
+    await refetch(queryClient)
+    await waitFor(() => expect(within(guide()).getByText(STEP_2)).toBeTruthy())
+    expect(live().textContent).toBe('Step 2 of 4: Explore.')
+    // An unrelated re-render (a refetch with nothing new) does not say it again.
+    await refetch(queryClient)
+
+    // Approve and Resume are the product's to announce: the stale step goes at once.
+    backend.setStatus('child-1', 'needs_approval')
+    await refetch(queryClient)
+    await waitFor(() => expect(within(guide()).getByText(STEP_3)).toBeTruthy())
+    expect(live().textContent).toBe('')
+    act(() => {
+      store.dispatch(setOpenNodeId('guided-0-root'))
+    })
+    backend.setStatus('child-1', 'merged')
+    await refetch(queryClient)
+    await waitFor(() => expect(within(guide()).getByText(STEP_4)).toBeTruthy())
+    await waitFor(() => expect(readGuidance(TEST_USER.id)?.status).toBe('completed'))
+    expect(live().textContent).toBe('')
+    fireEvent.click(guideButton('Continue on your own') as HTMLElement)
+    expect(within(guide()).getByText(CLOSING_NOTES.finished)).toBeTruthy()
+    expect(live().textContent).toBe('')
+
+    live$.stop()
+    expect(live$.said).toEqual(['Step 2 of 4: Explore.'])
+  })
+
+  it('L1: idle on an announced step, the live region empties after GUIDE_LIVE_CLEAR_MS and stays empty', async () => {
+    // Fake time that still moves with the clock, so the fake server answers as usual.
+    jest.useFakeTimers({ advanceTimers: true })
+    try {
+      const { store, queryClient, backend } = await startedGuide()
+      await waitFor(() => expect(within(guide()).getByText(STEP_1)).toBeTruthy())
+      const live$ = recordLive()
+      act(() => {
+        store.dispatch(setOpenNodeId('child-1'))
+      })
+      backend.addChild('guided-0-root', 'child-1')
+      await refetch(queryClient)
+      await waitFor(() => expect(within(guide()).getByText(STEP_2)).toBeTruthy())
+      expect(live().textContent).toBe('Step 2 of 4: Explore.')
+
+      act(() => {
+        jest.advanceTimersByTime(GUIDE_LIVE_CLEAR_MS)
+      })
+      expect(live().textContent).toBe('')
+      expect(within(guide()).getByText(STEP_2)).toBeTruthy()
+      await refetch(queryClient)
+      expect(live().textContent).toBe('')
+      live$.stop()
+      expect(live$.said).toEqual(['Step 2 of 4: Explore.'])
+    } finally {
+      jest.useRealTimers()
+    }
   })
 
   it('H1, approve: the main topic opens before the list shows the branch merged; Approve holds with no Open branch', async () => {
@@ -604,7 +718,7 @@ describe('guide region: holds, off-path, hide and end, cross-tab reads (A09)', (
   })
 
   it('M3: another tab declining removes the offer here', async () => {
-    const backend = createGuidanceBackend({ workspaces: [OWN_WORKSPACE], nodes: [ownWorkspaceRoot()] })
+    const backend = introBackend()
     renderGuide(backend)
     await offerReady()
 
@@ -615,7 +729,7 @@ describe('guide region: holds, off-path, hide and end, cross-tab reads (A09)', (
   })
 
   it('M3: another tab’s new example is not ended by this tab’s older list', async () => {
-    const backend = createGuidanceBackend({ workspaces: [OWN_WORKSPACE], nodes: [ownWorkspaceRoot()] })
+    const backend = introBackend()
     const { queryClient } = renderGuide(backend)
     await offerReady()
 
@@ -657,7 +771,7 @@ describe('guide region: holds, off-path, hide and end, cross-tab reads (A09)', (
     const getItem = jest.spyOn(Storage.prototype, 'getItem').mockImplementation(blocked)
     const setItem = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(blocked)
     try {
-      const backend = createGuidanceBackend({ workspaces: [OWN_WORKSPACE], nodes: [ownWorkspaceRoot()] })
+      const backend = introBackend()
       const { container } = renderGuide(backend)
       fireEvent.click(await offerReady())
 

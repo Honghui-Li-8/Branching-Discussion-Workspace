@@ -19,7 +19,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 const SCRIPT = join(__dirname, 'journey-env.sh')
 const MARKER = '# written by scripts/journey-env.sh'
@@ -99,6 +99,8 @@ describe('journey-env.sh — database name guard', () => {
     ['bdw_dev', 'postgresql://postgres@127.0.0.1:5432/bdw_dev'],
     ['a longer name', 'postgresql://postgres@127.0.0.1:5432/bdw_a09_e2e_copy'],
     ['a query string after the name', 'postgresql://postgres@127.0.0.1:5432/bdw_a09_e2e?sslmode=disable'],
+    ['bdw behind a query string that ends in the name', 'postgresql://postgres@127.0.0.1:5432/bdw?application_name=/bdw_a09_e2e'],
+    ['bdw behind a fragment that ends in the name', 'postgresql://postgres@127.0.0.1:5432/bdw#/bdw_a09_e2e'],
   ])('refuses %s with exit 2, before anything is created or written', (_, url) => {
     const box = createSandbox()
     const result = box.run({ JOURNEY_DATABASE_URL: url })
@@ -265,6 +267,53 @@ describe('journey-env.sh — a run', () => {
     expect(box.calls()).toContain(`yarn DATABASE_URL=${url}`)
   })
 
+  it('JOURNEY_ENV_FILES=skip creates and migrates the database and writes no env file', () => {
+    const box = createSandbox()
+    box.setDatabaseExists(false)
+
+    const result = box.run({ JOURNEY_ENV_FILES: 'skip' })
+
+    expect(result.status).toBe(0)
+    expect(box.calls()).toEqual([
+      `pg_isready -q -d ${MAINTENANCE_URL}`,
+      expect.stringMatching(new RegExp(`^psql ${MAINTENANCE_URL} .*datname = 'bdw_a09_e2e'`)),
+      `createdb --maintenance-db=${MAINTENANCE_URL} bdw_a09_e2e`,
+      'yarn workspace server db:migrate',
+      `yarn DATABASE_URL=${DATABASE_URL}`,
+    ])
+    expect(existsSync(box.serverEnv)).toBe(false)
+    expect(existsSync(box.clientEnv)).toBe(false)
+    expect(result.stdout).toContain('env files: skipped')
+  })
+
+  it('JOURNEY_ENV_FILES=skip runs beside a developer’s own .env.local files and leaves them as they are', () => {
+    const box = createSandbox()
+    box.setDatabaseExists(true)
+    const own = 'DATABASE_URL=postgresql://me@127.0.0.1:5432/my_dev\n'
+    writeFileSync(box.serverEnv, own)
+    const elsewhere = join(box.root, 'someone-elses.env')
+    writeFileSync(elsewhere, 'VITE_API_URL=http://127.0.0.1:3000\n')
+    symlinkSync(elsewhere, box.clientEnv)
+
+    const result = box.run({ JOURNEY_ENV_FILES: 'skip' })
+
+    expect(result.status).toBe(0)
+    expect(box.calls()).toContain(`yarn DATABASE_URL=${DATABASE_URL}`)
+    expect(readFileSync(box.serverEnv, 'utf8')).toBe(own)
+    expect(readFileSync(elsewhere, 'utf8')).toBe('VITE_API_URL=http://127.0.0.1:3000\n')
+  })
+
+  it('refuses an unknown JOURNEY_ENV_FILES value with exit 2, before anything runs', () => {
+    const box = createSandbox()
+
+    const result = box.run({ JOURNEY_ENV_FILES: 'skp' })
+
+    expect(result.status).toBe(2)
+    expect(result.stderr).toContain('JOURNEY_ENV_FILES')
+    expect(box.calls()).toEqual([])
+    expect(existsSync(box.serverEnv)).toBe(false)
+  })
+
   it('replaces a marked file whose content changed', () => {
     const box = createSandbox()
     box.setDatabaseExists(true)
@@ -275,5 +324,64 @@ describe('journey-env.sh — a run', () => {
     expect(result.status).toBe(0)
     expect(result.stdout).toContain(`${box.clientEnv}: written`)
     expect(envValue(box.clientEnv, 'VITE_API_URL')).toBe('http://127.0.0.1:3109')
+  })
+})
+
+/**
+ * A09b's `client/web/e2e/journey.prepare.ts` runs this script before the
+ * journey's API server. The journey passes every server and Vite setting as
+ * process env, so the run must leave a worktree's env files exactly as it found
+ * them: none created where there were none, and a developer's own left alone.
+ */
+describe('journey.prepare.ts — the journey run writes no env file', () => {
+  const REPO = join(__dirname, '..')
+  const TSX = join(REPO, 'node_modules', '.bin', 'tsx')
+  const DATABASE_URL = 'postgresql://postgres@127.0.0.1:5432/bdw_a09_e2e'
+
+  const prepareIn = (box: Sandbox) => {
+    const e2e = join(box.root, 'client', 'web', 'e2e')
+    mkdirSync(e2e, { recursive: true })
+    writeFileSync(join(box.root, 'client', 'web', 'package.json'), '{ "type": "module" }\n')
+    for (const file of ['journey.prepare.ts', 'journeyEnvironment.ts']) {
+      copyFileSync(join(REPO, 'client', 'web', 'e2e', file), join(e2e, file))
+    }
+    const result = spawnSync(TSX, [join(e2e, 'journey.prepare.ts')], {
+      cwd: tmpdir(),
+      encoding: 'utf8',
+      env: {
+        PATH: `${join(box.root, 'stub-bin')}:${dirname(process.execPath)}:/usr/bin:/bin`,
+        HOME: box.root,
+        STUB_LOG: join(box.root, 'stub.log'),
+        JOURNEY_DATABASE_URL: DATABASE_URL,
+        DATABASE_URL,
+      },
+    })
+    return { status: result.status, stderr: result.stderr }
+  }
+
+  it('a worktree with no env files still has none after the bootstrap', () => {
+    const box = createSandbox()
+    box.setDatabaseExists(true)
+
+    const result = prepareIn(box)
+
+    expect(result.stderr).toContain('database ready')
+    expect(result.status).toBe(0)
+    expect(box.calls()).toContain(`yarn DATABASE_URL=${DATABASE_URL}`)
+    expect(existsSync(box.serverEnv)).toBe(false)
+    expect(existsSync(box.clientEnv)).toBe(false)
+  })
+
+  it('runs beside a developer’s own server/.env.local and leaves it byte for byte', () => {
+    const box = createSandbox()
+    box.setDatabaseExists(true)
+    const own = 'DATABASE_URL=postgresql://me@127.0.0.1:5432/my_dev\n'
+    writeFileSync(box.serverEnv, own)
+
+    const result = prepareIn(box)
+
+    expect(result.status).toBe(0)
+    expect(readFileSync(box.serverEnv, 'utf8')).toBe(own)
+    expect(existsSync(box.clientEnv)).toBe(false)
   })
 })

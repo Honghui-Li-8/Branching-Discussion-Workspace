@@ -10,6 +10,7 @@
 
 import type { NodeStatus } from '@branching/shared/router/schemas/core'
 import type { GuidanceRecord } from '../../lib/guidancePreference'
+import { INTRO_WORKSPACE_TITLE } from './introWorkspace'
 
 export type GuidanceQueryState = 'loading' | 'failed' | 'ready'
 
@@ -36,6 +37,11 @@ export type GuidanceCreateInFlight =
 export type GuidanceFacts = {
   record: GuidanceRecord | null
   activeWorkspaceId: string | null
+  /**
+   * The active workspace's title from the `workspacesList` query; null while
+   * the list has not returned it. The offer reads it to find the intro workspace.
+   */
+  activeWorkspaceTitle: string | null
   openNodeId: string | null
   /** The `workspacesList` query's state — never the store's array, which starts empty (M2). */
   workspacesListState: GuidanceQueryState
@@ -103,6 +109,14 @@ export const GUIDE_ANNOUNCEMENTS = {
   /** On entry to Explore, when the branch appears. Approve and Resume are the product's to announce. */
   explore: 'Step 2 of 4: Explore.',
 } as const
+
+/**
+ * How long an announcement stays in the guide's polite region before it is
+ * cleared, so the region is empty when idle and never holds a stale step
+ * (A09 spec, "empty when idle"; review L1). Long enough for a screen reader
+ * to finish the focused step text first; React Aria's live-announcer default.
+ */
+export const GUIDE_LIVE_CLEAR_MS = 7000
 
 const NONE: DerivedGuide = {
   kind: 'none',
@@ -197,8 +211,12 @@ export const deriveGuide = (facts: GuidanceFacts): DerivedGuide => {
   // W0 is the welcome screen's, not the guide's: no workspace, no guide.
   if (activeWorkspaceId === null) return NONE
 
-  // Offer: no record for this user in this browser.
-  if (record === null) return deriveOffer(facts)
+  // Offer: no record for this user in this browser, and the active workspace
+  // is the login-seeded intro workspace (R1 item 3) — recognised by its title,
+  // the rule the server's login lookup uses. Any other workspace shows nothing.
+  if (record === null) {
+    return facts.activeWorkspaceTitle === INTRO_WORKSPACE_TITLE ? deriveOffer(facts) : NONE
+  }
 
   if (record.status === 'declined' || record.status === 'ended') return NONE
   if (record.workspaceId === null || record.startingNodeId === null) return NONE
