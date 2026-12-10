@@ -2,6 +2,10 @@
 
 Trellis (a branching discussion workspace) is a full-stack MVP for structured reasoning. Instead of forcing every subtopic into one linear chat thread, it lets you branch a focused child discussion from a specific span of assistant output and keep the branch origin attached to the data model.
 
+# Status
+
+Paused development since moved to work on a Claude skill & toolkit, also part of project idea here for managing agent work.
+
 ## Preview
 
 Screenshots and a demo clip are pending the MVP 1.5A visual pass (shadcn/ui integration, design tokens, first-run flow - see [Where this is going](#where-this-is-going)). The current UI is functional but not the intended visual direction yet. Until then, `ARCHITECTURE_DIAGRAM.md` covers the runtime flow, and the seed data under [Example workspace](#example-workspace) reproduces a full demo locally.
@@ -215,7 +219,8 @@ The remaining gap to a production platform is mostly operational and AI-depth wo
 
 ## Where this is going
 
-Current phase is MVP 1.5A, Product Face. The branching engine (workspace, node tree, node-scoped conversation, turn pipeline, SSE streaming, branch provenance) is built. This phase makes that engine legible and demoable: UI foundation, public routes, first-run flow, accessibility baseline. It adds no new AI capability.
+The current phase is MVP 1.5A, Product Face. The branching engine (workspace, node tree, node-scoped conversation, turn pipeline, SSE streaming, branch provenance) is built. This phase makes that engine legible and demoable: UI foundation, public routes, first-run flow, accessibility baseline. It adds no new AI capability.
+(MVP 1.5 A-D was finished, but needs a core capability upgrade on MVP 2, and priority shifted on project, so work stays as trails not yet merged in)
 
 Past MVP 1.5, the AI-depth direction, in order:
 
