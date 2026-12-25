@@ -3126,7 +3126,8 @@ test.describe('links in running text are underlined (A13 stage 2, A08b)', () => 
  *   `aria-hidden` and `tabindex=0` by design and pass focus on as it arrives.
  *   The menu is not modal (A11d; its keyboard model is A11e's): Tab from its
  *   last control closes it and lands on "Branch from this reply", Shift+Tab
- *   from its first leaves it open and lands back in the panel. So each press is
+ *   from its first lands back in the panel, and A11e closes it there (B-09:
+ *   focus settled outside closes the menu; focus stays). So each press is
  *   checked until focus leaves the menu, and the first landing outside too.
  * - B-07, the sidebar's Radix menus: while one is open, `hideOthers` hides the
  *   shell, and the menu holds Tab and Shift+Tab, so focus stays in the menu.

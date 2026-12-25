@@ -38,6 +38,7 @@ import {
   armAnnotationsAnswer,
   BRANCH_FOLLOWUP,
   BRANCHED_REPLY_ID,
+  ROOT_MESSAGES,
   createBranchingBackend,
 } from './support/shellMocks'
 import {
@@ -892,6 +893,83 @@ test.describe('the follow-up menu fits a short list (A11d × A12a, 844 × 390)',
       expect(fit.scrolls, `menu ${fit.height}px in a ${fit.listHeight}px list scrolls`).toBe(false)
     })
   }
+})
+
+/**
+ * A11e (the 390 walk's F1): the open follow-up menu paints, and takes the
+ * pointer, above a later reply's highlight. Each reply's annotator puts its
+ * highlight layer at `z-index: 1`, the popup's own level, so a later reply's
+ * layer — later in the DOM — was drawn over the menu, and its highlight spans
+ * (`pointer-events: auto`) took the taps meant for the follow-up box. At
+ * 844 × 390, with a highlighted reply straight after the one branched from,
+ * the menu lies over that highlight.
+ */
+test.describe('the follow-up menu is above a later reply\'s highlight (A11e, F1)', () => {
+  const LATER_REPLY_ID = 'a1b2c3d4-0000-4000-8000-000000000003'
+  const LATER_REPLY = Array.from({ length: 4 }, () => BRANCH_REPLY_PARAGRAPH).join('\n\n')
+
+  test('844 × 390: a tap on the follow-up box over the highlight reaches the box', async ({ page }) => {
+    const backend = createBranchingBackend()
+    const fixtures: TrpcFixtures = {
+      ...backend.fixtures,
+      messagesByNode: (input) =>
+        nodeIdOf(input) === 'n-root'
+          ? [...ROOT_MESSAGES, messageRow(LATER_REPLY_ID, 'n-root', 'assistant', LATER_REPLY, 2)]
+          : backend.fixtures.messagesByNode(input),
+      // The later reply is highlighted end to end: a branch made from all of it.
+      messageAnnotationsByMessage: (input) =>
+        (input as { messageId?: string } | undefined)?.messageId === LATER_REPLY_ID
+          ? [
+              {
+                id: 'e2e-later-reply-branch',
+                messageId: LATER_REPLY_ID,
+                leadsToNodeId: 'n-branch',
+                kind: 'branch',
+                quote: LATER_REPLY,
+                startOffset: 0,
+                endOffset: LATER_REPLY.replace(/\n\n/g, '').length,
+                selectorJson: {
+                  selector: [{ quote: LATER_REPLY, start: 0, end: LATER_REPLY.replace(/\n\n/g, '').length }],
+                },
+                createdByUserId: 'e2e-user',
+                createdAt: new Date(Date.UTC(2026, 0, 2)).toISOString(),
+                updatedAt: new Date(Date.UTC(2026, 0, 2)).toISOString(),
+                deletedAt: null,
+              },
+            ]
+          : [],
+    }
+    const { panel, openMenu } = await openRootForBranching(page, LANDSCAPE_844, { ...backend, fixtures })
+    const laterHighlight = panel.locator('.r6o-span-highlight-layer .r6o-annotation')
+    await openMenu.click()
+    const followup = page.getByPlaceholder(FOLLOWUP_PLACEHOLDER)
+    await expect(followup).toBeFocused()
+    await expect.poll(async () => (await followupMenuFit(page)).inside, { message: 'menu inside the list' }).toBe(true)
+    await expect(laterHighlight.first()).toBeAttached()
+
+    // The centre of the follow-up box lies over the later reply's highlight.
+    const centre = await followup.evaluate((box) => {
+      const rect = box.getBoundingClientRect()
+      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+    })
+    const LATER_HIGHLIGHT = '.r6o-annotation[data-annotation="e2e-later-reply-branch"]'
+    const at = await page.evaluate(
+      ({ x, y, highlight }) => ({
+        overlaps: document.elementsFromPoint(x, y).some((element) => element.matches(highlight)),
+        top: document.elementFromPoint(x, y)?.matches('textarea[aria-label="Follow-up question"]') ?? false,
+      }),
+      { ...centre, highlight: LATER_HIGHLIGHT },
+    )
+    expect(at.overlaps, 'the menu lies over the later reply\'s highlight').toBe(true)
+    // Topmost there is the box, not the highlight.
+    expect(at.top, 'document.elementFromPoint over the follow-up box is the textbox').toBe(true)
+
+    // And a tap there lands in the box.
+    await page.mouse.click(centre.x, centre.y)
+    await expect(followup).toBeFocused()
+    await page.keyboard.type('Tapped in')
+    await expect(followup).toHaveValue('Tapped in')
+  })
 })
 
 /**

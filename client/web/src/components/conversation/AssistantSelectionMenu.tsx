@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties, MouseEvent, RefObject } from 'react'
 import { ICONS } from '../../lib/icons'
 import { boxHeight, visibleBox } from '../../lib/visibleBox'
+import { zIndex } from '../../theme/zIndex'
 
 // ── Hardcoded suggestions (placeholder — replace with computed suggestions) ──
 const BRANCH_SUGGESTIONS = [
@@ -344,7 +345,15 @@ type AssistantSelectionMenuProps = {
    * (a new object) shows again.
    */
   failure?: { text: string } | null
+  /**
+   * Focus settled on a control outside the popup (A11e, A13 B-09): close
+   * without moving focus, as the library's own Tab-out close does.
+   */
+  onFocusLeave?: () => void
 }
+
+/** `@floating-ui/react`'s focus guards: outside the popup, but they pass focus on. */
+const FOCUS_GUARD = '[data-floating-ui-focus-guard]'
 
 export const AssistantSelectionMenu = ({
   selectedText,
@@ -359,6 +368,7 @@ export const AssistantSelectionMenu = ({
   initialDraft = '',
   onDraftChange,
   failure = null,
+  onFocusLeave,
 }: AssistantSelectionMenuProps) => {
   const [inputText, setInputText] = useState(initialDraft)
   const [suggestionConflictError, setSuggestionConflictError] = useState<string | null>(null)
@@ -375,6 +385,14 @@ export const AssistantSelectionMenu = ({
   const fitHeight = useFitHeight(menuRef)
   const quoteRef = useRef<HTMLDivElement | null>(null)
   const quoteScrolls = useScrollsVertically(quoteRef, selectedText)
+  // A11e (the 390 walk's F1): the popup is the library's `.r6o-popup`, at
+  // `z-index: 1`, the level each reply's highlight layer also takes, so a later
+  // reply's layer, later in the DOM, painted over the menu and its highlights
+  // took the taps. The popup takes the popover role's level instead.
+  useLayoutEffect(() => {
+    const popup = menuRef.current?.closest<HTMLElement>('.r6o-popup')
+    if (popup) popup.style.zIndex = String(zIndex.popoverMenu)
+  }, [])
   // A12c: the browser scrolls a focused control into the menu at its height at
   // that moment; a cap that then shrinks (the panel scrolled, by the caret, the
   // focus or the reader) left it below the menu's own scrollport, out of sight
@@ -450,9 +468,11 @@ export const AssistantSelectionMenu = ({
   // A11e: Escape closes the menu. The annotator registers no dismiss hook, so
   // Escape did nothing. Listened for on the document while the menu is open,
   // not on the menu: a drag-opened menu does not take focus (moving it would
-  // collapse the selection), so its Escape arrives on <body> (review M2). An
-  // Escape aimed at another control — focus outside the menu and not on the
-  // page itself — is left to that control.
+  // collapse the selection), so its Escape arrives where the drag left focus:
+  // the reply's text, which the annotator makes focusable (tabindex -1) and
+  // which holds the popup, or <body> (review M2). An Escape aimed at another
+  // control — focus outside the menu and not on the page or that text — is
+  // left to that control.
   const dismissRef = useRef(dismissAndRestoreFocus)
   useLayoutEffect(() => {
     dismissRef.current = dismissAndRestoreFocus
@@ -463,7 +483,8 @@ export const AssistantSelectionMenu = ({
       // marked isComposing.
       if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229 || event.defaultPrevented) return
       const focused = document.activeElement
-      const focusOnPage = !focused || focused === document.body
+      const focusOnPage =
+        !focused || focused === document.body || focused === menuRef.current?.closest('.r6o-annotatable')
       // The popup root, not just the menu: Tab from Branch reaches the
       // library's own close button, a sibling of the menu inside `.r6o-popup`.
       const menuScope = menuRef.current?.closest('.r6o-popup') ?? menuRef.current
@@ -474,6 +495,37 @@ export const AssistantSelectionMenu = ({
     }
     document.addEventListener('keydown', handleKeyDown)
     return () => document.removeEventListener('keydown', handleKeyDown)
+  }, [])
+
+  // A11e (A13 B-09): the popup closes when focus settles outside it. The
+  // library closes it only from its end guard (Tab out); its start guard
+  // (Shift+Tab out) hands focus to the previous control and leaves it open.
+  // Not onBlur: the guards sit outside the popup and blur it mid-hand-off, and
+  // closing then can unmount a guard before it passes focus on, dropping it on
+  // <body>. Instead, a focusin outside the portal and not on a guard is checked
+  // once the hand-off is done; if focus is still there, the menu closes.
+  const focusLeaveRef = useRef(onFocusLeave)
+  useLayoutEffect(() => {
+    focusLeaveRef.current = onFocusLeave
+  })
+  useEffect(() => {
+    const landedOutside = (element: Element | null) => {
+      const popup = menuRef.current?.closest('[data-floating-ui-portal]') ?? menuRef.current
+      return !!element && element !== document.body && !element.matches(FOCUS_GUARD) && !popup?.contains(element)
+    }
+    let settle: number | null = null
+    const handleFocusIn = (event: FocusEvent) => {
+      if (!landedOutside(event.target as Element | null) || settle !== null) return
+      settle = window.setTimeout(() => {
+        settle = null
+        if (landedOutside(document.activeElement)) focusLeaveRef.current?.()
+      }, 0)
+    }
+    document.addEventListener('focusin', handleFocusIn)
+    return () => {
+      document.removeEventListener('focusin', handleFocusIn)
+      if (settle !== null) window.clearTimeout(settle)
+    }
   }, [])
 
   const handleDismissClick = () => {

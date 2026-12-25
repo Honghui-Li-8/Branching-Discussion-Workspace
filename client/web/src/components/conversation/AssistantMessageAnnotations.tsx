@@ -554,6 +554,13 @@ const AssistantAnnotationPopup = ({
           }
 
           annotator.cancelSelected()
+          // A drag leaves the text selected. Left behind, a press inside it
+          // drags the text instead of starting a new selection, so dragging
+          // the same words again opened nothing.
+          const documentSelection = document.getSelection()
+          if (documentSelection && documentSelection.rangeCount > 0 && documentSelection.containsNode(annotator.element, true)) {
+            documentSelection.removeAllRanges()
+          }
         }
 
         if (isDisplayOnlyAnnotationKind(annotationKind)) {
@@ -829,6 +836,8 @@ const AssistantAnnotationPopup = ({
             initialDraft={storedDraft.text}
             onDraftChange={(text) => updateFollowupDraft(messageId, { text, failure: null })}
             failure={storedFailure}
+            // As the library's own focus-out close: the draft is already kept.
+            onFocusLeave={() => annotator?.cancelSelected()}
           />
         )
       }}

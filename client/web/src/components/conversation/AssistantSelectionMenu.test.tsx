@@ -366,6 +366,34 @@ describe('AssistantSelectionMenu draft and Escape (A11e)', () => {
     }
   })
 
+  it('Escape with focus on the reply text that holds the menu (where a drag leaves it) dismisses', () => {
+    // The annotator makes its element focusable (text-annotator 3.4.9 sets
+    // tabindex -1), so a drag focuses it; the popup renders inside it.
+    const annotatable = document.createElement('div')
+    annotatable.className = 'r6o-annotatable'
+    annotatable.tabIndex = -1
+    const mount = document.createElement('div')
+    annotatable.append(mount)
+    const fallback = document.createElement('button')
+    document.body.append(annotatable, fallback)
+    try {
+      const handlers = { onBranch: jest.fn(), onSuggest: jest.fn(), onDelete: jest.fn(), onDismiss: jest.fn() }
+      render(<AssistantSelectionMenu selectedText="Quoted reply" {...handlers} fallbackFocus={fallback} />, {
+        container: mount,
+      })
+      annotatable.focus()
+
+      fireEvent.keyDown(annotatable, { key: 'Escape' })
+
+      expect(handlers.onDismiss).toHaveBeenCalledTimes(1)
+      expect(document.activeElement).toBe(fallback)
+    } finally {
+      cleanup()
+      annotatable.remove()
+      fallback.remove()
+    }
+  })
+
   it('Escape while composing text (IME) does nothing', () => {
     const { onDismiss } = renderMenu()
     fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Escape', isComposing: true })
@@ -480,5 +508,100 @@ describe('AssistantSelectionMenu branch failure (A11e)', () => {
       <AssistantSelectionMenu selectedText="Quoted reply" {...handlers} initialDraft="Why?" failure={{ text: REFUSED }} />,
     )
     expect(screen.getByText(REFUSED)).toBeTruthy()
+  })
+})
+
+// A11e (A13 B-09): focus that settles outside the popup closes the menu. The
+// floating-ui focus guards sit outside the popup but pass focus on: a guard is
+// not a landing, and only the element focus settles on decides.
+describe('AssistantSelectionMenu focus leaving the popup (A11e, B-09)', () => {
+  const GUARD = 'data-floating-ui-focus-guard'
+
+  const renderInPortal = () => {
+    const before = document.createElement('button')
+    before.textContent = 'Previous control'
+    const portal = document.createElement('div')
+    portal.setAttribute('data-floating-ui-portal', '')
+    const guard = document.createElement('span')
+    guard.setAttribute(GUARD, '')
+    guard.tabIndex = 0
+    const mount = document.createElement('div')
+    portal.append(guard, mount)
+    document.body.append(before, portal)
+    const handlers = { onBranch: jest.fn(), onSuggest: jest.fn(), onDelete: jest.fn(), onDismiss: jest.fn() }
+    const onFocusLeave = jest.fn()
+    render(
+      <AssistantSelectionMenu selectedText="Quoted reply" {...handlers} onFocusLeave={onFocusLeave} />,
+      { container: mount },
+    )
+    const remove = () => {
+      cleanup()
+      before.remove()
+      portal.remove()
+    }
+    return { before, guard, onFocusLeave, handlers, remove }
+  }
+
+  beforeEach(() => jest.useFakeTimers())
+  afterEach(() => jest.useRealTimers())
+
+  it('closes once focus settles on a control outside the popup, and leaves focus there', () => {
+    const { before, onFocusLeave, handlers, remove } = renderInPortal()
+    try {
+      screen.getByRole('textbox').focus()
+      before.focus()
+      expect(onFocusLeave).not.toHaveBeenCalled()
+
+      jest.runOnlyPendingTimers()
+
+      expect(onFocusLeave).toHaveBeenCalledTimes(1)
+      expect(handlers.onDismiss).not.toHaveBeenCalled()
+      expect(document.activeElement).toBe(before)
+    } finally {
+      remove()
+    }
+  })
+
+  it('does not close while focus is on a focus guard, or back inside the popup', () => {
+    const { guard, onFocusLeave, remove } = renderInPortal()
+    try {
+      screen.getByRole('textbox').focus()
+      guard.focus()
+      jest.runOnlyPendingTimers()
+      screen.getByRole('button', { name: 'Branch' }).focus()
+      jest.runOnlyPendingTimers()
+
+      expect(onFocusLeave).not.toHaveBeenCalled()
+    } finally {
+      remove()
+    }
+  })
+
+  it('does not close when focus passes outside and comes back before it settles', () => {
+    const { before, onFocusLeave, remove } = renderInPortal()
+    try {
+      screen.getByRole('textbox').focus()
+      before.focus()
+      screen.getByRole('textbox').focus()
+      jest.runOnlyPendingTimers()
+
+      expect(onFocusLeave).not.toHaveBeenCalled()
+    } finally {
+      remove()
+    }
+  })
+
+  it('stops listening once closed', () => {
+    const { before, onFocusLeave, remove } = renderInPortal()
+    try {
+      screen.getByRole('textbox').focus()
+      before.focus()
+      cleanup()
+      jest.runOnlyPendingTimers()
+
+      expect(onFocusLeave).not.toHaveBeenCalled()
+    } finally {
+      remove()
+    }
   })
 })

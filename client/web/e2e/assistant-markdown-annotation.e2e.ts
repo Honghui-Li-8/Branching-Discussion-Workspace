@@ -421,6 +421,28 @@ const selectMarkdownTextAndWaitForMenu = async (page: Page, targetText: string) 
   throw new Error('Selection menu did not open after selecting markdown annotation text.')
 }
 
+// A drag inside the whole-reply section: the menu opens without taking focus into
+// it. Retried like the drag above: a synthetic drag can land before the annotator
+// has seen the pointer, and then opens nothing.
+const dragSelectInWholeReply = async (page: Page, targetText: string) => {
+  const selectionMenu = getSelectionMenu(page)
+  await page.getByTestId('whole-reply-section').scrollIntoViewIfNeeded()
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const coords = await getMarkdownTextSelectionCoords(page, targetText, 'whole-reply-section')
+    await page.mouse.move(coords.startX, coords.startY)
+    await page.mouse.down()
+    await page.mouse.move(coords.endX, coords.endY)
+    await page.mouse.up()
+    try {
+      await expect(selectionMenu).toBeVisible({ timeout: 1500 })
+      return
+    } catch {
+      await page.mouse.click(4, 4)
+    }
+  }
+  throw new Error('Selection menu did not open after a drag in the whole-reply section.')
+}
+
 // The menu's confirm button. `exact` keeps it apart from "Branch from this reply".
 const getMenuBranchButton = (page: Page) =>
   page.getByRole('button', { name: 'Branch', exact: true })
@@ -728,26 +750,6 @@ test.describe('follow-up draft is kept; Escape closes (A11e)', () => {
     await expect(getSelectionMenu(page)).toBeVisible()
   }
 
-  // A drag inside the whole-reply section: the menu opens without taking focus.
-  const dragSelectInWholeReply = async (page: Page, targetText: string) => {
-    const selectionMenu = getSelectionMenu(page)
-    await wholeReplySection(page).scrollIntoViewIfNeeded()
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      const coords = await getMarkdownTextSelectionCoords(page, targetText, 'whole-reply-section')
-      await page.mouse.move(coords.startX, coords.startY)
-      await page.mouse.down()
-      await page.mouse.move(coords.endX, coords.endY)
-      await page.mouse.up()
-      try {
-        await expect(selectionMenu).toBeVisible({ timeout: 1500 })
-        return
-      } catch {
-        await page.mouse.click(4, 4)
-      }
-    }
-    throw new Error('Selection menu did not open after a drag in the whole-reply section.')
-  }
-
   test.beforeEach(async ({ page }) => {
     pageErrors = []
     page.on('pageerror', (err) => pageErrors.push(err))
@@ -784,7 +786,12 @@ test.describe('follow-up draft is kept; Escape closes (A11e)', () => {
     page,
   }) => {
     await dragSelectInWholeReply(page, 'Second item')
-    expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true)
+    // The drag leaves focus on the reply's text: the annotator makes its element
+    // focusable (tabindex -1), so the press lands there, not on <body>, and not
+    // in the menu.
+    expect(
+      await page.evaluate(() => document.activeElement?.matches('[data-testid="whole-reply-section"] .r6o-annotatable')),
+    ).toBe(true)
 
     await page.keyboard.press('Escape')
 
@@ -792,6 +799,27 @@ test.describe('follow-up draft is kept; Escape closes (A11e)', () => {
     // Not left on <body>: the reply's own branch control takes it.
     await expect(branchFromReplyButton(page)).toBeFocused()
   })
+
+  for (const close of ['the close button', 'Escape'] as const) {
+    test(`closing a drag-opened menu with ${close} lets the same text be dragged again`, async ({ page }) => {
+      await dragSelectInWholeReply(page, 'Second item')
+      if (close === 'Escape') await page.keyboard.press('Escape')
+      else await getSelectionMenu(page).click()
+      await expect(getSelectionMenu(page)).toHaveCount(0)
+      await expect(wholeReplySection(page).locator('.r6o-span-highlight-layer .r6o-annotation')).toHaveCount(0)
+      // Nothing is left selected: a press inside a live selection drags the text
+      // instead of selecting it, so the next drag over it opened nothing.
+      expect(await page.evaluate(() => document.getSelection()?.isCollapsed ?? true)).toBe(true)
+
+      // One drag, not the retrying helper: its recovery click would clear the selection.
+      const coords = await getMarkdownTextSelectionCoords(page, 'Second item', 'whole-reply-section')
+      await page.mouse.move(coords.startX, coords.startY)
+      await page.mouse.down()
+      await page.mouse.move(coords.endX, coords.endY)
+      await page.mouse.up()
+      await expect(getSelectionMenu(page)).toBeVisible()
+    })
+  }
 
   test('a draft typed after a drag comes back when the same reply is opened again', async ({
     page,
@@ -831,6 +859,49 @@ test.describe('follow-up draft is kept; Escape closes (A11e)', () => {
 
     await openFromReply(page)
     await expect(page.getByRole('textbox')).toHaveValue('Kept through Tab')
+  })
+
+  // A13 B-09: the start guard hands focus back without closing the popup (only
+  // floating-ui's end guard reports a focus-out), which left the menu open with
+  // focus outside it. Focus settling outside now closes it.
+  test('Shift+Tab out of the menu closes it, lands on the previous control and keeps the follow-up', async ({
+    page,
+  }) => {
+    await openFromReply(page)
+    await expect(page.getByRole('textbox')).toBeFocused()
+    await page.keyboard.type('Kept through Shift+Tab')
+    // The control before the menu in tab order, read before leaving it.
+    await page.evaluate(() => {
+      const portal = document.querySelector('[data-floating-ui-portal]')!
+      const tabbables = Array.from(
+        document.querySelectorAll<HTMLElement>('a[href], button, input, textarea, select, [tabindex]'),
+      ).filter(
+        (element) =>
+          element.tabIndex >= 0 &&
+          !element.closest('[data-floating-ui-portal]') &&
+          element.getClientRects().length > 0 &&
+          !!(element.compareDocumentPosition(portal) & Node.DOCUMENT_POSITION_FOLLOWING),
+      )
+      tabbables.at(-1)?.setAttribute('data-e2e-before-menu', '')
+    })
+    const previous = page.locator('[data-e2e-before-menu]')
+    await expect(previous).toHaveCount(1)
+
+    // textbox ← three suggestions ← close ← start guard → out: press until focus
+    // is outside the popup, never on body on the way.
+    const focusInPopup = () =>
+      page.evaluate(() => !!document.activeElement?.closest('[data-floating-ui-portal]'))
+    for (let presses = 0; presses < 8 && (await focusInPopup()); presses += 1) {
+      await page.keyboard.press('Shift+Tab')
+      expect(await page.evaluate(() => document.activeElement === document.body), 'focus is never on body').toBe(false)
+    }
+    expect(await focusInPopup()).toBe(false)
+    await expect(getSelectionMenu(page)).toHaveCount(0)
+    await expect(previous).toBeFocused()
+    expect(await page.evaluate(() => document.activeElement === document.body)).toBe(false)
+
+    await openFromReply(page)
+    await expect(page.getByRole('textbox')).toHaveValue('Kept through Shift+Tab')
   })
 
   test('a sent branch discards the draft', async ({ page }) => {
@@ -1108,12 +1179,7 @@ test.describe('a refused branch keeps the menu, the text and a reason (A11e)', (
     await expect(getSelectionMenu(page)).toHaveCount(0)
 
     // Another selection on the same reply: the text comes back, the failure does not.
-    const coords = await getMarkdownTextSelectionCoords(page, 'Second item', 'whole-reply-section')
-    await page.mouse.move(coords.startX, coords.startY)
-    await page.mouse.down()
-    await page.mouse.move(coords.endX, coords.endY)
-    await page.mouse.up()
-    await expect(getSelectionMenu(page)).toBeVisible()
+    await dragSelectInWholeReply(page, 'Second item')
     await expect(page.getByRole('textbox')).toHaveValue('Kept with its failure')
     await expect(page.getByText(reason, { exact: true })).toHaveCount(0)
     await page.keyboard.press('Escape')
