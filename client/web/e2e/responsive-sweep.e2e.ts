@@ -886,6 +886,24 @@ const settledCanvasScroll = async (page: Page) => {
   return last
 }
 
+/**
+ * Moves the canvas at most 1 px per axis, so that on every axis it can scroll at
+ * all it has room both ways. The default action of an arrow the menu did not
+ * claim scrolls the canvas, but only by the room it has; with the card placed
+ * flush against a scroll edge that room can be 0 px in one run and 2 px in the
+ * next, so the check was decided by layout rounding (a flake on the integration
+ * base, 2026-12-25). With room both ways, an unclaimed arrow always shows.
+ */
+const giveCanvasRoomBothWays = (page: Page) =>
+  page.locator(CANVAS).evaluate((el) => {
+    const inside = (value: number, max: number) => (max >= 2 ? Math.min(Math.max(value, 1), max - 1) : value)
+    el.scrollTo({
+      left: inside(el.scrollLeft, el.scrollWidth - el.clientWidth),
+      top: inside(el.scrollTop, el.scrollHeight - el.clientHeight),
+      behavior: 'instant',
+    })
+  })
+
 const KEYBOARD_SIZES = [
   { name: 'xs-360', width: 360, height: 800 },
   { name: 'desktop', width: 1440, height: 900 },
@@ -917,12 +935,15 @@ test.describe('responsive sweep — tree menus by keyboard (A12c review M2)', ()
 
           // Each menu has one item here, and neither moves by arrow of its own (A11a: they keep their own
           // focus handling; the tree's arrows act only on a focused card): an arrow keeps focus where it
-          // is, and neither moves tree focus nor pans the canvas.
+          // is, and neither moves tree focus nor pans the canvas — even where the canvas has room to.
+          await giveCanvasRoomBothWays(page)
+          const roomy = await settledCanvasScroll(page)
+          await expect(first, 'focus still in the menu after the 1 px nudge').toBeFocused()
           for (const key of ['ArrowDown', 'ArrowUp', 'ArrowRight', 'ArrowLeft']) {
             await page.keyboard.press(key)
             await expect(first, `${key}: focus stays in the menu`).toBeFocused()
             await expect(first, `${key}: the menu stays open`).toBeVisible()
-            expect(await settledCanvasScroll(page), `${key} does not pan the canvas`).toEqual(before)
+            expect(await settledCanvasScroll(page), `${key} does not pan the canvas`).toEqual(roomy)
           }
 
           await page.keyboard.press('Escape')
