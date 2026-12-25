@@ -1,11 +1,11 @@
 /**
  * @jest-environment jsdom
  *
- * A11a — keyboard operability of the follow-up menu's Branch button. A keyboard
- * activation (Enter / Space) reaches the button as a click with `detail === 0`;
- * a mouse press is decided on release by the long-press hook and its trailing
- * click (`detail >= 1`) must not branch a second time. The integrated flow over
- * the annotation layer is covered in e2e/assistant-markdown-annotation.e2e.ts.
+ * A11a — keyboard operability of the follow-up menu's Branch button: Enter,
+ * Space and a mouse click each branch once. A11e (R-07) replaced the hidden
+ * long press on Branch with visible "Save as suggestion" and "Remove
+ * highlight" buttons. The integrated flow over the annotation layer is covered
+ * in e2e/assistant-markdown-annotation.e2e.ts.
  *
  * A11d sizes the menu from the conversation (a container query, no inline
  * pins); where it lands is a browser fact, checked in that e2e file. Here: the
@@ -14,6 +14,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 import { AssistantSelectionMenu } from './AssistantSelectionMenu'
+import { noteSelectionInput } from './selectionInputSource'
 import { seriousViolations } from '../../testing/axe'
 
 // jsdom has no scrollIntoView; the input is brought into view once focused.
@@ -24,13 +25,16 @@ beforeAll(() => {
 afterAll(() => {
   Element.prototype.scrollIntoView = originalScrollIntoView
 })
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  noteSelectionInput(null)
+})
 
 const renderMenu = (props: Partial<Parameters<typeof AssistantSelectionMenu>[0]> = {}) => {
   const handlers = {
     onBranch: jest.fn(),
     onSuggest: jest.fn(),
-    onDelete: jest.fn(),
+    onRemove: jest.fn(),
     onDismiss: jest.fn(),
   }
   const { container } = render(<AssistantSelectionMenu selectedText="Quoted reply" {...handlers} {...props} />)
@@ -60,15 +64,48 @@ describe('AssistantSelectionMenu Branch button', () => {
     expect(onBranch).toHaveBeenCalledWith('Why?')
   })
 
-  it('branches once on a mouse short press, ignoring the trailing click', () => {
-    const { onBranch, onSuggest, onDelete } = renderMenu()
+  it('branches once on a mouse click, and nothing else', () => {
+    const { onBranch, onSuggest, onRemove } = renderMenu()
     typeFollowup('Why?')
 
     mouseClick(branchButton())
 
     expect(onBranch).toHaveBeenCalledTimes(1)
     expect(onSuggest).not.toHaveBeenCalled()
-    expect(onDelete).not.toHaveBeenCalled()
+    expect(onRemove).not.toHaveBeenCalled()
+  })
+
+  it('a mouse press on Branch leaves focus in the follow-up box', () => {
+    renderMenu()
+    typeFollowup('Why?')
+    const input = screen.getByRole('textbox')
+    input.focus()
+
+    const pressed = fireEvent.mouseDown(branchButton())
+
+    // The default (focusing the button) is prevented, so the box keeps focus.
+    expect(pressed).toBe(false)
+    expect(document.activeElement).toBe(input)
+  })
+
+  it('a long mouse hold on Branch only branches: no long press is left (A11e, R-07)', () => {
+    const now = jest.spyOn(performance, 'now')
+    try {
+      const { onBranch, onSuggest, onRemove } = renderMenu({ canRemove: true })
+      typeFollowup('Why?')
+      now.mockReturnValue(1_000)
+      fireEvent.mouseDown(branchButton())
+      now.mockReturnValue(7_000)
+      fireEvent.mouseUp(branchButton())
+      fireEvent.click(branchButton(), { detail: 1 })
+
+      expect(onBranch).toHaveBeenCalledTimes(1)
+      expect(onSuggest).not.toHaveBeenCalled()
+      expect(onRemove).not.toHaveBeenCalled()
+      expect(branchButton().getAttribute('style') ?? '').toBe('')
+    } finally {
+      now.mockRestore()
+    }
   })
 
   it('does not branch from keyboard or mouse while the branch is pending', () => {
@@ -88,7 +125,7 @@ const CREATING_BRANCH = 'Creating branch…'
 // disabled; it says it is busy (A11d r1-12: the label stays "Branch").
 describe('AssistantSelectionMenu busy Branch (A11e, item 16)', () => {
   it('keeps focus and its name: no disabled, aria-disabled and aria-busy, described as creating', async () => {
-    const handlers = { onBranch: jest.fn(), onSuggest: jest.fn(), onDelete: jest.fn(), onDismiss: jest.fn() }
+    const handlers = { onBranch: jest.fn(), onSuggest: jest.fn(), onRemove: jest.fn(), onDismiss: jest.fn() }
     const { container, rerender } = render(<AssistantSelectionMenu selectedText="Quoted reply" {...handlers} />)
     typeFollowup('Why?')
     const branch = branchButton()
@@ -115,54 +152,168 @@ describe('AssistantSelectionMenu busy Branch (A11e, item 16)', () => {
     expect(branchButton().hasAttribute('aria-busy')).toBe(false)
   })
 
-  it('ignores a long press while pending: no suggest, no delete (A11d review M8)', () => {
-    const now = jest.spyOn(performance, 'now')
-    try {
-      const { onBranch, onSuggest, onDelete } = renderMenu({ isBranchActionPending: true })
-      typeFollowup('Why?')
-      for (const [down, up] of [
-        [1_000, 4_000],
-        [10_000, 16_000],
-      ]) {
-        now.mockReturnValue(down)
-        fireEvent.mouseDown(branchButton())
-        now.mockReturnValue(up)
-        fireEvent.mouseUp(branchButton())
-      }
+})
 
-      expect(onSuggest).not.toHaveBeenCalled()
-      expect(onDelete).not.toHaveBeenCalled()
-      expect(onBranch).not.toHaveBeenCalled()
-    } finally {
-      now.mockRestore()
-    }
+const saveButton = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Save as suggestion' })
+const removeButton = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Remove highlight' })
+
+// A11e (R-07): the long press on Branch is gone; its two actions are visible
+// buttons, reachable by mouse, keyboard (a native button) and touch (a tap).
+describe('AssistantSelectionMenu Save as suggestion and Remove highlight (A11e, R-07)', () => {
+  it('Save as suggestion is a visible button that suggests once per press, with or without a follow-up', async () => {
+    const { onSuggest, onBranch, onRemove, container } = renderMenu()
+
+    const save = saveButton()
+    expect(save.getAttribute('type')).toBe('button')
+    expect(save.hasAttribute('aria-disabled')).toBe(false)
+    fireEvent.click(save, { detail: 0 })
+    expect(onSuggest).toHaveBeenLastCalledWith('')
+
+    typeFollowup('Why?')
+    fireEvent.click(save, { detail: 1 })
+    expect(onSuggest).toHaveBeenLastCalledWith('Why?')
+    expect(onSuggest).toHaveBeenCalledTimes(2)
+    expect(onBranch).not.toHaveBeenCalled()
+    expect(onRemove).not.toHaveBeenCalled()
+    expect(await seriousViolations(container)).toEqual([])
   })
 
-  it('a hold that started before the branch went pending does not delete on release', () => {
-    const now = jest.spyOn(performance, 'now')
-    try {
-      const handlers = { onBranch: jest.fn(), onSuggest: jest.fn(), onDelete: jest.fn(), onDismiss: jest.fn() }
-      const { rerender } = render(<AssistantSelectionMenu selectedText="Quoted reply" {...handlers} />)
-      now.mockReturnValue(1_000)
-      fireEvent.mouseDown(branchButton())
-      rerender(<AssistantSelectionMenu selectedText="Quoted reply" {...handlers} isBranchActionPending />)
-      now.mockReturnValue(7_000)
-      fireEvent.mouseUp(branchButton())
+  it('Save as suggestion is not offered where it cannot apply (canSuggest false)', () => {
+    renderMenu({ canSuggest: false })
+    expect(screen.queryByRole('button', { name: 'Save as suggestion' })).toBeNull()
+  })
 
-      expect(handlers.onDelete).not.toHaveBeenCalled()
-      expect(handlers.onSuggest).not.toHaveBeenCalled()
-    } finally {
-      now.mockRestore()
+  it('Remove highlight is offered only with canRemove, and removes once per press', async () => {
+    const first = renderMenu()
+    expect(screen.queryByRole('button', { name: 'Remove highlight' })).toBeNull()
+    expect(first.onRemove).not.toHaveBeenCalled()
+    cleanup()
+
+    const { onRemove, onSuggest, onBranch, container } = renderMenu({ canRemove: true, canSuggest: false })
+    const remove = removeButton()
+    expect(remove.getAttribute('type')).toBe('button')
+    fireEvent.click(remove, { detail: 0 })
+
+    expect(onRemove).toHaveBeenCalledTimes(1)
+    expect(onSuggest).not.toHaveBeenCalled()
+    expect(onBranch).not.toHaveBeenCalled()
+    expect(await seriousViolations(container)).toEqual([])
+  })
+
+  it('while a branch is pending both stay focusable, say they are unavailable, and ignore presses', async () => {
+    const handlers = { onBranch: jest.fn(), onSuggest: jest.fn(), onRemove: jest.fn(), onDismiss: jest.fn() }
+    const { container, rerender } = render(
+      <AssistantSelectionMenu selectedText="Quoted reply" {...handlers} canRemove />,
+    )
+    const save = saveButton()
+    save.focus()
+
+    rerender(<AssistantSelectionMenu selectedText="Quoted reply" {...handlers} canRemove isBranchActionPending />)
+
+    for (const button of [saveButton(), removeButton()]) {
+      expect(button.disabled).toBe(false)
+      expect(button.getAttribute('aria-disabled')).toBe('true')
+      fireEvent.click(button, { detail: 0 })
+      fireEvent.click(button, { detail: 1 })
     }
+    expect(document.activeElement).toBe(save)
+    expect(handlers.onSuggest).not.toHaveBeenCalled()
+    expect(handlers.onRemove).not.toHaveBeenCalled()
+    expect(await seriousViolations(container)).toEqual([])
   })
 })
 
+const SAVE_FAILED = "Couldn't save the suggestion. Try again."
+
+// A11e: a failed Save as suggestion or Remove highlight is said in the menu,
+// which stays open until the server answers.
+describe('AssistantSelectionMenu Save and Remove failures and requests (A11e)', () => {
+  it('a failure shows in the polite region and describes the input and the two buttons', async () => {
+    const { container } = renderMenu({ canRemove: true, actionFailure: { text: SAVE_FAILED } })
+
+    expect(screen.getByText(SAVE_FAILED).closest('[aria-live="polite"]')).not.toBeNull()
+    expect(screen.getByRole('textbox', { description: SAVE_FAILED })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Save as suggestion', description: SAVE_FAILED })).toBe(saveButton())
+    expect(screen.getByRole('button', { name: 'Remove highlight', description: SAVE_FAILED })).toBe(removeButton())
+    expect(await seriousViolations(container)).toEqual([])
+  })
+
+  it('the next keystroke clears it', () => {
+    renderMenu({ actionFailure: { text: SAVE_FAILED } })
+    typeFollowup('Why?')
+    expect(screen.queryByText(SAVE_FAILED)).toBeNull()
+  })
+
+  it('the next press clears it, and a new failure shows again', () => {
+    const handlers = { onBranch: jest.fn(), onSuggest: jest.fn(), onRemove: jest.fn(), onDismiss: jest.fn() }
+    const { rerender } = render(
+      <AssistantSelectionMenu selectedText="Quoted reply" {...handlers} actionFailure={{ text: SAVE_FAILED }} />,
+    )
+    fireEvent.click(saveButton())
+    expect(handlers.onSuggest).toHaveBeenCalledTimes(1)
+    expect(screen.queryByText(SAVE_FAILED)).toBeNull()
+
+    rerender(<AssistantSelectionMenu selectedText="Quoted reply" {...handlers} actionFailure={{ text: SAVE_FAILED }} />)
+    expect(screen.getByText(SAVE_FAILED)).toBeTruthy()
+  })
+
+  it('while a save or remove is in flight, both are busy, keep focus and ignore presses', async () => {
+    const handlers = { onBranch: jest.fn(), onSuggest: jest.fn(), onRemove: jest.fn(), onDismiss: jest.fn() }
+    const { container, rerender } = render(
+      <AssistantSelectionMenu selectedText="Quoted reply" {...handlers} canRemove />,
+    )
+    const remove = removeButton()
+    remove.focus()
+
+    rerender(<AssistantSelectionMenu selectedText="Quoted reply" {...handlers} canRemove isHighlightActionPending />)
+
+    for (const button of [saveButton(), removeButton()]) {
+      expect(button.disabled).toBe(false)
+      expect(button.getAttribute('aria-disabled')).toBe('true')
+      fireEvent.click(button)
+    }
+    expect(removeButton().getAttribute('aria-busy')).toBe('true')
+    expect(document.activeElement).toBe(remove)
+    expect(handlers.onSuggest).not.toHaveBeenCalled()
+    expect(handlers.onRemove).not.toHaveBeenCalled()
+    expect(await seriousViolations(container)).toEqual([])
+  })
+
+  // A11e final review L3: Branch was silently inert while a save or remove ran.
+  it('while a save or remove is in flight, Branch is busy as a pending branch is, says why, and ignores presses', async () => {
+    const handlers = { onBranch: jest.fn(), onSuggest: jest.fn(), onRemove: jest.fn(), onDismiss: jest.fn() }
+    const { container, rerender } = render(<AssistantSelectionMenu selectedText="Quoted reply" {...handlers} canRemove />)
+    typeFollowup('Why?')
+    const branch = branchButton()
+    branch.focus()
+
+    rerender(<AssistantSelectionMenu selectedText="Quoted reply" {...handlers} canRemove isHighlightActionPending />)
+
+    const busy = screen.getByRole<HTMLButtonElement>('button', { name: 'Branch', description: UPDATING_HIGHLIGHT })
+    expect(busy).toBe(branch)
+    expect(busy.disabled).toBe(false)
+    expect(busy.getAttribute('aria-disabled')).toBe('true')
+    expect(busy.getAttribute('aria-busy')).toBe('true')
+    expect(document.activeElement).toBe(busy)
+    fireEvent.click(busy, { detail: 0 })
+    mouseClick(busy)
+    expect(handlers.onBranch).not.toHaveBeenCalled()
+    expect(await seriousViolations(container)).toEqual([])
+
+    rerender(<AssistantSelectionMenu selectedText="Quoted reply" {...handlers} canRemove />)
+    expect(branchButton().hasAttribute('aria-busy')).toBe(false)
+    fireEvent.click(branchButton(), { detail: 0 })
+    expect(handlers.onBranch).toHaveBeenCalledTimes(1)
+  })
+})
+
+const UPDATING_HIGHLIGHT = 'Updating the highlight…'
 const EMPTY_FOLLOWUP = 'Type a follow-up first.'
 const SUGGESTION_CONFLICT = 'Clear your input first to use a suggestion.'
 
 describe('AssistantSelectionMenu follow-up states (A11d, M1/M2)', () => {
   it('M1: with an empty follow-up, Branch stays focusable, is aria-disabled and says why; a press does not branch', async () => {
-    const { onBranch, onSuggest, onDelete, container } = renderMenu()
+    const { onBranch, onSuggest, onRemove, container } = renderMenu()
 
     const branch = screen.getByRole<HTMLButtonElement>('button', { name: 'Branch', description: EMPTY_FOLLOWUP })
     expect(branch.disabled).toBe(false)
@@ -179,24 +330,7 @@ describe('AssistantSelectionMenu follow-up states (A11d, M1/M2)', () => {
 
     expect(onBranch).not.toHaveBeenCalled()
     expect(onSuggest).not.toHaveBeenCalled()
-    expect(onDelete).not.toHaveBeenCalled()
-  })
-
-  it('M1: the long press still suggests with an empty follow-up (A11e owns the long press)', () => {
-    const now = jest.spyOn(performance, 'now')
-    try {
-      const { onBranch, onSuggest } = renderMenu()
-      now.mockReturnValue(1_000)
-      fireEvent.mouseDown(branchButton())
-      now.mockReturnValue(4_000)
-      fireEvent.mouseUp(branchButton())
-
-      expect(onSuggest).toHaveBeenCalledTimes(1)
-      expect(onSuggest).toHaveBeenCalledWith('')
-      expect(onBranch).not.toHaveBeenCalled()
-    } finally {
-      now.mockRestore()
-    }
+    expect(onRemove).not.toHaveBeenCalled()
   })
 
   it('M2: with a follow-up, Branch is enabled and described by nothing', async () => {
@@ -298,6 +432,108 @@ describe('AssistantSelectionMenu focus', () => {
     expect(input.scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' })
   })
 
+  // A11e final review L1: the focus waits for the selectionchange the collapse causes
+  // and the annotator's 10 ms debounce after it, not a fixed time a slow device can beat.
+  it('after a drag, focuses only once the collapse has been seen (selectionchange), then past the debounce', async () => {
+    const reply = document.createElement('p')
+    reply.textContent = 'Dragged words in the reply'
+    document.body.appendChild(reply)
+    // A slow device: the selectionchange the collapse queues is held back (stopped at
+    // window, before the document hears it) until the test lets one through.
+    let held = true
+    const hold = (event: Event) => {
+      if (held) event.stopPropagation()
+    }
+    window.addEventListener('selectionchange', hold, true)
+    try {
+      noteSelectionInput('mouse')
+      document.getSelection()!.selectAllChildren(reply)
+      renderMenu({ focusInputOnOpen: 'after-drag' })
+      const input = screen.getByRole('textbox')
+
+      await new Promise((resolve) => setTimeout(resolve, 120))
+      expect(document.activeElement).not.toBe(input)
+
+      held = false
+      document.dispatchEvent(new Event('selectionchange'))
+      await waitFor(() => expect(document.activeElement).toBe(input))
+    } finally {
+      window.removeEventListener('selectionchange', hold, true)
+      reply.remove()
+    }
+  })
+
+  it('after a drag, focuses anyway if no selectionchange comes (a fallback)', async () => {
+    noteSelectionInput('mouse')
+    renderMenu({ focusInputOnOpen: 'after-drag' })
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('textbox')), { timeout: 2000 })
+  })
+
+  it('after a drag, moves the document selection off the reply first, then focuses the input (A11e)', async () => {
+    const reply = document.createElement('p')
+    reply.textContent = 'Dragged words in the reply'
+    document.body.appendChild(reply)
+    try {
+      const selection = document.getSelection()!
+      selection.selectAllChildren(reply)
+      renderMenu({ focusInputOnOpen: 'after-drag' })
+      const input = screen.getByRole('textbox')
+
+      // The annotator forgets its drag only once the selection is off the reply.
+      expect(selection.isCollapsed).toBe(true)
+      expect(selection.anchorNode).toBe(document.body)
+      expect(document.activeElement).not.toBe(input)
+
+      await waitFor(() => expect(document.activeElement).toBe(input))
+    } finally {
+      reply.remove()
+    }
+  })
+
+  // A11e final review L2: only a mouse selection on a fine pointer takes focus; a
+  // touch or keyboard selection keeps focus and the selection where they are.
+  for (const source of ['keyboard', 'touch'] as const) {
+    it(`after a ${source} selection, leaves focus and the selection alone`, async () => {
+      const reply = document.createElement('p')
+      reply.textContent = 'Selected words in the reply'
+      document.body.appendChild(reply)
+      try {
+        noteSelectionInput(source)
+        const selection = document.getSelection()!
+        selection.selectAllChildren(reply)
+        renderMenu({ focusInputOnOpen: 'after-drag' })
+
+        await new Promise((resolve) => setTimeout(resolve, 400))
+        expect(document.activeElement).not.toBe(screen.getByRole('textbox'))
+        expect(selection.isCollapsed).toBe(false)
+        expect(selection.anchorNode).toBe(reply)
+      } finally {
+        reply.remove()
+      }
+    })
+  }
+
+  it('where the primary pointer is coarse, a drag selection leaves focus and the selection alone', async () => {
+    const reply = document.createElement('p')
+    reply.textContent = 'Dragged words on a phone'
+    document.body.appendChild(reply)
+    const originalMatchMedia = window.matchMedia
+    window.matchMedia = ((query: string) => ({ matches: query === '(pointer: coarse)', media: query })) as typeof window.matchMedia
+    try {
+      noteSelectionInput('mouse')
+      const selection = document.getSelection()!
+      selection.selectAllChildren(reply)
+      renderMenu({ focusInputOnOpen: 'after-drag' })
+
+      await new Promise((resolve) => setTimeout(resolve, 400))
+      expect(document.activeElement).not.toBe(screen.getByRole('textbox'))
+      expect(selection.isCollapsed).toBe(false)
+    } finally {
+      window.matchMedia = originalMatchMedia
+      reply.remove()
+    }
+  })
+
   it('leaves focus alone by default (drag-selection path)', () => {
     renderMenu()
     expect(document.activeElement).not.toBe(screen.getByRole('textbox'))
@@ -350,6 +586,27 @@ describe('AssistantSelectionMenu draft and Escape (A11e)', () => {
     }
   })
 
+  // A11e final review M1: the opener can unmount while its menu is open (a saved
+  // suggestion's control goes when the refetch shows the row became a branch's).
+  it('Escape after the opener left the page focuses the fallback, not <body>', async () => {
+    const opener = document.createElement('button')
+    const fallback = document.createElement('button')
+    document.body.append(opener, fallback)
+    try {
+      const { onDismiss } = renderMenu({ focusInputOnOpen: true, returnFocusTo: opener, fallbackFocus: fallback })
+      const input = screen.getByRole('textbox')
+      await waitFor(() => expect(document.activeElement).toBe(input))
+      opener.remove()
+
+      fireEvent.keyDown(input, { key: 'Escape' })
+
+      expect(onDismiss).toHaveBeenCalledTimes(1)
+      expect(document.activeElement).toBe(fallback)
+    } finally {
+      fallback.remove()
+    }
+  })
+
   it('Escape with focus left on the page (a drag selection) dismisses and focuses the fallback (review M2)', () => {
     const fallback = document.createElement('button')
     document.body.appendChild(fallback)
@@ -377,7 +634,7 @@ describe('AssistantSelectionMenu draft and Escape (A11e)', () => {
     const fallback = document.createElement('button')
     document.body.append(annotatable, fallback)
     try {
-      const handlers = { onBranch: jest.fn(), onSuggest: jest.fn(), onDelete: jest.fn(), onDismiss: jest.fn() }
+      const handlers = { onBranch: jest.fn(), onSuggest: jest.fn(), onRemove: jest.fn(), onDismiss: jest.fn() }
       render(<AssistantSelectionMenu selectedText="Quoted reply" {...handlers} fallbackFocus={fallback} />, {
         container: mount,
       })
@@ -417,7 +674,7 @@ describe('AssistantSelectionMenu draft and Escape (A11e)', () => {
     popup.append(mount, libraryClose)
     document.body.appendChild(popup)
     try {
-      const handlers = { onBranch: jest.fn(), onSuggest: jest.fn(), onDelete: jest.fn(), onDismiss: jest.fn() }
+      const handlers = { onBranch: jest.fn(), onSuggest: jest.fn(), onRemove: jest.fn(), onDismiss: jest.fn() }
       render(<AssistantSelectionMenu selectedText="Quoted reply" {...handlers} />, { container: mount })
       libraryClose.focus()
 
@@ -494,7 +751,7 @@ describe('AssistantSelectionMenu branch failure (A11e)', () => {
   })
 
   it('a Branch press clears it, and a new failure shows again', () => {
-    const handlers = { onBranch: jest.fn(), onSuggest: jest.fn(), onDelete: jest.fn(), onDismiss: jest.fn() }
+    const handlers = { onBranch: jest.fn(), onSuggest: jest.fn(), onRemove: jest.fn(), onDismiss: jest.fn() }
     const first = { text: REFUSED }
     const { rerender } = render(
       <AssistantSelectionMenu selectedText="Quoted reply" {...handlers} initialDraft="Why?" failure={first} />,
@@ -528,7 +785,7 @@ describe('AssistantSelectionMenu focus leaving the popup (A11e, B-09)', () => {
     const mount = document.createElement('div')
     portal.append(guard, mount)
     document.body.append(before, portal)
-    const handlers = { onBranch: jest.fn(), onSuggest: jest.fn(), onDelete: jest.fn(), onDismiss: jest.fn() }
+    const handlers = { onBranch: jest.fn(), onSuggest: jest.fn(), onRemove: jest.fn(), onDismiss: jest.fn() }
     const onFocusLeave = jest.fn()
     render(
       <AssistantSelectionMenu selectedText="Quoted reply" {...handlers} onFocusLeave={onFocusLeave} />,

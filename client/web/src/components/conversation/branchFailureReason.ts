@@ -87,3 +87,30 @@ export const describeBranchFailure = (
       return failure(null, { retryable: true, mayHaveWritten: true })
   }
 }
+
+/** The follow-up menu's other two actions (A11e, R-07). */
+export type HighlightAction = 'suggest' | 'remove'
+
+const SELECTION_ALREADY_SUGGESTED = 'SELECTION_ALREADY_SUGGESTED'
+
+const HIGHLIGHT_ACTION_LEAD: Record<HighlightAction, string> = {
+  suggest: "Couldn't save the suggestion.",
+  remove: "Couldn't remove the highlight.",
+}
+
+/**
+ * The words for a failed Save as suggestion or Remove highlight, shown inline in
+ * the menu. Both write nothing on failure that a retry would duplicate (a save
+ * on text that is already a suggestion is refused), so "Try again." is said
+ * except where a retry cannot help.
+ */
+export const describeHighlightActionFailure = (action: HighlightAction, error: BranchError): { text: string } => {
+  const lead = HIGHLIGHT_ACTION_LEAD[action]
+  if (error.message === 'RATE_LIMITED') {
+    return { text: `${lead} Too many requests — please slow down. Try again.` }
+  }
+  if (action === 'suggest' && error.data?.code === 'CONFLICT' && error.message === SELECTION_ALREADY_SUGGESTED) {
+    return { text: `${lead} This text is already a suggestion.` }
+  }
+  return { text: `${lead} Try again.` }
+}

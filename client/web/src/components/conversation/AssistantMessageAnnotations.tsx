@@ -14,16 +14,22 @@ import {
   type W3CTextAnnotation,
 } from '@recogito/react-text-annotator'
 import { NOT_ANNOTATABLE_SELECTOR } from '@recogito/text-annotator'
+import { isCancelledError } from '@tanstack/react-query'
 import type { inferRouterInputs, inferRouterOutputs } from '@trpc/server'
 import type { AppRouter } from '@branching/shared'
 import type { ReactNode, Ref, RefObject } from 'react'
-import { useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import { trpc } from '../../trpc'
 import { AssistantSelectionMenu } from './AssistantSelectionMenu'
-import { describeBranchFailure } from './branchFailureReason'
+import { BranchOriginPopup } from './BranchOriginPopup'
+import { describeBranchFailure, describeHighlightActionFailure } from './branchFailureReason'
+import { createAnnotationHighlightStyle, readCssToken } from './annotationHighlightStyle'
 import {
   attemptAfterFailure,
   clearFollowupDraft,
+  confirmBranchSource,
+  isBranchSourceUnconfirmed,
+  markBranchSourceUnconfirmed,
   readFollowupDraft,
   resolveFollowupAttempt,
   updateFollowupDraft,
@@ -36,16 +42,19 @@ import {
 } from './assistantBranchRequest'
 import {
   ASSISTANT_ANNOTATION_KIND_PREFIX,
+  canRemoveHighlight,
   getAnnotationInteractionMode,
   getBranchActionKind,
   isDisplayOnlyAnnotationKind,
   isPersistedMessageId,
   parseAnnotationKindTag,
   resolveAnnotationKind,
+  suggestionOpenerNames,
   type AssistantAnnotationKind,
 } from './assistantAnnotationLogic'
 import { useAssistantAnnotationSession } from './assistantAnnotationSession'
 import { useAnnotationHydration } from './assistantAnnotationHydration'
+import { trackSelectionInput } from './selectionInputSource'
 import { findAnnotationIdFromClick } from './assistantAnnotationHitTest'
 import { useBranchRequest } from '../discussion-tree/branchRequestContext'
 
@@ -55,12 +64,17 @@ export type WholeReplySelectionHandle = {
   selectWholeReply: (opener?: HTMLElement) => void
 }
 
-// Which open menu came from "Branch from this reply", so only that path moves focus (A11a).
-// A drag selection must not: moving focus collapses the document selection, and Recogito's
-// selectionchange handler then deletes the just-dragged annotation and closes the menu.
-type WholeReplyOpen = {
+// Which open menu came from a control (A11a): "Branch from this reply", or a saved
+// suggestion's own control (A11e final review M2). Focus goes into the menu, and returns
+// to the opener. A drag selection moves focus into the menu too (A11e), but only after the
+// document selection is moved off the reply: collapsing it inside the reply (as focusing
+// the input does) makes Recogito's selectionchange handler delete the just-dragged
+// annotation and close the menu (`focusInputOnOpen: 'after-drag'` in AssistantSelectionMenu).
+type MenuOpener = {
   annotationId: string
   opener: HTMLElement | null
+  /** "Branch from this reply" (a transient whole-reply selection), else a saved suggestion. */
+  wholeReply: boolean
 }
 
 type AssistantMessageAnnotationWrapperProps = {
@@ -385,7 +399,7 @@ const buildWholeReplySelector = (
 
 type AssistantWholeReplySelectorProps = {
   handleRef: Ref<WholeReplySelectionHandle>
-  onWholeReplyOpen: (open: WholeReplyOpen) => void
+  onWholeReplyOpen: (open: MenuOpener) => void
 }
 
 // Rendered outside <TextAnnotator> so it adds nothing to the annotated text. It opens the same
@@ -424,7 +438,7 @@ const AssistantWholeReplySelector = ({
           },
         }
 
-        onWholeReplyOpen({ annotationId: id, opener: opener ?? null })
+        onWholeReplyOpen({ annotationId: id, opener: opener ?? null, wholeReply: true })
         annotator.state.store.addAnnotation(annotation)
         annotator.setSelected(id, true)
       },
@@ -433,6 +447,54 @@ const AssistantWholeReplySelector = ({
   )
 
   return null
+}
+
+type AssistantSuggestionOpenersProps = {
+  suggestions: Array<{ id: string; quote: string }>
+  onOpen: (open: MenuOpener) => void
+}
+
+/**
+ * A11e final review M2 (WCAG 2.1.1): drawn highlights are not focusable, so a saved
+ * suggestion gets a control of its own, the keyboard's way to its menu (Remove
+ * highlight, Branch). It works as "Branch from this reply" does: it opens the same
+ * menu on the suggestion, focus goes into the follow-up box and comes back to it.
+ * Hidden until focused, like a skip link: a pointer or a tap reaches the highlight
+ * itself, and a reply with no suggestions adds no Tab stop. Grouped under one
+ * name, so a screen reader hears them as one set (final review L3).
+ */
+const AssistantSuggestionOpeners = ({ suggestions, onOpen }: AssistantSuggestionOpenersProps) => {
+  const annotator = useAnnotator<
+    RecogitoTextAnnotator<TextAnnotation, W3CTextAnnotation> | undefined
+  >()
+
+  if (suggestions.length === 0) {
+    return null
+  }
+
+  const names = suggestionOpenerNames(suggestions.map(({ quote }) => quote))
+
+  return (
+    <div data-suggestion-openers="" role="group" aria-label="Saved suggestions" className="flex flex-wrap gap-1">
+      {suggestions.map(({ id }, index) => (
+        <button
+          key={id}
+          type="button"
+          className="[&:not(:focus)]:sr-only mt-1 inline-flex min-h-6 min-w-6 items-center rounded-md px-2 py-1 text-caption text-text-secondary hover:bg-bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+          onClick={(event) => {
+            if (!annotator || !annotator.state.store.getAnnotation(id)) {
+              return
+            }
+            annotator.cancelSelected()
+            onOpen({ annotationId: id, opener: event.currentTarget, wholeReply: false })
+            annotator.setSelected(id, true)
+          }}
+        >
+          {names[index]}
+        </button>
+      ))}
+    </div>
+  )
 }
 
 type AssistantAnnotationHydrationProps = {
@@ -467,8 +529,10 @@ type AssistantAnnotationPopupProps = {
   onBranchPendingStateChange: (pending: boolean) => void
   onBranchFollowupCreated?: AssistantMessageAnnotationWrapperProps['onBranchFollowupCreated']
   isBranchPending: boolean
-  wholeReplyOpen: WholeReplyOpen | null
+  menuOpener: MenuOpener | null
   fallbackFocusRef?: RefObject<HTMLElement | null>
+  /** Each annotation's kind in the server's latest list (final review H1). */
+  serverKindById: ReadonlyMap<string, AssistantAnnotationKind>
 }
 
 const AssistantAnnotationPopup = ({
@@ -479,8 +543,9 @@ const AssistantAnnotationPopup = ({
   onBranchPendingStateChange,
   onBranchFollowupCreated,
   isBranchPending,
-  wholeReplyOpen,
+  menuOpener,
   fallbackFocusRef,
+  serverKindById,
 }: AssistantAnnotationPopupProps) => {
   const annotator = useAnnotator<
     RecogitoTextAnnotator<TextAnnotation, W3CTextAnnotation> | undefined
@@ -509,6 +574,15 @@ const AssistantAnnotationPopup = ({
     hasPendingBranchRequest: isBranchPending,
     isBranchMutationPending: branchAndSendFollowupMutation.isPending,
   })
+  // A11e: Save as suggestion and Remove highlight keep the menu open until the
+  // server answers; a failure is said in the menu of the annotation it was for.
+  const isHighlightActionPending = suggestMutation.isPending || deleteAnnotationMutation.isPending
+  // Draws the menu again when a branch source is confirmed (H1): the list may not change.
+  const [, setBranchSourceConfirmations] = useState(0)
+  const [highlightActionFailure, setHighlightActionFailure] = useState<{
+    annotationId: string
+    failure: { text: string }
+  } | null>(null)
 
   return (
     <TextAnnotationPopup
@@ -533,18 +607,21 @@ const AssistantAnnotationPopup = ({
 
         const selectedText = getSelectedTextFromAnnotation(annotation)
         const annotationKind = getAnnotationKind(annotation)
-        const isWholeReplyMenu = wholeReplyOpen?.annotationId === annotation.id
+        // Opened from a control (keyboard path), not by a drag or a click on the text.
+        const openedBy = menuOpener?.annotationId === annotation.id ? menuOpener : null
+        const isWholeReplyMenu = !!openedBy?.wholeReply
         setPendingDismissAnnotation(annotation.id)
 
         // Dismiss — closes the popup without deleting the annotation.
         // For transient annotations (just selected, not yet saved) the selection is cancelled.
-        // Deletion of persisted annotations is routed to the 5 s long-press on Branch.
+        // A saved suggestion is deleted by the menu's "Remove highlight" instead.
         const handleDismiss = () => {
           if (!annotator) {
             return
           }
 
           clearPendingDismissState()
+          setHighlightActionFailure(null)
 
           const isPersistedAnnotation = persistedAnnotationIdSet.has(annotation.id)
           if (!isPersistedAnnotation) {
@@ -564,55 +641,110 @@ const AssistantAnnotationPopup = ({
         }
 
         if (isDisplayOnlyAnnotationKind(annotationKind)) {
-          return (
-            <div className="max-w-[320px] rounded-[18px] border border-[#b5d8e6] bg-[#f4fbfd] p-4 text-[#2a6378] shadow-[0_18px_48px_rgba(27,79,101,0.18)] backdrop-blur-[10px]">
-              <p className="m-0 text-[11px] font-semibold uppercase tracking-[0.08em] text-[#4d8194]">
-                Branch origin
-              </p>
-              <p className="mt-2 mb-0 text-sm leading-relaxed">
-                {selectedText || 'Selected branch source'}
-              </p>
-              <p className="mt-3 mb-0 text-[12px] leading-snug text-[#5d8291]">
-                Provenance highlight only. This annotation cannot be edited, converted, or deleted.
-              </p>
-              <div className="mt-4 flex justify-end">
-                <button
-                  type="button"
-                  className="rounded-full border border-[#bddae5] bg-white px-3 py-1.5 text-xs font-semibold uppercase tracking-[0.06em] text-[#35667a]"
-                  onClick={handleDismiss}
-                >
-                  Close
-                </button>
-              </div>
-            </div>
-          )
+          return <BranchOriginPopup selectedText={selectedText} onClose={handleDismiss} />
         }
 
-        // Delete — removes the annotation locally and from the backend if persisted.
-        // Triggered by the 5 s long-press on the Branch button.
-        const handleDeleteAnnotation = () => {
+        // Save as suggestion and Remove highlight close the menu: focus that was in
+        // it goes to the opener, else the reply's own control, never <body>. A removed
+        // suggestion takes its own control with it, so focus goes to the reply's.
+        const closeMenuAfterAction = (beforeClose?: () => void, { removed = false } = {}) => {
           if (!annotator) {
             return
           }
-
+          const active = document.activeElement
+          const focusWasInMenu = active instanceof HTMLElement && !!active.closest('.r6o-popup')
+          beforeClose?.()
           clearPendingDismissState()
-          annotator.removeAnnotation(annotation.id)
-          removeAnnotationTracking(annotation.id)
           annotator.cancelSelected()
+          if (focusWasInMenu) {
+            const opener = openedBy && (openedBy.wholeReply || !removed) ? openedBy.opener : null
+            // An opener a refetch took off the page cannot take focus (final review M1).
+            ;(opener?.isConnected ? opener : fallbackFocusRef?.current)?.focus()
+          }
+        }
 
-          const isPersistedAnnotation = persistedAnnotationIdSet.has(annotation.id)
-          if (!isPersistedAnnotation) {
+        // The menu is still open on this annotation (the user may have closed
+        // it, or opened another, while a request ran).
+        const isMenuStillOpen = () => !!annotator?.state.selection.isSelected(annotation.id)
+
+        // A branch failure stored for this selection (review M4), read fresh: it
+        // changes while the menu is open.
+        const readStoredFailure = () => {
+          const draft = readFollowupDraft(messageId)
+          const selection = buildBranchSelectionPayload(annotation.target.selector)
+          return draft.failure && selection && draft.failure.selectionFingerprint === selectionFingerprint(selection)
+            ? draft.failure.failure
+            : null
+        }
+
+        // Final review M1, H1: only while the server's own list says this row is a
+        // suggestion, and not while a branch from it that may have written waits on
+        // its refetch: the server may already have made the row the branch's.
+        const isRemovable = () =>
+          canRemoveHighlight({
+            isSaved: persistedAnnotationIdSet.has(annotation.id),
+            kind: getAnnotationKind(annotation),
+            serverKind: serverKindById.get(annotation.id),
+            unconfirmed: isBranchSourceUnconfirmed(annotation.id),
+          })
+
+        // True once a fetch of this reply's annotations that started after the
+        // failure has landed (H1). A fetch cancelled by a newer one waits on that one.
+        const refetchAnnotationsAfterFailure = async (): Promise<boolean> => {
+          for (let attempt = 0; attempt < 3; attempt += 1) {
+            try {
+              await utils.messageAnnotationsByMessage.refetch({ messageId }, undefined, {
+                throwOnError: true,
+                cancelRefetch: attempt === 0,
+              })
+              return true
+            } catch (error) {
+              if (!isCancelledError(error)) return false
+            }
+          }
+          return false
+        }
+
+        const refetchAnnotations = () =>
+          Promise.all([
+            utils.messageAnnotationsByMessage.invalidate({ messageId }),
+            utils.nodesByWorkspace.invalidate(),
+          ])
+
+        // A11e (R-07): "Remove highlight" — offered on a saved suggestion only
+        // (`isRemovable`). On a branch's annotation the server's delete also
+        // hard-deletes the branch and its subtree, so it is never offered there.
+        // The menu stays open until the server answers: a failure is said there.
+        const handleRemoveHighlight = () => {
+          if (!annotator || isHighlightActionPending || isBranchActionPending || !isRemovable()) {
             return
           }
 
+          const removeLocally = () => {
+            annotator.removeAnnotation(annotation.id)
+            removeAnnotationTracking(annotation.id)
+          }
+
+          if (!persistedAnnotationIdSet.has(annotation.id)) {
+            closeMenuAfterAction(removeLocally, { removed: true })
+            return
+          }
+
+          setHighlightActionFailure(null)
           deleteAnnotationMutation.mutate(
             { annotationId: annotation.id },
             {
               onSuccess: async () => {
-                await Promise.all([
-                  utils.messageAnnotationsByMessage.invalidate({ messageId }),
-                  utils.nodesByWorkspace.invalidate(),
-                ])
+                // The list drops it first, so the held list the close lets in agrees.
+                utils.messageAnnotationsByMessage.setData({ messageId }, (currentAnnotations) =>
+                  currentAnnotations?.filter((existingAnnotation) => existingAnnotation.id !== annotation.id),
+                )
+                if (isMenuStillOpen()) {
+                  closeMenuAfterAction(removeLocally, { removed: true })
+                } else if (annotator.state.store.getAnnotation(annotation.id)) {
+                  removeLocally()
+                }
+                await refetchAnnotations()
               },
               onError: async (error) => {
                 console.error('[assistant-selection] failed to delete annotation', {
@@ -620,10 +752,11 @@ const AssistantAnnotationPopup = ({
                   annotationId: annotation.id,
                   error: error.message,
                 })
-                await Promise.all([
-                  utils.messageAnnotationsByMessage.invalidate({ messageId }),
-                  utils.nodesByWorkspace.invalidate(),
-                ])
+                setHighlightActionFailure({
+                  annotationId: annotation.id,
+                  failure: describeHighlightActionFailure('remove', error),
+                })
+                await refetchAnnotations()
               },
             },
           )
@@ -634,7 +767,7 @@ const AssistantAnnotationPopup = ({
         // so a refusal leaves the menu, the typed follow-up, focus on Branch and
         // a reason, and nothing to roll back (closing it then leaves no highlight).
         const handleConfirmSelection = (inputText: string) => {
-          if (!annotator || isBranchActionPending) {
+          if (!annotator || isBranchActionPending || isHighlightActionPending) {
             return
           }
 
@@ -732,11 +865,18 @@ const AssistantAnnotationPopup = ({
                 failure: { selectionFingerprint: attempt.selectionFingerprint, failure },
               })
               if (failure.mayHaveWritten) {
-                // The branch may exist: show what the server has (review M3).
-                await Promise.all([
-                  utils.messageAnnotationsByMessage.invalidate({ messageId }),
+                // The branch may exist: show what the server has (review M3). Until
+                // that list lands, this suggestion may be the branch's row, so it
+                // cannot be removed (final review H1); a failed refetch keeps it so.
+                const unconfirmedToken = markBranchSourceUnconfirmed(annotation.id)
+                const [annotationsRefetched] = await Promise.all([
+                  refetchAnnotationsAfterFailure(),
                   utils.nodesByWorkspace.invalidate(),
                 ])
+                if (annotationsRefetched) {
+                  confirmBranchSource(annotation.id, unconfirmedToken)
+                  setBranchSourceConfirmations((count) => count + 1)
+                }
               }
             },
             onSettled: () => {
@@ -745,8 +885,11 @@ const AssistantAnnotationPopup = ({
           })
         }
 
+        // Save as suggestion: the menu stays open until the server answers (A11e).
+        // On success the list already holds the suggestion when the menu closes,
+        // so the highlight the held list then draws keeps it (N3).
         const handleSuggestSelection = (inputText: string) => {
-          if (!annotator || suggestMutation.isPending) {
+          if (!annotator || isHighlightActionPending || isBranchActionPending) {
             return
           }
 
@@ -761,9 +904,6 @@ const AssistantAnnotationPopup = ({
             return
           }
 
-          setAnnotationKind(annotator, annotation, 'suggestion')
-          markAnnotationPersisted(annotation.id)
-          clearPendingDismissState()
           console.log('[assistant-selection] selected text', {
             messageId,
             kind: 'suggestion',
@@ -771,7 +911,7 @@ const AssistantAnnotationPopup = ({
             inputText,
             annotationId: annotation.id,
           })
-          annotator.cancelSelected()
+          setHighlightActionFailure(null)
 
           suggestMutation.mutate(
             {
@@ -798,6 +938,15 @@ const AssistantAnnotationPopup = ({
                     return [...current, result]
                   },
                 )
+                // Read fresh: the render's `annotation` may be stale.
+                const current = annotator.state.store.getAnnotation(annotation.id)
+                if (current) {
+                  setAnnotationKind(annotator, current, 'suggestion')
+                  markAnnotationPersisted(annotation.id)
+                }
+                if (isMenuStillOpen()) {
+                  closeMenuAfterAction()
+                }
                 await utils.messageAnnotationsByMessage.invalidate({ messageId })
               },
               onError: async (error) => {
@@ -806,38 +955,48 @@ const AssistantAnnotationPopup = ({
                   annotationId: annotation.id,
                   error: error.message,
                 })
+                setHighlightActionFailure({
+                  annotationId: annotation.id,
+                  failure: describeHighlightActionFailure('suggest', error),
+                })
                 await utils.messageAnnotationsByMessage.invalidate({ messageId })
               },
             },
           )
         }
 
+        const isSavedAnnotation = persistedAnnotationIdSet.has(annotation.id)
         const storedDraft = readFollowupDraft(messageId)
-        const currentSelection = buildBranchSelectionPayload(annotation.target.selector)
         // A stored failure belongs to the selection it came from (review M4).
-        const storedFailure =
-          storedDraft.failure &&
-          currentSelection &&
-          storedDraft.failure.selectionFingerprint === selectionFingerprint(currentSelection)
-            ? storedDraft.failure.failure
-            : null
+        const storedFailure = readStoredFailure()
 
         return (
           <AssistantSelectionMenu
             selectedText={selectedText}
             onBranch={handleConfirmSelection}
             onSuggest={handleSuggestSelection}
-            onDelete={handleDeleteAnnotation}
+            onRemove={handleRemoveHighlight}
+            // A new selection can be saved as a suggestion; a saved highlight is
+            // already one, or is a branch's. Only a saved suggestion can be removed.
+            canSuggest={!isSavedAnnotation}
+            canRemove={isRemovable()}
             onDismiss={handleDismiss}
             isBranchActionPending={isBranchActionPending}
-            focusInputOnOpen={isWholeReplyMenu}
-            returnFocusTo={isWholeReplyMenu ? wholeReplyOpen.opener : null}
+            focusInputOnOpen={openedBy ? true : isSavedAnnotation ? false : 'after-drag'}
+            returnFocusTo={openedBy?.opener?.isConnected ? openedBy.opener : null}
             fallbackFocus={fallbackFocusRef?.current ?? null}
             initialDraft={storedDraft.text}
             onDraftChange={(text) => updateFollowupDraft(messageId, { text, failure: null })}
             failure={storedFailure}
+            actionFailure={
+              highlightActionFailure?.annotationId === annotation.id ? highlightActionFailure.failure : null
+            }
+            isHighlightActionPending={isHighlightActionPending}
             // As the library's own focus-out close: the draft is already kept.
-            onFocusLeave={() => annotator?.cancelSelected()}
+            onFocusLeave={() => {
+              setHighlightActionFailure(null)
+              annotator?.cancelSelected()
+            }}
           />
         )
       }}
@@ -874,10 +1033,13 @@ const AssistantWholeWordSelectionEnforcer = () => {
 
 type AssistantExistingAnnotationClickHandlerProps = {
   readOnly: boolean
+  /** A click opens the menu: no control opened it, so none takes focus back. */
+  onPointerOpen: () => void
 }
 
 const AssistantExistingAnnotationClickHandler = ({
   readOnly,
+  onPointerOpen,
 }: AssistantExistingAnnotationClickHandlerProps) => {
   const annotator = useAnnotator<
     RecogitoTextAnnotator<TextAnnotation, W3CTextAnnotation> | undefined
@@ -913,6 +1075,7 @@ const AssistantExistingAnnotationClickHandler = ({
           return
         }
 
+        onPointerOpen()
         annotator.setSelected(annotationId, interactionMode === 'edit')
       }
     }
@@ -921,7 +1084,7 @@ const AssistantExistingAnnotationClickHandler = ({
     return () => {
       annotator.element.removeEventListener('click', handleClick)
     }
-  }, [annotator, readOnly])
+  }, [annotator, readOnly, onPointerOpen])
 
   return null
 }
@@ -1040,10 +1203,20 @@ export const AssistantMessageAnnotationWrapper = ({
   children,
 }: AssistantMessageAnnotationWrapperProps) => {
   const [isBranchPending, setIsBranchPending] = useState(false)
-  const [wholeReplyOpen, setWholeReplyOpen] = useState<WholeReplyOpen | null>(null)
+  const [menuOpener, setMenuOpener] = useState<MenuOpener | null>(null)
+  const clearMenuOpener = useCallback(() => setMenuOpener(null), [])
   const shouldEnableAnnotations = useMemo(() => isPersistedMessageId(messageId), [messageId])
+  // What made a selection decides whether the menu takes focus (final review L2).
+  useEffect(() => {
+    trackSelectionInput(document)
+  }, [])
 
   const annotationSource = useMemo(() => buildAnnotationSource(messageId), [messageId])
+  // A11e (F7): highlights on design tokens, read from the stylesheet at runtime.
+  const highlightStyleFor = useMemo(
+    () => createAnnotationHighlightStyle(readCssToken(document.documentElement)),
+    [],
+  )
   const messageAnnotationsQuery = trpc.messageAnnotationsByMessage.useQuery(
     { messageId },
     { enabled: shouldEnableAnnotations },
@@ -1058,6 +1231,17 @@ export const AssistantMessageAnnotationWrapper = ({
   const initialPersistedAnnotationIds = useMemo(
     () => initialAnnotations.map((annotation) => annotation.id),
     [initialAnnotations],
+  )
+  const serverKindById = useMemo(
+    () => new Map((messageAnnotationsQuery.data ?? []).map((annotation) => [annotation.id, annotation.kind] as const)),
+    [messageAnnotationsQuery.data],
+  )
+  const savedSuggestions = useMemo(
+    () =>
+      (messageAnnotationsQuery.data ?? [])
+        .filter((annotation) => annotation.kind === 'suggestion')
+        .map(({ id, quote }) => ({ id, quote })),
+    [messageAnnotationsQuery.data],
   )
 
   if (!shouldEnableAnnotations) {
@@ -1087,42 +1271,13 @@ export const AssistantMessageAnnotationWrapper = ({
               return UserSelectAction.EDIT
           }
         }}
-        style={(annotation) => {
-          const kind = getAnnotationKind(annotation)
-
-          if (kind === 'suggestion') {
-            return {
-              fill: '#f9d97a',
-              fillOpacity: 0.18,
-            }
-          }
-
-          if (kind === 'branch-origin') {
-            return {
-              fill: '#72bed0',
-              fillOpacity: 0.18,
-              underlineStyle: 'dashed',
-              underlineColor: '#3389a2',
-              underlineThickness: 2,
-              underlineOffset: 2,
-            }
-          }
-
-          return {
-            fill: '#f59e0b',
-            fillOpacity: 0.3,
-            underlineStyle: 'solid',
-            underlineColor: '#f59e0b',
-            underlineThickness: 2,
-            underlineOffset: 2,
-          }
-        }}
+        style={(annotation) => highlightStyleFor(getAnnotationKind(annotation))}
       >
         {children}
         <AssistantAnnotationLoadAnimator
           shouldAnimateOnLoad={initialAnnotations.length > 0}
         />
-        <AssistantExistingAnnotationClickHandler readOnly={readOnly} />
+        <AssistantExistingAnnotationClickHandler readOnly={readOnly} onPointerOpen={clearMenuOpener} />
         {!readOnly ? <AssistantWholeWordSelectionEnforcer /> : null}
         <AssistantAnnotationPopup
           messageId={messageId}
@@ -1132,10 +1287,12 @@ export const AssistantMessageAnnotationWrapper = ({
           onBranchPendingStateChange={setIsBranchPending}
           onBranchFollowupCreated={onBranchFollowupCreated}
           isBranchPending={isBranchPending}
-          wholeReplyOpen={wholeReplyOpen}
+          menuOpener={menuOpener}
           fallbackFocusRef={fallbackFocusRef}
+          serverKindById={serverKindById}
         />
       </TextAnnotator>
+      {!readOnly ? <AssistantSuggestionOpeners suggestions={savedSuggestions} onOpen={setMenuOpener} /> : null}
       <AssistantAnnotationHydration
         initialAnnotations={initialAnnotations}
         suspendHydration={isBranchPending}
@@ -1143,7 +1300,7 @@ export const AssistantMessageAnnotationWrapper = ({
       {!readOnly && wholeReplyRef ? (
         <AssistantWholeReplySelector
           handleRef={wholeReplyRef}
-          onWholeReplyOpen={setWholeReplyOpen}
+          onWholeReplyOpen={setMenuOpener}
         />
       ) : null}
     </Annotorious>

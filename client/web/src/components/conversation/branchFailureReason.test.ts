@@ -4,7 +4,7 @@
  * message of a FORBIDDEN, and RATE_LIMITED is thrown by the client's own fetch
  * on a 429, with no data at all.
  */
-import { describeBranchFailure } from './branchFailureReason'
+import { describeBranchFailure, describeHighlightActionFailure } from './branchFailureReason'
 
 const trpcError = (code: string, message: string, httpStatus?: number) => ({
   message,
@@ -99,6 +99,33 @@ describe('describeBranchFailure', () => {
       retryable: true,
       mayHaveWritten: true,
       renewKey: false,
+    })
+  })
+})
+
+// A11e: Save as suggestion and Remove highlight fail inline too, in words.
+describe('describeHighlightActionFailure', () => {
+  it('a failed save says so, and to try again', () => {
+    expect(describeHighlightActionFailure('suggest', trpcError('INTERNAL_SERVER_ERROR', 'boom', 500))).toEqual({
+      text: "Couldn't save the suggestion. Try again.",
+    })
+  })
+
+  it('a failed remove says so, and to try again', () => {
+    expect(describeHighlightActionFailure('remove', { message: 'Failed to fetch' })).toEqual({
+      text: "Couldn't remove the highlight. Try again.",
+    })
+  })
+
+  it('text that is already a suggestion says so; a retry cannot help (plan review L2)', () => {
+    expect(
+      describeHighlightActionFailure('suggest', trpcError('CONFLICT', 'SELECTION_ALREADY_SUGGESTED', 409)),
+    ).toEqual({ text: "Couldn't save the suggestion. This text is already a suggestion." })
+  })
+
+  it('rate limited: says so, and to try again', () => {
+    expect(describeHighlightActionFailure('remove', { message: 'RATE_LIMITED' })).toEqual({
+      text: "Couldn't remove the highlight. Too many requests — please slow down. Try again.",
     })
   })
 })

@@ -7,6 +7,9 @@ import type { BranchFailure } from './branchFailureReason'
 import {
   attemptAfterFailure,
   clearFollowupDraft,
+  confirmBranchSource,
+  isBranchSourceUnconfirmed,
+  markBranchSourceUnconfirmed,
   readFollowupDraft,
   resetFollowupDrafts,
   resolveFollowupAttempt,
@@ -143,5 +146,40 @@ describe('branch attempts', () => {
     expect(attemptAfterFailure(sent('k2', null, true), unknownConflict, 'Why?', keys())).toEqual(
       sent('k2', 'Why?', true),
     )
+  })
+})
+
+// A11e final review H1: after a branch from a saved suggestion fails in a way that may
+// have written, the row may already be the branch's. Until a refetch started after that
+// failure lands, the suggestion is "unconfirmed" and cannot be removed. Nothing else
+// clears it: not a keystroke, not another press, not a later refusal.
+describe('unconfirmed branch sources', () => {
+  it('a suggestion is confirmed until a branch from it may have written', () => {
+    expect(isBranchSourceUnconfirmed('a1')).toBe(false)
+    markBranchSourceUnconfirmed('a1')
+    expect(isBranchSourceUnconfirmed('a1')).toBe(true)
+    expect(isBranchSourceUnconfirmed('a2')).toBe(false)
+  })
+
+  it('draft writes, a cleared failure and a cleared draft leave it unconfirmed', () => {
+    markBranchSourceUnconfirmed('a1')
+    updateFollowupDraft('m1', { text: 'x', failure: null })
+    clearFollowupDraft('m1')
+    expect(isBranchSourceUnconfirmed('a1')).toBe(true)
+  })
+
+  it('the refetch after the latest may-have-written failure confirms it; an older one does not', () => {
+    const first = markBranchSourceUnconfirmed('a1')
+    const second = markBranchSourceUnconfirmed('a1')
+    confirmBranchSource('a1', first)
+    expect(isBranchSourceUnconfirmed('a1')).toBe(true)
+    confirmBranchSource('a1', second)
+    expect(isBranchSourceUnconfirmed('a1')).toBe(false)
+  })
+
+  it('an ended session drops them', () => {
+    markBranchSourceUnconfirmed('a1')
+    resetFollowupDrafts()
+    expect(isBranchSourceUnconfirmed('a1')).toBe(false)
   })
 })

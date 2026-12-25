@@ -45,7 +45,9 @@ type MockBranchFailure =
   | 'rate-limited'
   | 'lost'
 
-const JSON_RPC_ERROR_CODES: Record<Exclude<MockBranchFailure, string>['code'], number> = {
+type MockProcedureError = Exclude<MockBranchFailure, string>
+
+const JSON_RPC_ERROR_CODES: Record<MockProcedureError['code'], number> = {
   FORBIDDEN: -32003,
   BAD_REQUEST: -32600,
   PRECONDITION_FAILED: -32012,
@@ -78,6 +80,13 @@ type MockBackendState = {
   // messageSuggestFromSelection requests so far, and a gate its responses wait on.
   suggestRequests: number
   suggestGate: Promise<void> | null
+  // messageAnnotationDelete requests so far (A11e: "Remove highlight").
+  deleteRequests: number
+  // Error answers for the next messageSuggestFromSelection / messageAnnotationDelete
+  // requests, first in first out (A11e). Each writes nothing. Error bodies only: an
+  // aborted route would drop the whole batch.
+  suggestFailNext: MockProcedureError[]
+  deleteFailNext: MockProcedureError[]
   // How long every messageAnnotationsByMessage response is held: a slow network.
   listDelayMs: number
   // messageAnnotationsByMessage responses delivered to the page so far.
@@ -86,6 +95,14 @@ type MockBackendState = {
   // test so a client-side procedure rename cannot silently rot the mock again.
   unhandledProcedures: string[]
 }
+
+const procedureError = (failure: MockProcedureError, path: string) => ({
+  error: {
+    message: failure.message,
+    code: JSON_RPC_ERROR_CODES[failure.code],
+    data: { code: failure.code, httpStatus: failure.httpStatus, path },
+  },
+})
 
 const createMockBackendState = (): MockBackendState => ({
   annotationsByMessageId: new Map(),
@@ -102,6 +119,9 @@ const createMockBackendState = (): MockBackendState => ({
   branchGate: null,
   suggestRequests: 0,
   suggestGate: null,
+  deleteRequests: 0,
+  suggestFailNext: [],
+  deleteFailNext: [],
   listDelayMs: 0,
   listAnswers: 0,
   unhandledProcedures: [],
@@ -176,6 +196,7 @@ const installMockTrpcBackend = async (page: Page, state: MockBackendState) => {
           idempotencyKey: string
           text: string
           model: string
+          sourceAnnotationId?: string
           annotationKind?: 'branch' | 'suggestion-branch'
           selection: {
             quote: string
@@ -208,6 +229,68 @@ const installMockTrpcBackend = async (page: Page, state: MockBackendState) => {
         const lookupKey = `${input.messageId}:${input.idempotencyKey}`
         const existing = state.branchResultByIdempotencyKey.get(lookupKey)
         if (existing) return { result: { data: existing } }
+
+        const messageAnnotations = state.annotationsByMessageId.get(input.messageId) ?? []
+        // As the server does (branchMessageFromSelection.ts): a source that is already a
+        // branch's row answers with that branch, under any key, and adds no row; the
+        // follow-up goes to that branch (A11e final review L2).
+        const linkedSource = input.sourceAnnotationId
+          ? messageAnnotations.find(
+              (annotation) =>
+                annotation.id === input.sourceAnnotationId &&
+                (annotation.kind === 'branch' || annotation.kind === 'suggestion-branch') &&
+                annotation.leadsToNodeId &&
+                !annotation.deletedAt,
+            )
+          : undefined
+        if (linkedSource?.leadsToNodeId) {
+          const turnNumber = state.nextBranchNodeNumber
+          state.nextBranchNodeNumber += 1
+          const branchResult: MockBranchFollowupResult = {
+            branchNodeId: linkedSource.leadsToNodeId,
+            annotationId: linkedSource.id,
+            branchEventMessageId: null,
+            userFollowupMessageId: `mock-user-followup-${turnNumber}`,
+            turnId: `mock-turn-${turnNumber}`,
+            status: 'completed',
+          }
+          state.branchResultByIdempotencyKey.set(lookupKey, branchResult)
+          return { result: { data: branchResult } }
+        }
+
+        // As the server does (branchMessageFromSelection.ts, "convert suggestion source"):
+        // a branch from a saved suggestion turns that same row into the branch's
+        // annotation, in place, rather than adding a row (A11e final review M1).
+        const suggestionSource = input.sourceAnnotationId
+          ? messageAnnotations.find(
+              (annotation) =>
+                annotation.id === input.sourceAnnotationId && annotation.kind === 'suggestion' && !annotation.deletedAt,
+            )
+          : undefined
+        if (suggestionSource) {
+          const branchNodeId = `mock-branch-node-${state.nextBranchNodeNumber}`
+          const converted: PersistedAnnotation = {
+            ...suggestionSource,
+            kind: 'suggestion-branch',
+            leadsToNodeId: branchNodeId,
+            updatedAt: new Date().toISOString(),
+          }
+          const branchResult: MockBranchFollowupResult = {
+            branchNodeId,
+            annotationId: converted.id,
+            branchEventMessageId: null,
+            userFollowupMessageId: `mock-user-followup-${state.nextBranchNodeNumber}`,
+            turnId: `mock-turn-${state.nextBranchNodeNumber}`,
+            status: 'completed',
+          }
+          state.nextBranchNodeNumber += 1
+          state.annotationsByMessageId.set(
+            input.messageId,
+            messageAnnotations.map((annotation) => (annotation.id === converted.id ? converted : annotation)),
+          )
+          state.branchResultByIdempotencyKey.set(lookupKey, branchResult)
+          return { result: { data: branchResult } }
+        }
 
         const kind = input.annotationKind === 'suggestion-branch' ? 'suggestion-branch' : 'branch'
         const duplicate =
@@ -263,6 +346,8 @@ const installMockTrpcBackend = async (page: Page, state: MockBackendState) => {
 
       if (procedureName === 'messageSuggestFromSelection') {
         state.suggestRequests += 1
+        const failNext = state.suggestFailNext.shift()
+        if (failNext) return procedureError(failNext, procedureName)
         const input = unwrapInputValue<{
           messageId: string
           selection: {
@@ -291,6 +376,39 @@ const installMockTrpcBackend = async (page: Page, state: MockBackendState) => {
         const existing = state.annotationsByMessageId.get(input.messageId) ?? []
         state.annotationsByMessageId.set(input.messageId, [...existing, annotation])
         return { result: { data: annotation } }
+      }
+
+      if (procedureName === 'messageAnnotationDelete') {
+        state.deleteRequests += 1
+        const failNext = state.deleteFailNext.shift()
+        if (failNext) return procedureError(failNext, procedureName)
+        const input = unwrapInputValue<{ annotationId: string }>(rawInput)
+        for (const [messageId, annotations] of state.annotationsByMessageId) {
+          const removed = annotations.find((annotation) => annotation.id === input.annotationId)
+          if (!removed) continue
+          // The list answers only live annotations, as the server does.
+          state.annotationsByMessageId.set(
+            messageId,
+            annotations.filter((annotation) => annotation.id !== input.annotationId),
+          )
+          return {
+            result: {
+              data: {
+                annotationId: removed.id,
+                deletedBranchNodeId: null,
+                deletedNodeCount: 0,
+                deletedMessageCount: 0,
+              },
+            },
+          }
+        }
+        return {
+          error: {
+            message: 'Message annotation not found.',
+            code: -32004,
+            data: { code: 'NOT_FOUND', httpStatus: 404, path: procedureName },
+          },
+        }
       }
 
       state.unhandledProcedures.push(procedureName)
@@ -424,14 +542,17 @@ const selectMarkdownTextAndWaitForMenu = async (page: Page, targetText: string) 
 // A drag inside the whole-reply section: the menu opens without taking focus into
 // it. Retried like the drag above: a synthetic drag can land before the annotator
 // has seen the pointer, and then opens nothing.
-const dragSelectInWholeReply = async (page: Page, targetText: string) => {
+// `holdMs`: how long the button stays down, for a drag at a person's pace (longer than
+// the annotator's 300 ms click threshold, which sends the release down another path).
+const dragSelectInWholeReply = async (page: Page, targetText: string, { holdMs = 0 } = {}) => {
   const selectionMenu = getSelectionMenu(page)
   await page.getByTestId('whole-reply-section').scrollIntoViewIfNeeded()
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const coords = await getMarkdownTextSelectionCoords(page, targetText, 'whole-reply-section')
     await page.mouse.move(coords.startX, coords.startY)
     await page.mouse.down()
-    await page.mouse.move(coords.endX, coords.endY)
+    await page.mouse.move(coords.endX, coords.endY, { steps: holdMs > 0 ? 8 : 1 })
+    if (holdMs > 0) await page.waitForTimeout(holdMs)
     await page.mouse.up()
     try {
       await expect(selectionMenu).toBeVisible({ timeout: 1500 })
@@ -737,6 +858,560 @@ test.describe('whole-reply branch action', () => {
 // follow-up is kept per reply for the session — through ×, Escape and the
 // library's Tab-out close — and restored when the menu reopens on that reply.
 // Only a sent branch discards it.
+// A11e (R-07): the long press on Branch is gone. Save as suggestion and Remove highlight
+// are visible buttons, reached by Tab and pressed with Enter or Space, or tapped.
+// Remove highlight is offered on a saved suggestion only: removing a branch's highlight
+// deletes the branch itself (server messageAnnotationDelete), so it is never offered there.
+test.describe('Save as suggestion and Remove highlight (A11e, R-07)', () => {
+  const SUGGESTION_ID = 'mock-seeded-suggestion'
+  const BRANCH_ID = 'mock-seeded-branch'
+  let backendState: MockBackendState
+  let pageErrors: Error[]
+
+  const wholeReplySection = (page: Page) => page.getByTestId('whole-reply-section')
+  const branchFromReplyButton = (page: Page) =>
+    wholeReplySection(page).getByRole('button', { name: 'Branch from this reply' })
+  const saveButton = (page: Page) => page.getByRole('button', { name: 'Save as suggestion' })
+  const removeButton = (page: Page) => page.getByRole('button', { name: 'Remove highlight' })
+  const highlightOf = (page: Page, id: string) =>
+    wholeReplySection(page).locator(`.r6o-annotation[data-annotation="${id}"]`).first()
+  // A11e final review M2: the keyboard's way to a saved suggestion, one per suggestion.
+  const suggestionOpeners = (page: Page) => wholeReplySection(page).getByRole('button', { name: /^Open suggestion/ })
+
+  const seed = (annotations: Array<{ id: string; kind: 'branch' | 'suggestion'; quote: string; start: number }>) => {
+    const createdAt = new Date().toISOString()
+    backendState.annotationsByMessageId.set(
+      WHOLE_REPLY_MESSAGE_ID,
+      annotations.map(({ id, kind, quote, start }) => ({
+        id,
+        messageId: WHOLE_REPLY_MESSAGE_ID,
+        leadsToNodeId: kind === 'branch' ? 'mock-seeded-branch-node' : null,
+        kind,
+        quote,
+        startOffset: start,
+        endOffset: start + quote.length,
+        selectorJson: { selector: [{ quote, start, end: start + quote.length }] },
+        createdByUserId: 'mock-user',
+        createdAt,
+        updatedAt: createdAt,
+        deletedAt: null,
+      })),
+    )
+  }
+
+  const open = async (page: Page) => {
+    await page.goto('/e2e.html?fixture=markdown')
+    await expect(page.getByTestId('e2e-page-title')).toBeVisible()
+    await wholeReplySection(page).scrollIntoViewIfNeeded()
+  }
+
+  // By pointer: a click on the drawn highlight.
+  const openMenuOnHighlight = async (page: Page, id: string) => {
+    await expect(highlightOf(page, id)).toBeVisible()
+    const box = await highlightOf(page, id).boundingBox()
+    if (!box) throw new Error(`No box for highlight ${id}.`)
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+    await expect(getSelectionMenu(page)).toBeVisible()
+  }
+
+  const tabUntilFocused = async (page: Page, target: ReturnType<Page['getByRole']>) => {
+    for (let presses = 0; presses < 12; presses += 1) {
+      await page.keyboard.press('Tab')
+      if (await target.evaluate((el) => el === document.activeElement)) return
+    }
+    throw new Error('Tab did not reach the control.')
+  }
+
+  const expectAtLeast24 = async (target: ReturnType<Page['getByRole']>) => {
+    const box = await target.boundingBox()
+    if (!box) throw new Error('No box for the control.')
+    expect(box.width).toBeGreaterThanOrEqual(24)
+    expect(box.height).toBeGreaterThanOrEqual(24)
+  }
+
+  test.beforeEach(async ({ page }) => {
+    pageErrors = []
+    page.on('pageerror', (err) => pageErrors.push(err))
+    backendState = createMockBackendState()
+    await installMockTrpcBackend(page, backendState)
+  })
+
+  test.afterEach(() => {
+    expect(backendState.unhandledProcedures).toEqual([])
+    expect(pageErrors).toHaveLength(0)
+  })
+
+  test('keyboard only: Tab to Save as suggestion, Enter saves one suggestion; focus goes back to the reply', async ({
+    page,
+  }) => {
+    await open(page)
+    await branchFromReplyButton(page).focus()
+    await page.keyboard.press('Enter')
+    await expect(getSelectionMenu(page)).toBeVisible()
+    await expect(page.getByRole('textbox')).toBeFocused()
+    // A new selection can be saved; nothing is saved yet, so nothing can be removed.
+    await expect(removeButton(page)).toHaveCount(0)
+    await expectAtLeast24(saveButton(page))
+    // A reply with no suggestions adds no Tab stop for them.
+    await expect(suggestionOpeners(page)).toHaveCount(0)
+
+    await tabUntilFocused(page, saveButton(page))
+    await page.keyboard.press('Enter')
+
+    await expect.poll(() => backendState.suggestRequests).toBe(1)
+    await expect(getSelectionMenu(page)).toHaveCount(0)
+    const saved = backendState.annotationsByMessageId.get(WHOLE_REPLY_MESSAGE_ID) ?? []
+    expect(saved.map((annotation) => annotation.kind)).toEqual(['suggestion'])
+    await expect(wholeReplySection(page).locator('.r6o-annotation').first()).toBeVisible()
+    // Not dropped on <body> when the menu closes.
+    await expect(branchFromReplyButton(page)).toBeFocused()
+    expect(backendState.branchRequests).toBe(0)
+    // The saved suggestion is now reachable from the keyboard.
+    await expect(suggestionOpeners(page)).toHaveCount(1)
+  })
+
+  // A11e final review M2 (WCAG 2.1.1): no pointer anywhere. A saved suggestion has its
+  // own control, which opens the follow-up menu on it as "Branch from this reply" does.
+  test('keyboard only: Remove highlight on a saved suggestion removes it with Space', async ({ page }) => {
+    seed([{ id: SUGGESTION_ID, kind: 'suggestion', quote: 'Bold lead.', start: 0 }])
+    await open(page)
+    await expect(highlightOf(page, SUGGESTION_ID)).toBeVisible()
+    const opener = wholeReplySection(page).getByRole('button', { name: 'Open suggestion “Bold lead.”', exact: true })
+    await expect(suggestionOpeners(page)).toHaveCount(1)
+
+    // It sits just before the reply's own branch control in the Tab order.
+    await branchFromReplyButton(page).focus()
+    await page.keyboard.press('Shift+Tab')
+    await expect(opener).toBeFocused()
+    await expect(opener).toBeVisible()
+    await expectAtLeast24(opener)
+    expect(await opener.evaluate((el) => getComputedStyle(el).boxShadow)).not.toBe('none')
+
+    await page.keyboard.press('Enter')
+    await expect(getSelectionMenu(page)).toBeVisible()
+    await expect(page.getByRole('textbox')).toBeFocused()
+    // A saved suggestion is not saved again.
+    await expect(saveButton(page)).toHaveCount(0)
+    await expectAtLeast24(removeButton(page))
+
+    await tabUntilFocused(page, removeButton(page))
+    await page.keyboard.press('Space')
+
+    await expect.poll(() => backendState.deleteRequests).toBe(1)
+    await expect(getSelectionMenu(page)).toHaveCount(0)
+    await expect(highlightOf(page, SUGGESTION_ID)).toHaveCount(0)
+    expect(backendState.annotationsByMessageId.get(WHOLE_REPLY_MESSAGE_ID)).toEqual([])
+    await expect(suggestionOpeners(page)).toHaveCount(0)
+    // Its control went with it: focus goes to the reply's branch control, not <body>.
+    await expect(branchFromReplyButton(page)).toBeFocused()
+    expect(backendState.branchRequests).toBe(0)
+  })
+
+  test('keyboard only: Escape in a menu opened from a suggestion returns focus to its control', async ({ page }) => {
+    seed([{ id: SUGGESTION_ID, kind: 'suggestion', quote: 'Bold lead.', start: 0 }])
+    await open(page)
+    await expect(suggestionOpeners(page)).toHaveCount(1)
+    await branchFromReplyButton(page).focus()
+    await page.keyboard.press('Shift+Tab')
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('textbox')).toBeFocused()
+
+    await page.keyboard.press('Escape')
+    await expect(getSelectionMenu(page)).toHaveCount(0)
+    await expect(suggestionOpeners(page)).toBeFocused()
+    await expect(highlightOf(page, SUGGESTION_ID)).toBeVisible()
+  })
+
+  // A11e final review M1 (focus): the suggestion's control unmounts when the refetch
+  // after a lost response shows the row is the branch's. Escape then focuses the
+  // reply's own control, not the detached opener (which would leave <body>).
+  test('Escape after the refetch took the suggestion control away focuses "Branch from this reply"', async ({
+    page,
+  }) => {
+    seed([{ id: SUGGESTION_ID, kind: 'suggestion', quote: 'Bold lead.', start: 0 }])
+    backendState.branchFailNext = ['lost']
+    await open(page)
+    await expect(suggestionOpeners(page)).toHaveCount(1)
+    await branchFromReplyButton(page).focus()
+    await page.keyboard.press('Shift+Tab')
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('textbox')).toBeFocused()
+
+    await page.keyboard.type('Lost from a suggestion')
+    await tabUntilFocused(page, getMenuBranchButton(page))
+    await page.keyboard.press('Enter')
+    await expect(page.getByText("Couldn't branch. Try again.", { exact: true })).toBeVisible()
+    // The refetch shows the row as the branch's: its control is gone.
+    await expect(suggestionOpeners(page)).toHaveCount(0)
+    await expect(getSelectionMenu(page)).toBeVisible()
+
+    await page.keyboard.press('Escape')
+    await expect(getSelectionMenu(page)).toHaveCount(0)
+    await expect(branchFromReplyButton(page)).toBeFocused()
+    expect(await page.evaluate(() => document.activeElement === document.body)).toBe(false)
+    expect(backendState.deleteRequests).toBe(0)
+  })
+
+  // A11e final review M1: the server branches from a saved suggestion by turning that
+  // row into the branch's annotation. When the response is lost, the branch may exist,
+  // and removing "the suggestion" would delete it, so Remove is not offered.
+  test('after a lost branch response on a saved suggestion, Remove highlight is not offered', async ({ page }) => {
+    seed([{ id: SUGGESTION_ID, kind: 'suggestion', quote: 'Bold lead.', start: 0 }])
+    backendState.branchFailNext = ['lost']
+    await open(page)
+    await openMenuOnHighlight(page, SUGGESTION_ID)
+    await expect(removeButton(page)).toBeVisible()
+
+    await page.getByRole('textbox').fill('Lost from a suggestion')
+    await getMenuBranchButton(page).click()
+
+    await expect.poll(() => backendState.branchRequests).toBe(1)
+    // route.abort() drops the whole batch: the branch request travelled alone.
+    expect(backendState.branchBatches).toEqual([['branchAndSendFollowup']])
+    await expect(page.getByText("Couldn't branch. Try again.", { exact: true })).toBeVisible()
+    // The server has already turned the suggestion into the branch's annotation.
+    expect(backendState.annotationsByMessageId.get(WHOLE_REPLY_MESSAGE_ID)?.map((a) => a.kind)).toEqual([
+      'suggestion-branch',
+    ])
+    await expect(getSelectionMenu(page)).toBeVisible()
+    await expect(removeButton(page)).toHaveCount(0)
+
+    // Branch again replays the same request: the one branch, nothing deleted.
+    await getMenuBranchButton(page).click()
+    await expect.poll(() => backendState.branchRequests).toBe(2)
+    await expect(getSelectionMenu(page)).toHaveCount(0)
+    expect(backendState.branchKeys[1]).toBe(backendState.branchKeys[0])
+    expect(backendState.deleteRequests).toBe(0)
+    expect(backendState.annotationsByMessageId.get(WHOLE_REPLY_MESSAGE_ID)?.map((a) => a.id)).toEqual([SUGGESTION_ID])
+  })
+
+  // A11e final review H1: the guard is the server's own list, plus a flag only the
+  // refetch after the failure clears. A later refusal (here a 429, which writes nothing)
+  // must not bring Remove back while the row is already the branch's.
+  test('a lost response, then a refused retry: Remove highlight stays away, nothing is deleted', async ({ page }) => {
+    seed([{ id: SUGGESTION_ID, kind: 'suggestion', quote: 'Bold lead.', start: 0 }])
+    backendState.branchFailNext = ['lost', 'rate-limited']
+    await open(page)
+    await openMenuOnHighlight(page, SUGGESTION_ID)
+    await page.getByRole('textbox').fill('Lost from a suggestion')
+    await getMenuBranchButton(page).click()
+    await expect(page.getByText("Couldn't branch. Try again.", { exact: true })).toBeVisible()
+    await expect(removeButton(page)).toHaveCount(0)
+
+    await getMenuBranchButton(page).click()
+    await expect.poll(() => backendState.branchRequests).toBe(2)
+    await expect(page.getByText('Too many requests', { exact: false })).toBeVisible()
+    await expect(getSelectionMenu(page)).toBeVisible()
+    await expect(removeButton(page)).toHaveCount(0)
+    // The menu re-renders as it is moved; Remove does not come back.
+    await page.mouse.wheel(0, 40)
+    await page.setViewportSize({ width: 1279, height: 799 })
+    await expect(removeButton(page)).toHaveCount(0)
+
+    expect(backendState.deleteRequests).toBe(0)
+    expect(backendState.annotationsByMessageId.get(WHOLE_REPLY_MESSAGE_ID)?.map((a) => [a.id, a.kind])).toEqual([
+      [SUGGESTION_ID, 'suggestion-branch'],
+    ])
+  })
+
+  test('a lost response, then typing: Remove highlight stays away, nothing is deleted', async ({ page }) => {
+    seed([{ id: SUGGESTION_ID, kind: 'suggestion', quote: 'Bold lead.', start: 0 }])
+    backendState.branchFailNext = ['lost']
+    await open(page)
+    await openMenuOnHighlight(page, SUGGESTION_ID)
+    await page.getByRole('textbox').fill('Lost from a suggestion')
+    await getMenuBranchButton(page).click()
+    await expect(page.getByText("Couldn't branch. Try again.", { exact: true })).toBeVisible()
+    await expect(removeButton(page)).toHaveCount(0)
+
+    // A keystroke clears the shown failure; it must not clear the guard.
+    await page.getByRole('textbox').press('End')
+    await page.keyboard.type('!')
+    await page.mouse.wheel(0, 40)
+    await page.setViewportSize({ width: 1279, height: 799 })
+    await expect(getSelectionMenu(page)).toBeVisible()
+    await expect(removeButton(page)).toHaveCount(0)
+
+    expect(backendState.deleteRequests).toBe(0)
+    expect(backendState.annotationsByMessageId.get(WHOLE_REPLY_MESSAGE_ID)?.map((a) => [a.id, a.kind])).toEqual([
+      [SUGGESTION_ID, 'suggestion-branch'],
+    ])
+  })
+
+  // A11e final review L1: a failure that may have written, where the refetch shows
+  // nothing was (a 500 before the commit), does not hide Remove for good.
+  test('a server error that wrote nothing: once the refetch lands, Remove highlight is back', async ({ page }) => {
+    seed([{ id: SUGGESTION_ID, kind: 'suggestion', quote: 'Bold lead.', start: 0 }])
+    backendState.branchFailNext = [{ code: 'INTERNAL_SERVER_ERROR', httpStatus: 500, message: 'boom' }]
+    await open(page)
+    await openMenuOnHighlight(page, SUGGESTION_ID)
+    const listsBefore = backendState.listAnswers
+    await page.getByRole('textbox').fill('Before the commit')
+    await getMenuBranchButton(page).click()
+    await expect(page.getByText("Couldn't branch. Try again.", { exact: true })).toBeVisible()
+    await expect.poll(() => backendState.listAnswers).toBeGreaterThan(listsBefore)
+    await expect(removeButton(page)).toBeVisible()
+
+    await page.keyboard.press('Escape')
+    await expect(getSelectionMenu(page)).toHaveCount(0)
+    await openMenuOnHighlight(page, SUGGESTION_ID)
+    await expect(removeButton(page)).toBeVisible()
+    expect(backendState.deleteRequests).toBe(0)
+  })
+
+  // A11e final review L2: as the server does (branchMessageFromSelection.ts), a branch
+  // request whose source is already a branch's row answers with that branch: the
+  // edited retry after a lost response gets the existing branch, and no new row.
+  test('a lost response, then an edited retry from the suggestion: the existing branch answers, no second row', async ({
+    page,
+  }) => {
+    seed([{ id: SUGGESTION_ID, kind: 'suggestion', quote: 'Bold lead.', start: 0 }])
+    backendState.branchFailNext = ['lost']
+    await open(page)
+    await openMenuOnHighlight(page, SUGGESTION_ID)
+    await page.getByRole('textbox').fill('First words')
+    await getMenuBranchButton(page).click()
+    await expect(page.getByText("Couldn't branch. Try again.", { exact: true })).toBeVisible()
+
+    await page.getByRole('textbox').fill('Edited words')
+    await getMenuBranchButton(page).click()
+    await expect.poll(() => backendState.branchRequests).toBe(2)
+    expect(backendState.branchKeys[1]).not.toBe(backendState.branchKeys[0])
+    await expect(getSelectionMenu(page)).toHaveCount(0)
+    expect(backendState.annotationsByMessageId.get(WHOLE_REPLY_MESSAGE_ID)?.map((a) => [a.id, a.kind])).toEqual([
+      [SUGGESTION_ID, 'suggestion-branch'],
+    ])
+    expect(backendState.deleteRequests).toBe(0)
+  })
+
+  // A11e final review L3: one named group for the controls, and a name per suggestion
+  // even when the same words are saved at two places.
+  test('suggestion controls sit in one named group; the same words saved twice get different names', async ({
+    page,
+  }) => {
+    await open(page)
+    const starts = await page.evaluate(() => {
+      const scope = document.querySelector('[data-testid="whole-reply-section"] .assistant-annotation-scope')
+      const text = scope?.textContent ?? ''
+      const found: number[] = []
+      for (let at = text.indexOf('item'); at >= 0; at = text.indexOf('item', at + 1)) found.push(at)
+      return found
+    })
+    expect(starts.length).toBeGreaterThanOrEqual(2)
+    backendState.annotationsByMessageId.clear()
+    seed([
+      { id: 'mock-item-1', kind: 'suggestion', quote: 'item', start: starts[0]! },
+      { id: 'mock-item-2', kind: 'suggestion', quote: 'item', start: starts[1]! },
+    ])
+    await page.reload()
+
+    const group = wholeReplySection(page).getByRole('group', { name: 'Saved suggestions' })
+    await expect(group.getByRole('button')).toHaveCount(2)
+    await expect(group.getByRole('button', { name: 'Open suggestion “item”', exact: true })).toHaveCount(1)
+    await expect(group.getByRole('button', { name: 'Open suggestion “item” (2)', exact: true })).toHaveCount(1)
+  })
+
+  test("a branch's highlight offers no Remove highlight, and no Save as suggestion", async ({ page }) => {
+    seed([{ id: BRANCH_ID, kind: 'branch', quote: 'Two items:', start: 11 }])
+    await open(page)
+    await openMenuOnHighlight(page, BRANCH_ID)
+
+    await expect(getMenuBranchButton(page)).toBeVisible()
+    await expect(removeButton(page)).toHaveCount(0)
+    await expect(saveButton(page)).toHaveCount(0)
+    expect(backendState.deleteRequests).toBe(0)
+  })
+
+  test('while a branch is pending, Save as suggestion keeps focus and does nothing', async ({ page }) => {
+    let openGate = () => {}
+    backendState.branchGate = new Promise<void>((resolve) => {
+      openGate = resolve
+    })
+    await open(page)
+    await branchFromReplyButton(page).focus()
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('textbox')).toBeFocused()
+    await page.keyboard.type('Pending follow-up')
+    await tabUntilFocused(page, getMenuBranchButton(page))
+    await page.keyboard.press('Enter')
+    await expect.poll(() => backendState.branchRequests).toBe(1)
+
+    await tabUntilFocused(page, saveButton(page))
+    await expect(saveButton(page)).toHaveAttribute('aria-disabled', 'true')
+    await page.keyboard.press('Enter')
+    await page.keyboard.press('Space')
+    await expect(saveButton(page)).toBeFocused()
+    expect(backendState.suggestRequests).toBe(0)
+
+    openGate()
+    await expect(getSelectionMenu(page)).toHaveCount(0)
+    expect(backendState.suggestRequests).toBe(0)
+  })
+
+  // A11e final review L3: while a save runs, Branch says so and does nothing, as it
+  // does while a branch runs.
+  test('while Save as suggestion is pending, Branch is busy, says why and does nothing', async ({ page }) => {
+    let openGate = () => {}
+    backendState.suggestGate = new Promise<void>((resolve) => {
+      openGate = resolve
+    })
+    await open(page)
+    await branchFromReplyButton(page).focus()
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('textbox')).toBeFocused()
+    await page.keyboard.type('Waiting follow-up')
+    await tabUntilFocused(page, saveButton(page))
+    await page.keyboard.press('Enter')
+    await expect.poll(() => backendState.suggestRequests).toBe(1)
+
+    await page.keyboard.press('Shift+Tab')
+    await expect(getMenuBranchButton(page)).toBeFocused()
+    await expect(getMenuBranchButton(page)).toHaveAttribute('aria-busy', 'true')
+    await expect(getMenuBranchButton(page)).toHaveAttribute('aria-disabled', 'true')
+    await expect(getMenuBranchButton(page)).toHaveAccessibleDescription('Updating the highlight…')
+    await page.keyboard.press('Enter')
+    await page.keyboard.press('Space')
+    expect(backendState.branchRequests).toBe(0)
+
+    openGate()
+    await expect(getSelectionMenu(page)).toHaveCount(0)
+    expect(backendState.branchRequests).toBe(0)
+  })
+
+  // A11e: Save and Remove keep the menu open until the server answers; a failure is
+  // said inline, politely, and the annotations are refetched.
+  const SERVER_ERROR = { code: 'INTERNAL_SERVER_ERROR', httpStatus: 500, message: 'boom' } as const
+  const politeLine = (page: Page, text: string) =>
+    page.locator('[data-followup-menu] [aria-live="polite"]').getByText(text, { exact: true })
+
+  test('a failed Save as suggestion keeps the menu and the follow-up, says so, and refetches; again saves', async ({
+    page,
+  }) => {
+    backendState.suggestFailNext = [SERVER_ERROR]
+    await open(page)
+    await expect.poll(() => backendState.listAnswers).toBeGreaterThan(0)
+    await branchFromReplyButton(page).focus()
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('textbox')).toBeFocused()
+    await page.keyboard.type('Kept follow-up')
+    const listRequestsBefore = backendState.listRequests
+
+    await tabUntilFocused(page, saveButton(page))
+    await page.keyboard.press('Enter')
+
+    await expect.poll(() => backendState.suggestRequests).toBe(1)
+    await expect(politeLine(page, "Couldn't save the suggestion. Try again.")).toBeVisible()
+    await expect(getSelectionMenu(page)).toBeVisible()
+    await expect(page.getByRole('textbox')).toHaveValue('Kept follow-up')
+    await expect(saveButton(page)).toBeFocused()
+    await expect.poll(() => backendState.listRequests).toBeGreaterThan(listRequestsBefore)
+    expect(backendState.annotationsByMessageId.get(WHOLE_REPLY_MESSAGE_ID) ?? []).toEqual([])
+
+    await page.keyboard.press('Enter')
+    await expect.poll(() => backendState.suggestRequests).toBe(2)
+    await expect(getSelectionMenu(page)).toHaveCount(0)
+    await expect(wholeReplySection(page).locator('.r6o-annotation').first()).toBeVisible()
+    await expect(branchFromReplyButton(page)).toBeFocused()
+  })
+
+  test('Save as suggestion on text that is already one says so (plan review L2)', async ({ page }) => {
+    backendState.suggestFailNext = [{ code: 'CONFLICT', httpStatus: 409, message: 'SELECTION_ALREADY_SUGGESTED' }]
+    await open(page)
+    await branchFromReplyButton(page).click()
+    await expect(getSelectionMenu(page)).toBeVisible()
+
+    await saveButton(page).click()
+
+    await expect(politeLine(page, "Couldn't save the suggestion. This text is already a suggestion.")).toBeVisible()
+    await expect(getSelectionMenu(page)).toBeVisible()
+  })
+
+  test('a failed Remove highlight keeps the menu and the highlight, and says so', async ({ page }) => {
+    seed([{ id: SUGGESTION_ID, kind: 'suggestion', quote: 'Bold lead.', start: 0 }])
+    backendState.deleteFailNext = [SERVER_ERROR]
+    await open(page)
+    await openMenuOnHighlight(page, SUGGESTION_ID)
+    const listRequestsBefore = backendState.listRequests
+
+    await tabUntilFocused(page, removeButton(page))
+    await page.keyboard.press('Enter')
+
+    await expect.poll(() => backendState.deleteRequests).toBe(1)
+    await expect(politeLine(page, "Couldn't remove the highlight. Try again.")).toBeVisible()
+    await expect(getSelectionMenu(page)).toBeVisible()
+    await expect(removeButton(page)).toBeFocused()
+    await expect.poll(() => backendState.listRequests).toBeGreaterThan(listRequestsBefore)
+
+    await page.keyboard.press('Escape')
+    await expect(getSelectionMenu(page)).toHaveCount(0)
+    await expect(highlightOf(page, SUGGESTION_ID)).toBeVisible()
+  })
+
+  // A11e (F7): highlights are painted from design tokens read at runtime, and differ
+  // without colour: a branch is underlined solid, a suggestion not at all.
+  test('highlights take their colours from the tokens, and differ by underline', async ({ page }) => {
+    seed([
+      { id: SUGGESTION_ID, kind: 'suggestion', quote: 'Bold lead.', start: 0 },
+      { id: BRANCH_ID, kind: 'branch', quote: 'Two items:', start: 11 },
+    ])
+    await open(page)
+    await expect(highlightOf(page, SUGGESTION_ID)).toBeVisible()
+    await expect(highlightOf(page, BRANCH_ID)).toBeVisible()
+
+    const painted = await page.evaluate(
+      ({ suggestionId, branchId }) => {
+        const toRgb = (hex: string) => {
+          const value = hex.trim().replace('#', '')
+          return [0, 2, 4].map((at) => parseInt(value.slice(at, at + 2), 16)).join(', ')
+        }
+        const root = getComputedStyle(document.documentElement)
+        const span = (id: string) =>
+          getComputedStyle(
+            document.querySelector(`[data-testid="whole-reply-section"] .r6o-annotation[data-annotation="${id}"]`)!,
+          )
+        return {
+          branchToken: toRgb(root.getPropertyValue('--color-warning-default')),
+          washToken: toRgb(root.getPropertyValue('--color-warning-wash')),
+          branchFill: span(branchId).backgroundColor,
+          // The library draws the underline as a bottom border (style solid, width 0 by default).
+          branchUnderline: `${span(branchId).borderBottomStyle} ${span(branchId).borderBottomWidth}`,
+          suggestionFill: span(suggestionId).backgroundColor,
+          suggestionUnderline: span(suggestionId).borderBottomWidth,
+        }
+      },
+      { suggestionId: SUGGESTION_ID, branchId: BRANCH_ID },
+    )
+
+    expect(painted.branchFill).toBe(`rgba(${painted.branchToken}, 0.3)`)
+    expect(painted.suggestionFill).toBe(`rgba(${painted.washToken}, 0.25)`)
+    expect(painted.branchUnderline).toBe('solid 2px')
+    expect(painted.suggestionUnderline).toBe('0px')
+  })
+
+  test.describe('by touch', () => {
+    test.use({
+      hasTouch: true,
+      isMobile: true,
+      userAgent:
+        'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0 Mobile Safari/537.36',
+    })
+
+    test('at 390px, a tap on Save as suggestion saves one suggestion', async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 844 })
+      await open(page)
+      await branchFromReplyButton(page).tap()
+      await expect(getSelectionMenu(page)).toBeVisible()
+      await expectAtLeast24(saveButton(page))
+
+      await saveButton(page).tap()
+
+      await expect.poll(() => backendState.suggestRequests).toBe(1)
+      await expect(getSelectionMenu(page)).toHaveCount(0)
+      expect(backendState.branchRequests).toBe(0)
+    })
+  })
+})
+
 test.describe('follow-up draft is kept; Escape closes (A11e)', () => {
   let backendState: MockBackendState
   let pageErrors: Error[]
@@ -782,23 +1457,47 @@ test.describe('follow-up draft is kept; Escape closes (A11e)', () => {
     expect(backendState.branchRequests).toBe(0)
   })
 
-  test('Escape closes a drag-opened menu while focus is still on the page (review M2)', async ({
-    page,
-  }) => {
+  // Review M2: a drag-opened menu closes on Escape and focus never lands on <body>.
+  // Since A11e the drag moves focus into the follow-up box, so the press comes from
+  // there; Escape with focus left on the page is pinned in the unit tests.
+  test('Escape closes a drag-opened menu from the box the drag focused (review M2)', async ({ page }) => {
     await dragSelectInWholeReply(page, 'Second item')
-    // The drag leaves focus on the reply's text: the annotator makes its element
-    // focusable (tabindex -1), so the press lands there, not on <body>, and not
-    // in the menu.
-    expect(
-      await page.evaluate(() => document.activeElement?.matches('[data-testid="whole-reply-section"] .r6o-annotatable')),
-    ).toBe(true)
+    await expect(page.getByRole('textbox')).toBeFocused()
+    await page.keyboard.type('Kept through a drag and Escape')
 
     await page.keyboard.press('Escape')
 
     await expect(getSelectionMenu(page)).toHaveCount(0)
     // Not left on <body>: the reply's own branch control takes it.
     await expect(branchFromReplyButton(page)).toBeFocused()
+    await dragSelectInWholeReply(page, 'Second item')
+    await expect(page.getByRole('textbox')).toHaveValue('Kept through a drag and Escape')
   })
+
+  // A11e (story 7): a drag selection moves focus into the follow-up box, so the user
+  // can type at once, and the menu stays open (the annotator does not drop the drag).
+  for (const pace of [{ name: 'quick', holdMs: 0 }, { name: 'slow', holdMs: 500 }] as const) {
+  test(`a ${pace.name} drag selection opens the menu with focus in the follow-up box, and it stays open`, async ({ page }) => {
+    await dragSelectInWholeReply(page, 'Second item', { holdMs: pace.holdMs })
+
+    await expect(page.getByRole('textbox')).toBeFocused()
+    await page.waitForTimeout(1000)
+    await expect(getSelectionMenu(page)).toBeVisible()
+    await expect(page.getByRole('textbox')).toBeFocused()
+    await expect(wholeReplySection(page).locator('.r6o-span-highlight-layer .r6o-annotation').first()).toBeVisible()
+
+    await page.keyboard.type('Typed straight after the drag')
+    await page.keyboard.press('Tab')
+    await expect(getMenuBranchButton(page)).toBeFocused()
+    await page.keyboard.press('Enter')
+
+    await expect.poll(() => backendState.branchRequests).toBe(1)
+    expect(backendState.branchTexts).toEqual(['Typed straight after the drag'])
+    const annotations = backendState.annotationsByMessageId.get(WHOLE_REPLY_MESSAGE_ID) ?? []
+    expect(annotations.map((annotation) => annotation.quote)).toEqual(['Second item'])
+    await expect(getSelectionMenu(page)).toHaveCount(0)
+  })
+  }
 
   for (const close of ['the close button', 'Escape'] as const) {
     test(`closing a drag-opened menu with ${close} lets the same text be dragged again`, async ({ page }) => {
@@ -820,6 +1519,43 @@ test.describe('follow-up draft is kept; Escape closes (A11e)', () => {
       await expect(getSelectionMenu(page)).toBeVisible()
     })
   }
+
+  // A11e final review L2: a selection made with the keyboard (Shift+Arrow) keeps focus
+  // and the selection where they are, so it can still be extended; only a mouse drag
+  // moves focus into the follow-up box.
+  test('a keyboard selection opens the menu without taking focus or collapsing the selection', async ({ page }) => {
+    await page.evaluate(() => {
+      const scope = document.querySelector('[data-testid="whole-reply-section"] .model-markdown')!
+      // Where caret browsing leaves focus: the reply text (the annotator makes it
+      // focusable, tabindex -1), which is where the annotator listens for keyup.
+      scope.closest<HTMLElement>('.r6o-annotatable')!.focus()
+      const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT)
+      while (walker.nextNode()) {
+        const node = walker.currentNode as Text
+        const at = (node.textContent ?? '').indexOf('Second item')
+        if (at >= 0) {
+          // A caret cannot be moved in static text without caret browsing; a selected
+          // first letter can be extended, as caret browsing's Shift+Arrow does.
+          document.getSelection()!.setBaseAndExtent(node, at, node, at + 1)
+          return
+        }
+      }
+      throw new Error('No "Second item" text in the whole-reply section.')
+    })
+    await page.keyboard.down('Shift')
+    for (let i = 1; i < 'Second item'.length; i += 1) await page.keyboard.press('ArrowRight')
+    expect(await page.evaluate(() => document.getSelection()?.toString())).toBe('Second item')
+    // Shift is let go after the selection settles, as a person's is: the annotator reads
+    // it 10 ms after the last selectionchange, and opens the menu on the release.
+    await page.waitForTimeout(100)
+    await page.keyboard.up('Shift')
+
+    await expect(getSelectionMenu(page)).toBeVisible()
+    await page.waitForTimeout(500)
+    await expect(getSelectionMenu(page)).toBeVisible()
+    await expect(page.getByRole('textbox')).not.toBeFocused()
+    expect(await page.evaluate(() => document.getSelection()?.toString())).toBe('Second item')
+  })
 
   test('a draft typed after a drag comes back when the same reply is opened again', async ({
     page,
@@ -1063,8 +1799,8 @@ test.describe('a refused branch keeps the menu, the text and a reason (A11e)', (
     const reason = "Couldn't branch. This text already has a branch. Select different text."
     await expect(page.getByText(reason, { exact: true })).toBeVisible()
     await expect(page.getByRole('textbox')).toHaveValue('Dragged follow-up')
-    // A mouse press on Branch never takes focus (its long-press guard prevents the
-    // default), so a mouse user stays in the follow-up box, ready to edit (review H2).
+    // A mouse press on Branch never takes focus (its mouse-down default is prevented),
+    // so a mouse user stays in the follow-up box, ready to edit (review H2).
     await expect(page.getByRole('textbox')).toBeFocused()
   })
 
@@ -1466,10 +2202,11 @@ test.describe('a late annotations answer leaves the follow-up menu open (A12a M2
   })
 })
 
-// Review F3: the long-press Suggest path re-kinds its annotation and clears the selection
-// before the server answers. The hydration hold (A12a M2) must not replace the annotator's
+// Review F3: the Suggest path (a long press until A11e's R-07; the visible Save as
+// suggestion button since) re-kinds its annotation and clears the selection before the
+// server answers. The hydration hold (A12a M2) must not replace the annotator's
 // store on that clear, or the provisional highlight blinks out until the answer lands.
-test.describe('a long-press Suggest keeps its highlight while the server answers', () => {
+test.describe('Save as suggestion keeps its highlight while the server answers', () => {
   const SUGGEST_HOLD_MS = 1200
   let backendState: MockBackendState
   let pageErrors: Error[]
@@ -1501,13 +2238,7 @@ test.describe('a long-press Suggest keeps its highlight while the server answers
     backendState.suggestGate = new Promise<void>((resolve) => {
       releaseSuggest = resolve
     })
-    const branch = getMenuBranchButton(page)
-    const box = await branch.boundingBox()
-    if (!box) throw new Error('No box for the menu Branch button.')
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-    await page.mouse.down()
-    await page.waitForTimeout(2300)
-    await page.mouse.up()
+    await page.getByRole('button', { name: 'Save as suggestion' }).click()
     await expect.poll(() => backendState.suggestRequests).toBe(1)
 
     // While the answer is held, the provisional highlight never goes.
@@ -1519,7 +2250,54 @@ test.describe('a long-press Suggest keeps its highlight while the server answers
     expect(samples.every((count) => count > 0), `highlights while held: ${samples.join(',')}`).toBe(true)
 
     releaseSuggest()
-    await expect(highlights.first()).toBeVisible()
+    // N3 (A11e): nor after the answer, when the menu closes and the held list lands.
+    await expect.poll(() => backendState.suggestRequests).toBe(1)
+    const after: number[] = []
+    for (let elapsed = 0; elapsed < SUGGEST_HOLD_MS; elapsed += 100) {
+      after.push(await highlights.count())
+      await page.waitForTimeout(100)
+    }
+    expect(after.every((count) => count > 0), `highlights after the answer: ${after.join(',')}`).toBe(true)
+    await expect(getSelectionMenu(page)).toHaveCount(0)
     expect(backendState.branchRequests).toBe(0)
+  })
+})
+
+// A11e final review L2: on a coarse pointer (a phone), a drag selection does not move
+// focus into the follow-up box: that would open the soft keyboard and drop the native
+// selection handles. The menu opens, the selection stays.
+test.describe('a drag selection on a coarse pointer keeps the selection (A11e final review L2)', () => {
+  test.use({
+    hasTouch: true,
+    isMobile: true,
+    userAgent:
+      'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0 Mobile Safari/537.36',
+  })
+  let backendState: MockBackendState
+  let pageErrors: Error[]
+
+  test.beforeEach(async ({ page }) => {
+    pageErrors = []
+    page.on('pageerror', (err) => pageErrors.push(err))
+    backendState = createMockBackendState()
+    await installMockTrpcBackend(page, backendState)
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto('/e2e.html?fixture=markdown')
+    await expect(page.getByTestId('e2e-page-title')).toBeVisible()
+  })
+
+  test.afterEach(() => {
+    expect(backendState.unhandledProcedures).toEqual([])
+    expect(pageErrors).toHaveLength(0)
+  })
+
+  test('the menu opens, focus stays out of the follow-up box, and the selection is kept', async ({ page }) => {
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches), 'the emulated pointer is coarse').toBe(true)
+    await dragSelectInWholeReply(page, 'Second item')
+
+    await page.waitForTimeout(500)
+    await expect(getSelectionMenu(page)).toBeVisible()
+    await expect(page.getByRole('textbox')).not.toBeFocused()
+    expect(await page.evaluate(() => document.getSelection()?.isCollapsed)).toBe(false)
   })
 })

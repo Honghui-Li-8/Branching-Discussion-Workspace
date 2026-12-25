@@ -47,7 +47,7 @@ const ACTIVE_SELECTION_IDENTITY_INDEX = 'message_annotations_active_selection_id
 
 // Postgres unique_violation (23505) on the one-active-annotation-per-selection
 // index (migration 014). Any other unique violation is left as it is.
-const isActiveSelectionIdentityViolation = (error: unknown): boolean => {
+export const isActiveSelectionIdentityViolation = (error: unknown): boolean => {
   if (typeof error !== 'object' || error === null) {
     return false
   }

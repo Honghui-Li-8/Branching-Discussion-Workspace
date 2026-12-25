@@ -95,7 +95,33 @@ export const clearFollowupDraft = (messageId: string): void => {
   drafts.delete(messageId)
 }
 
+/**
+ * A11e final review H1: saved suggestions a branch may have turned into the
+ * branch's annotation (a failure that may have written), by annotation id, with
+ * the number of the latest such failure. Module memory, like the drafts, so a
+ * menu closing or the reply's wrapper unmounting keeps it. Only the refetch
+ * started after the latest failure clears it (`confirmBranchSource`): never a
+ * keystroke, a press or a later refusal.
+ */
+const unconfirmedBranchSources = new Map<string, number>()
+let lastUnconfirmedToken = 0
+
+/** Marks the suggestion unconfirmed; returns the token its refetch confirms with. */
+export const markBranchSourceUnconfirmed = (annotationId: string): number => {
+  lastUnconfirmedToken += 1
+  unconfirmedBranchSources.set(annotationId, lastUnconfirmedToken)
+  return lastUnconfirmedToken
+}
+
+/** The refetch after failure `token` landed: confirmed, unless a later failure is still waiting on its own. */
+export const confirmBranchSource = (annotationId: string, token: number): void => {
+  if (unconfirmedBranchSources.get(annotationId) === token) unconfirmedBranchSources.delete(annotationId)
+}
+
+export const isBranchSourceUnconfirmed = (annotationId: string): boolean => unconfirmedBranchSources.has(annotationId)
+
 /** Drops every draft: the session ended (`clearClientSessionState`), or a test is done. */
 export const resetFollowupDrafts = (): void => {
   drafts.clear()
+  unconfirmedBranchSources.clear()
 }
