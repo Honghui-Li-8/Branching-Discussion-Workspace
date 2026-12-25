@@ -22,6 +22,7 @@ import { useLayoutMode } from './shell/useLayoutMode'
 import { useIsNarrow } from './shell/useRegionVisibility'
 import { WorkspaceOutline } from './WorkspaceOutline'
 import { BRANCH_PENDING_TIMEOUT_MS } from './discussion-tree/hooks/useDiscussionTreeUiState'
+import { installModalMatchShim } from '../testing/modalMatchShim'
 import { setLayoutMode, setOpenNodeId, showRegion } from '../store/slices/appShellSlice'
 import {
   DEEP,
@@ -156,6 +157,13 @@ const cards = () => within(treeRegion()).queryAllByRole('treeitem')
 /** The card whose title is `title`. */
 const card = (title: string) => within(treeRegion()).getByRole('treeitem', { name: title })
 const findCard = async (title: string) => within(await waitFor(treeRegion)).findByRole('treeitem', { name: title })
+/**
+ * Opens a card's Options menu (A13f: the Radix DropdownMenu, which opens on
+ * pointerdown or a key, not on a jsdom click). The menu portals into the body.
+ */
+const openOptions = (title: string) =>
+  fireEvent.keyDown(within(card(title)).getByRole('button', { name: `Options for ${title}` }), { key: 'Enter' })
+const optionsMenu = (title: string) => screen.getByRole('menu', { name: `Options for ${title}` })
 /** A card's accessible name: the title it is labelled by. */
 const titleOf = (item: Element) => document.getElementById(item.getAttribute('aria-labelledby') ?? '')?.textContent
 
@@ -178,8 +186,11 @@ const visibleCount = (rows: NodeRow[]) => {
 describe('discussion tree seam (A11a)', () => {
   const originalScrollIntoView = Element.prototype.scrollIntoView
   const originalResizeObserver = Object.getOwnPropertyDescriptor(globalThis, 'ResizeObserver')
+  let restoreModalMatch: () => void
 
   beforeAll(() => {
+    // A13f: the tree menus are Radix Poppers; floating-ui's `:modal` check recurses in jsdom (see modalMatchShim).
+    restoreModalMatch = installModalMatchShim()
     // jsdom has neither; the canvas measures its width and later slices scroll.
     class InertResizeObserver {
       observe() {}
@@ -191,6 +202,7 @@ describe('discussion tree seam (A11a)', () => {
   })
 
   afterAll(() => {
+    restoreModalMatch()
     Element.prototype.scrollIntoView = originalScrollIntoView
     if (originalResizeObserver) Object.defineProperty(globalThis, 'ResizeObserver', originalResizeObserver)
     else Reflect.deleteProperty(globalThis, 'ResizeObserver')
@@ -269,11 +281,14 @@ describe('discussion tree seam (A11a)', () => {
     const { container } = renderTree(FOLDED)
     const root = await findCard('Folded root')
 
-    fireEvent.click(within(root).getByRole('button', { name: '2 folded nodes' }))
+    // A13f: the menu is ui/dropdown-menu, portalled to the body (Radix opens it on its own keydown in jsdom).
+    fireEvent.keyDown(within(root).getByRole('button', { name: '2 folded nodes' }), { key: 'Enter' })
 
-    expect(within(root).getByRole('button', { name: 'Unfold Closed child' })).toBeTruthy()
-    expect(within(root).getByRole('button', { name: 'Unfold Deferred child' })).toBeTruthy()
-    expect(within(root).queryByRole('button', { name: 'Unfold Live child' })).toBeNull()
+    const menu = screen.getByRole('menu', { name: '2 folded nodes' })
+    expect(root.contains(menu)).toBe(false)
+    expect(within(menu).getByRole('menuitem', { name: 'Unfold Closed child' })).toBeTruthy()
+    expect(within(menu).getByRole('menuitem', { name: 'Unfold Deferred child' })).toBeTruthy()
+    expect(within(menu).queryByRole('menuitem', { name: 'Unfold Live child' })).toBeNull()
     expect(await seriousViolations(container)).toHaveLength(0)
   })
 
@@ -334,6 +349,20 @@ describe('discussion tree seam (A11a)', () => {
     expect(await seriousViolations(container)).toHaveLength(0)
   })
 
+  it('open: a double-click inside a portalled tree menu does not open the card (A13f review M1)', async () => {
+    const { store } = renderTree(FOLDED)
+    await findCard('Folded root')
+
+    fireEvent.keyDown(within(card('Folded root')).getByRole('button', { name: '2 folded nodes' }), { key: 'Enter' })
+    const menu = screen.getByRole('menu', { name: '2 folded nodes' })
+    // React bubbles a portal's events to the card that renders it; the card must ignore them.
+    fireEvent.doubleClick(menu)
+    fireEvent.doubleClick(within(menu).getByRole('menuitem', { name: 'Unfold Closed child' }))
+
+    expect(store.getState().appShell.openNodeId).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Conversation (stub)' })).toBeNull()
+  })
+
   it('open: double-click stays a shortcut for the Open button', async () => {
     const { container, store } = renderTree(WIDE)
     const child = await findCard('Wide child 3')
@@ -353,7 +382,7 @@ describe('discussion tree seam (A11a)', () => {
     // DOM order is Tab order: Open, Options, "N+".
     expect(within(root).getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual([
       'Open Folded root',
-      'Options for Folded root',
+      // KB-05: the root cannot fold, so it has no Options menu.
       '2 folded nodes',
     ])
     expect(within(card('Live child')).getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual([
@@ -371,12 +400,12 @@ describe('discussion tree seam (A11a)', () => {
     expect(trigger.getAttribute('aria-haspopup')).toBe('menu')
     expect(trigger.getAttribute('aria-expanded')).toBe('false')
 
-    fireEvent.click(trigger)
+    openOptions('Wide child 1')
 
     expect(trigger.getAttribute('aria-expanded')).toBe('true')
-    const menu = within(child).getByRole('menu', { name: 'Options for Wide child 1' })
+    const menu = optionsMenu('Wide child 1')
     const fold = within(menu).getByRole('menuitem', { name: 'Fold' })
-    expect((fold as HTMLButtonElement).disabled).toBe(false)
+    expect(fold.hasAttribute('aria-disabled')).toBe(false)
     expect(within(menu).queryByRole('menuitem', { name: 'Collapse' })).toBeNull()
     expect(await seriousViolations(container)).toHaveLength(0)
 
@@ -388,16 +417,13 @@ describe('discussion tree seam (A11a)', () => {
     expect(await seriousViolations(container)).toHaveLength(0)
   })
 
-  it('fold: the root cannot fold, so its Fold item is disabled', async () => {
+  it('fold: the root cannot fold, so it has no Options menu (KB-05)', async () => {
     const { container } = renderTree(WIDE)
-    const root = await findCard('Wide root')
+    await findCard('Wide root')
 
-    fireEvent.click(within(root).getByRole('button', { name: 'Options for Wide root' }))
-    const fold = within(root).getByRole('menuitem', { name: 'Fold' })
-    expect((fold as HTMLButtonElement).disabled).toBe(true)
-
-    fireEvent.click(fold)
-    expect(card('Wide root')).toBeTruthy()
+    // KB-05: a menu whose only item is disabled offers nothing, so the root renders none.
+    expect(within(card('Wide root')).queryByRole('button', { name: 'Options for Wide root' })).toBeNull()
+    expect(within(card('Wide child 1')).getByRole('button', { name: 'Options for Wide child 1' })).toBeTruthy()
     expect(cards()).toHaveLength(15)
     expect(await seriousViolations(container)).toHaveLength(0)
   })
@@ -405,12 +431,13 @@ describe('discussion tree seam (A11a)', () => {
   it('unfold: the folded-children menu names Unfold for the child and choosing it restores the card', async () => {
     const { container } = renderTree(WIDE)
     const child = await findCard('Wide child 1')
-    fireEvent.click(within(child).getByRole('button', { name: 'Options for Wide child 1' }))
-    fireEvent.click(within(child).getByRole('menuitem', { name: 'Fold' }))
+    expect(child).toBeTruthy()
+    openOptions('Wide child 1')
+    fireEvent.click(within(optionsMenu('Wide child 1')).getByRole('menuitem', { name: 'Fold' }))
     await waitFor(() => expect(within(treeRegion()).queryByRole('treeitem', { name: 'Wide child 1' })).toBeNull())
 
-    fireEvent.click(within(card('Wide root')).getByRole('button', { name: '1 folded node' }))
-    const listed = within(card('Wide root')).getByRole('button', { name: 'Unfold Wide child 1' })
+    fireEvent.keyDown(within(card('Wide root')).getByRole('button', { name: '1 folded node' }), { key: 'Enter' })
+    const listed = screen.getByRole('menuitem', { name: 'Unfold Wide child 1' })
     expect(listed.textContent).toBe('Wide child 1')
     expect(await seriousViolations(container)).toHaveLength(0)
 
@@ -425,15 +452,15 @@ describe('discussion tree seam (A11a)', () => {
     const child = await findCard('Wide child 2')
     const trigger = within(child).getByRole('button', { name: 'Options for Wide child 2' })
 
-    fireEvent.click(trigger)
+    openOptions('Wide child 2')
     // Opening moves focus to the menu's item.
-    expect(document.activeElement).toBe(within(child).getByRole('menuitem', { name: 'Fold' }))
+    expect(document.activeElement).toBe(within(optionsMenu('Wide child 2')).getByRole('menuitem', { name: 'Fold' }))
 
     fireEvent.keyDown(document.activeElement as Element, { key: 'Escape' })
 
-    expect(within(child).queryByRole('menu')).toBeNull()
+    expect(screen.queryByRole('menu')).toBeNull()
     expect(trigger.getAttribute('aria-expanded')).toBe('false')
-    expect(document.activeElement).toBe(trigger)
+    await waitFor(() => expect(document.activeElement).toBe(trigger))
     expect(card('Wide child 2')).toBeTruthy()
     expect(await seriousViolations(container)).toHaveLength(0)
   })
@@ -443,37 +470,48 @@ describe('discussion tree seam (A11a)', () => {
     const root = await findCard('Folded root')
     const chip = within(root).getByRole('button', { name: '2 folded nodes' })
 
-    fireEvent.click(chip)
-    expect(document.activeElement).toBe(within(root).getByRole('button', { name: 'Unfold Closed child' }))
+    fireEvent.keyDown(chip, { key: 'Enter' })
+    expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'Unfold Closed child' }))
 
     fireEvent.keyDown(document.activeElement as Element, { key: 'Escape' })
 
-    expect(within(root).queryByRole('button', { name: 'Unfold Closed child' })).toBeNull()
-    expect(document.activeElement).toBe(chip)
+    expect(screen.queryByRole('menuitem', { name: 'Unfold Closed child' })).toBeNull()
+    // Radix returns focus to the trigger as its focus scope unmounts (a task later).
+    await waitFor(() => expect(document.activeElement).toBe(chip))
     expect(await seriousViolations(container)).toHaveLength(0)
   })
 
-  it('close: the folded-children menu’s close button also returns focus to the folded count', async () => {
+  it('arrows: the folded-children menu moves between its items with the arrow keys, Home and End', async () => {
     renderTree(FOLDED)
     const root = await findCard('Folded root')
-    const chip = within(root).getByRole('button', { name: '2 folded nodes' })
+    fireEvent.keyDown(within(root).getByRole('button', { name: '2 folded nodes' }), { key: 'Enter' })
+    const [closed, deferred] = screen.getAllByRole('menuitem')
+    expect(document.activeElement).toBe(closed)
 
-    fireEvent.click(chip)
-    fireEvent.click(within(root).getByRole('button', { name: 'Close folded nodes menu' }))
-
-    expect(within(root).queryByRole('button', { name: 'Unfold Closed child' })).toBeNull()
-    expect(document.activeElement).toBe(chip)
+    // Radix's roving focus moves on a zero-delay timer: each step waits for it.
+    const step = async (from: HTMLElement, key: string) => {
+      fireEvent.keyDown(from, { key })
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      })
+    }
+    await step(closed, 'ArrowDown')
+    expect(document.activeElement).toBe(deferred)
+    await step(deferred, 'Home')
+    expect(document.activeElement).toBe(closed)
+    await step(closed, 'End')
+    expect(document.activeElement).toBe(deferred)
   })
 
-  it('the folded count is a disclosure button, named in the singular for one folded node', async () => {
+  it('the folded count is a menu button, named in the singular for one folded node', async () => {
     const { container } = renderTree(FOLDED)
     const root = await findCard('Folded root')
     const chip = within(root).getByRole('button', { name: '2 folded nodes' })
-    // Its popup is a list of buttons, not a role="menu": expanded state only, no haspopup claim.
-    expect(chip.hasAttribute('aria-haspopup')).toBe(false)
+    // A13f: its popup is a role="menu" (ui/dropdown-menu), so it claims one, with its expanded state.
+    expect(chip.getAttribute('aria-haspopup')).toBe('menu')
     expect(chip.getAttribute('aria-expanded')).toBe('false')
 
-    fireEvent.click(chip)
+    fireEvent.keyDown(chip, { key: 'Enter' })
     expect(chip.getAttribute('aria-expanded')).toBe('true')
     expect(await seriousViolations(container)).toHaveLength(0)
 
@@ -481,66 +519,50 @@ describe('discussion tree seam (A11a)', () => {
     expect(chip.getAttribute('aria-expanded')).toBe('false')
 
     // Unfold one of the two: the count reads in the singular.
-    fireEvent.click(chip)
-    fireEvent.click(within(root).getByRole('button', { name: 'Unfold Closed child' }))
-    expect(within(card('Folded root')).getByRole('button', { name: '1 folded node' })).toBeTruthy()
+    fireEvent.keyDown(chip, { key: 'Enter' })
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Unfold Closed child' }))
+    // The unfold runs once the menu has closed (review M2).
+    expect(await within(treeRegion()).findByRole('button', { name: '1 folded node' })).toBeTruthy()
     expect(within(treeRegion()).queryByRole('button', { name: /^1 folded nodes$/ })).toBeNull()
   })
 
-  it('focus out: Tab away from the Options menu closes it', async () => {
+  it('focus out: Tab stays in the Options menu (the A13 menu pattern, R15); Escape leaves it', async () => {
     const { container } = renderTree(WIDE)
     const child = await findCard('Wide child 2')
     const trigger = within(child).getByRole('button', { name: 'Options for Wide child 2' })
-    fireEvent.click(trigger)
-    const fold = within(child).getByRole('menuitem', { name: 'Fold' })
+    openOptions('Wide child 2')
+    const fold = within(optionsMenu('Wide child 2')).getByRole('menuitem', { name: 'Fold' })
     expect(document.activeElement).toBe(fold)
 
-    // Where Tab goes next: a control outside the menu (the next card's Open).
-    const outside = within(card('Wide child 3')).getByRole('button', { name: 'Open Wide child 3' })
-    act(() => outside.focus())
-
-    expect(within(child).queryByRole('menu')).toBeNull()
-    expect(trigger.getAttribute('aria-expanded')).toBe('false')
-    expect(document.activeElement).toBe(outside)
+    // A13f: a Radix menu swallows Tab, as AccountMenu's and the row actions' do (recorded R15).
+    expect(fireEvent.keyDown(fold, { key: 'Tab' })).toBe(false)
+    expect(optionsMenu('Wide child 2')).toBeTruthy()
+    expect(document.activeElement).toBe(fold)
     expect(await seriousViolations(container)).toHaveLength(0)
-  })
-
-  it('focus out: moving inside the Options menu, or Escape back to its trigger, keeps the expected state', async () => {
-    renderTree(WIDE)
-    const child = await findCard('Wide child 2')
-    const trigger = within(child).getByRole('button', { name: 'Options for Wide child 2' })
-    fireEvent.click(trigger)
-    const fold = within(child).getByRole('menuitem', { name: 'Fold' })
-
-    // Focus between the trigger and its item stays inside the menu: it stays open.
-    act(() => trigger.focus())
-    expect(within(child).getByRole('menu')).toBeTruthy()
-    act(() => fold.focus())
-    expect(within(child).getByRole('menu')).toBeTruthy()
 
     fireEvent.keyDown(fold, { key: 'Escape' })
-    expect(within(child).queryByRole('menu')).toBeNull()
-    expect(document.activeElement).toBe(trigger)
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    await waitFor(() => expect(document.activeElement).toBe(trigger))
   })
 
-  it('focus out: Tab away from the folded-children menu closes it, without moving focus back', async () => {
+  it('focus out: Tab stays in the folded-children menu (the A13 menu pattern, R15); Escape leaves it', async () => {
     renderTree(FOLDED)
     const root = await findCard('Folded root')
     const chip = within(root).getByRole('button', { name: '2 folded nodes' })
-    fireEvent.click(chip)
-    const first = within(root).getByRole('button', { name: 'Unfold Closed child' })
+    fireEvent.keyDown(chip, { key: 'Enter' })
+    const first = screen.getByRole('menuitem', { name: 'Unfold Closed child' })
     expect(document.activeElement).toBe(first)
 
-    // Between the menu's own controls it stays open.
-    act(() => within(root).getByRole('button', { name: 'Unfold Deferred child' }).focus())
-    expect(within(root).getByRole('button', { name: 'Close folded nodes menu' })).toBeTruthy()
+    // A13f: a Radix menu swallows Tab, as AccountMenu's and the row actions' do (recorded R15).
+    fireEvent.keyDown(first, { key: 'Tab' })
+    expect(screen.getByRole('menu', { name: '2 folded nodes' })).toBeTruthy()
+    expect(document.activeElement).toBe(first)
 
-    const outside = within(card('Live child')).getByRole('button', { name: 'Open Live child' })
-    act(() => outside.focus())
-
-    expect(within(root).queryByRole('button', { name: 'Unfold Closed child' })).toBeNull()
+    fireEvent.keyDown(first, { key: 'Escape' })
+    expect(screen.queryByRole('menu')).toBeNull()
     expect(chip.getAttribute('aria-expanded')).toBe('false')
-    expect(document.activeElement).toBe(outside)
+    await waitFor(() => expect(document.activeElement).toBe(chip))
   })
 
   describe('a resize while a tree menu is open (A12c review M1)', () => {
@@ -558,39 +580,39 @@ describe('discussion tree seam (A11a)', () => {
       renderTree(WIDE)
       const child = await findCard('Wide child 2')
       const trigger = within(child).getByRole('button', { name: 'Options for Wide child 2' })
-      fireEvent.click(trigger)
-      expect(document.activeElement).toBe(within(child).getByRole('menuitem', { name: 'Fold' }))
+      openOptions('Wide child 2')
+      expect(document.activeElement).toBe(within(optionsMenu('Wide child 2')).getByRole('menuitem', { name: 'Fold' }))
 
       resizeWindow(initial.width - 200, initial.height)
 
-      expect(within(child).queryByRole('menu')).toBeNull()
+      expect(screen.queryByRole('menu')).toBeNull()
       expect(trigger.getAttribute('aria-expanded')).toBe('false')
-      expect(document.activeElement).toBe(trigger)
+      await waitFor(() => expect(document.activeElement).toBe(trigger))
     })
 
     it('a rotation closes the folded-children menu and returns focus to the folded count', async () => {
       renderTree(FOLDED)
       const root = await findCard('Folded root')
       const chip = within(root).getByRole('button', { name: '2 folded nodes' })
-      fireEvent.click(chip)
-      expect(document.activeElement).toBe(within(root).getByRole('button', { name: 'Unfold Closed child' }))
+      fireEvent.keyDown(chip, { key: 'Enter' })
+      expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'Unfold Closed child' }))
 
       resizeWindow(initial.height, initial.width)
 
-      expect(within(root).queryByRole('button', { name: 'Unfold Closed child' })).toBeNull()
+      expect(screen.queryByRole('menuitem', { name: 'Unfold Closed child' })).toBeNull()
       expect(chip.getAttribute('aria-expanded')).toBe('false')
-      expect(document.activeElement).toBe(chip)
+      await waitFor(() => expect(document.activeElement).toBe(chip))
     })
 
     it('a taller window alone (the soft keyboard leaving) leaves the menu open where it was', async () => {
       renderTree(FOLDED)
       const root = await findCard('Folded root')
-      fireEvent.click(within(root).getByRole('button', { name: '2 folded nodes' }))
-      const first = within(root).getByRole('button', { name: 'Unfold Closed child' })
+      fireEvent.keyDown(within(root).getByRole('button', { name: '2 folded nodes' }), { key: 'Enter' })
+      const first = screen.getByRole('menuitem', { name: 'Unfold Closed child' })
 
       resizeWindow(initial.width, initial.height + 300)
 
-      expect(within(root).getByRole('button', { name: 'Close folded nodes menu' })).toBeTruthy()
+      expect(screen.getByRole('menu', { name: '2 folded nodes' })).toBeTruthy()
       expect(document.activeElement).toBe(first)
     })
   })
@@ -942,7 +964,7 @@ describe('discussion tree seam (A11a)', () => {
       return titleOf(active)
     }
 
-    it('the tree is one tab stop: the root card, then its own Open, Options and folded count', async () => {
+    it('the tree is one tab stop: the root card, then its own Open and folded count (no Options: KB-05)', async () => {
       const { container } = renderTree(POPULATED)
       const root = await findCard('Intro root')
 
@@ -950,7 +972,7 @@ describe('discussion tree seam (A11a)', () => {
       expect(tabStops(tree())).toEqual([
         root,
         within(root).getByRole('button', { name: 'Open Intro root' }),
-        within(root).getByRole('button', { name: 'Options for Intro root' }),
+        // KB-05: no Options on the root.
         within(root).getByRole('button', { name: '1 folded node' }),
       ])
       // No other card's controls are in the tab order.
@@ -1043,11 +1065,20 @@ describe('discussion tree seam (A11a)', () => {
       expect(document.activeElement).toBe(card('Intro node 6'))
       expect(cards().filter((item) => item.getAttribute('aria-selected') === 'true')).toEqual([card('Intro node 6')])
 
+      const open = within(card('Intro node 6')).getByRole('button', { name: 'Open Intro node 6' })
+      act(() => open.focus())
+      press('ArrowDown')
+      press('Enter')
+      expect(document.activeElement).toBe(open)
+      expect(store.getState().appShell.openNodeId).toBe('p6')
+
+      // A13f: Options is a menu button, so ArrowDown opens its own menu (focus on Fold), not another card.
       const options = within(card('Intro node 6')).getByRole('button', { name: 'Options for Intro node 6' })
       act(() => options.focus())
       press('ArrowDown')
-      press('Enter')
-      expect(document.activeElement).toBe(options)
+      expect(document.activeElement).toBe(within(optionsMenu('Intro node 6')).getByRole('menuitem', { name: 'Fold' }))
+      press('Escape')
+      await waitFor(() => expect(document.activeElement).toBe(options))
       expect(store.getState().appShell.openNodeId).toBe('p6')
       expect(await seriousViolations(container)).toHaveLength(0)
     })
@@ -1122,19 +1153,48 @@ describe('discussion tree seam (A11a)', () => {
       press('ArrowDown')
       expect(focusedTitle()).toBe('Wide child 1')
 
-      fireEvent.click(within(card('Wide child 1')).getByRole('button', { name: 'Options for Wide child 1' }))
-      fireEvent.click(within(card('Wide child 1')).getByRole('menuitem', { name: 'Fold' }))
+      openOptions('Wide child 1')
+      fireEvent.click(within(optionsMenu('Wide child 1')).getByRole('menuitem', { name: 'Fold' }))
 
       await waitFor(() => expect(within(treeRegion()).queryByRole('treeitem', { name: 'Wide child 1' })).toBeNull())
       expect(document.activeElement).toBe(card('Wide root'))
       expect(tabStopItems()).toEqual([card('Wide root')])
       expect(await seriousViolations(container)).toHaveLength(0)
 
-      fireEvent.click(within(card('Wide root')).getByRole('button', { name: '1 folded node' }))
-      fireEvent.click(within(card('Wide root')).getByRole('button', { name: 'Unfold Wide child 1' }))
+      fireEvent.keyDown(within(card('Wide root')).getByRole('button', { name: '1 folded node' }), { key: 'Enter' })
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Unfold Wide child 1' }))
 
+      // The unfold runs once the menu has closed (review M2).
+      await waitFor(() => expect(document.activeElement).toBe(card('Wide child 1')))
+      // The menu's close leaves focus on the restored card (the chip is gone).
+      await new Promise((resolve) => setTimeout(resolve, 10))
       expect(document.activeElement).toBe(card('Wide child 1'))
       expect(tabStopItems()).toEqual([card('Wide child 1')])
+      expect(await seriousViolations(container)).toHaveLength(0)
+    })
+
+    it('Unfold with other nodes still folded sends focus to the restored card, never the body (A13f)', async () => {
+      const { container } = renderTree(FOLDED)
+      await findCard('Folded root')
+
+      fireEvent.keyDown(within(card('Folded root')).getByRole('button', { name: '2 folded nodes' }), { key: 'Enter' })
+      // Review M2: focus must never land inside the tree while the modal menu still aria-hides it.
+      const hiddenFocus: string[] = []
+      const onFocusIn = (event: FocusEvent) => {
+        const target = event.target as Element
+        if (target.closest('[aria-hidden="true"]')) hiddenFocus.push(target.getAttribute('aria-label') ?? target.tagName)
+      }
+      document.addEventListener('focusin', onFocusIn)
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Unfold Closed child' }))
+
+      // The chip stays (one node is still folded), so the menu's close must not take focus back.
+      await waitFor(() => expect(document.activeElement).toBe(card('Closed child')))
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      document.removeEventListener('focusin', onFocusIn)
+      expect(document.activeElement).toBe(card('Closed child'))
+      expect(hiddenFocus).toEqual([])
+      expect(screen.queryByRole('menu')).toBeNull()
+      expect(within(card('Folded root')).getByRole('button', { name: '1 folded node' })).toBeTruthy()
       expect(await seriousViolations(container)).toHaveLength(0)
     })
 
@@ -1174,8 +1234,8 @@ describe('discussion tree seam (A11a)', () => {
     const openFromCanvas = (title: string) =>
       fireEvent.click(within(card(title)).getByRole('button', { name: `Open ${title}` }))
     const foldFromCanvas = (title: string) => {
-      fireEvent.click(within(card(title)).getByRole('button', { name: `Options for ${title}` }))
-      fireEvent.click(within(card(title)).getByRole('menuitem', { name: 'Fold' }))
+      openOptions(title)
+      fireEvent.click(within(optionsMenu(title)).getByRole('menuitem', { name: 'Fold' }))
     }
 
     // jsdom has no matchMedia. The shared stub answers wide, so every case here
@@ -1295,7 +1355,7 @@ describe('discussion tree seam (A11a)', () => {
       rows = WIDE
       await act(() => queryClient.invalidateQueries({ queryKey: [['nodesByWorkspace']] }))
       await findCard('Wide child 3')
-      fireEvent.click(within(card('Wide child 5')).getByRole('button', { name: 'Options for Wide child 5' }))
+      openOptions('Wide child 5')
       fireEvent.keyDown(document.activeElement as Element, { key: 'Escape' })
       openFromCanvas('Wide child 3')
 
@@ -1861,14 +1921,15 @@ describe('discussion tree seam (A11a)', () => {
 
     it('a change of layout mode closes the tree’s menus', async () => {
       const { store } = renderTree(POPULATED)
-      const root = await findCard('Intro root')
-      const trigger = within(root).getByRole('button', { name: 'Options for Intro root' })
-      fireEvent.click(trigger)
-      expect(within(root).getByRole('menu', { name: 'Options for Intro root' })).toBeTruthy()
+      // KB-05: the root has no Options menu, so a child's is used.
+      const child = await findCard('Intro node 1')
+      const trigger = within(child).getByRole('button', { name: 'Options for Intro node 1' })
+      openOptions('Intro node 1')
+      expect(optionsMenu('Intro node 1')).toBeTruthy()
 
       goNarrow(store)
 
-      expect(within(card('Intro root')).queryByRole('menu')).toBeNull()
+      expect(screen.queryByRole('menu', { name: 'Options for Intro node 1' })).toBeNull()
       expect(trigger.getAttribute('aria-expanded')).toBe('false')
     })
   })

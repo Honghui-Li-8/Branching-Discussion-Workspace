@@ -413,7 +413,7 @@ const openTreeForMenus = async (page: Page, size: Size) => {
 type TreeMenu = {
   row: 'S8' | 'S9'
   name: string
-  /** The two cards the spec names: the root, and the rightmost card with this menu. */
+  /** The cards the spec names: the root (S9 only: KB-05 gives it no Options), and the rightmost card with this menu. */
   cards: Array<{ which: 'root' | 'edge'; title: string }>
   trigger: (card: Locator) => Locator
   /** The open menu's own box (what is positioned), found once it is open. */
@@ -426,10 +426,8 @@ const TREE_MENUS: TreeMenu[] = [
   {
     row: 'S8',
     name: 'Options menu',
-    cards: [
-      { which: 'root', title: 'Pricing strategy' },
-      { which: 'edge', title: LONG_NODE_TITLE },
-    ],
+    // KB-05: the root cannot fold, so it has no Options menu; the edge card is the case.
+    cards: [{ which: 'edge', title: LONG_NODE_TITLE }],
     trigger: (card) => card.getByRole('button', { name: /^Options for / }),
     menu: async (page, title) => page.getByRole('menu', { name: `Options for ${title}`, exact: true }),
     shown: (menu) => menu.getByRole('menuitem', { name: 'Fold', exact: true }),
@@ -442,9 +440,9 @@ const TREE_MENUS: TreeMenu[] = [
       { which: 'edge', title: 'Pricing branch' },
     ],
     trigger: (card) => card.getByRole('button', { name: /^\d+ folded nodes?$/ }),
-    // Not a role="menu" (a disclosure of buttons): the positioned box around its close control.
-    menu: (page) => overlayBoxOf(page.getByRole('button', { name: 'Close folded nodes menu' }), 'folded-nodes-menu'),
-    shown: (menu) => menu.getByRole('button', { name: /^Unfold / }).first(),
+    // A13f: ui/dropdown-menu, portalled; Radix names the menu by its trigger, the "N+" chip.
+    menu: async (page) => page.getByRole('menu', { name: /^\d+ folded nodes?$/ }),
+    shown: (menu) => menu.getByRole('menuitem', { name: /^Unfold / }).first(),
   },
 ]
 
@@ -836,7 +834,10 @@ test.describe('responsive sweep — tree menus across a resize (A12c review M1)'
       test(`${menu.name}: ${label} (${from.width} × ${from.height} → ${to.width} × ${to.height}) closes it, focus on its trigger (${menu.row})`, async ({ page }) => {
         const tree = await openTreeForMenus(page, from)
         const open = await openTreeMenu(page, tree, menu, card)
-        await expect(menu.shown(open), 'the menu’s first item took focus on open').toBeFocused()
+        // A13f: a pointer-opened Radix menu focuses the menu itself, a keyboard-opened one its first item.
+        await expect
+          .poll(() => open.evaluate((el) => el.contains(document.activeElement)), { message: 'focus moved into the menu on open' })
+          .toBe(true)
         await atSize(page, to)
         await expect(open, `the menu placed for ${from.width} × ${from.height} is gone at ${to.width} × ${to.height}`).toHaveCount(0)
         await expect(menu.trigger(tree.getByRole('treeitem', { name: card.title, exact: true }))).toBeFocused()
@@ -849,11 +850,14 @@ test.describe('responsive sweep — tree menus across a resize (A12c review M1)'
     const menu = TREE_MENUS.find((candidate) => candidate.row === 'S9')!
     const tree = await openTreeForMenus(page, { width: 390, height: 500 })
     const open = await openTreeMenu(page, tree, menu, RESIZE_CARD.S9)
-    await expect(menu.shown(open)).toBeFocused()
+    // A13f: a pointer-opened Radix menu focuses the menu itself, a keyboard-opened one its first item.
+    const focusInside = () => open.evaluate((el) => el.contains(document.activeElement))
+    await expect.poll(focusInside, { message: 'focus moved into the menu on open' }).toBe(true)
     await atSize(page, { width: 390, height: 844 })
     // Long enough for a resize observer and a re-render to have closed it.
     await page.waitForTimeout(300)
-    await expect(menu.shown(open), 'still open, its item still focused').toBeFocused()
+    await expect(menu.shown(open), 'still open').toBeVisible()
+    expect(await focusInside(), 'focus still inside the menu').toBe(true)
     await expectOverlayInViewport(open, '"N+" menu after the viewport grew', page.locator(CANVAS))
   })
 })
@@ -908,9 +912,7 @@ test.describe('responsive sweep — tree menus by keyboard (A12c review M2)', ()
           const open = await menu.menu(page, card.title)
           const first = menu.shown(open)
           await expect(first).toBeVisible()
-          // The root cannot fold: its Options menu's one item is disabled, so focus stays on the trigger (A11a).
-          const inside = menu.row === 'S8' && card.which === 'root' ? trigger : first
-          await expect(inside, 'focus on the menu’s first item once it is placed').toBeFocused()
+          await expect(first, 'focus on the menu’s first item once it is placed').toBeFocused()
           expect(await settledCanvasScroll(page), 'opening by keyboard does not pan the canvas').toEqual(before)
 
           // Each menu has one item here, and neither moves by arrow of its own (A11a: they keep their own
@@ -918,7 +920,7 @@ test.describe('responsive sweep — tree menus by keyboard (A12c review M2)', ()
           // is, and neither moves tree focus nor pans the canvas.
           for (const key of ['ArrowDown', 'ArrowUp', 'ArrowRight', 'ArrowLeft']) {
             await page.keyboard.press(key)
-            await expect(inside, `${key}: focus stays in the menu`).toBeFocused()
+            await expect(first, `${key}: focus stays in the menu`).toBeFocused()
             await expect(first, `${key}: the menu stays open`).toBeVisible()
             expect(await settledCanvasScroll(page), `${key} does not pan the canvas`).toEqual(before)
           }

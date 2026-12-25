@@ -1,4 +1,4 @@
-import { useId, useRef } from 'react'
+import { useId } from 'react'
 import { CardOptionsMenu } from './CardOptionsMenu'
 import { FoldedNodesMenu } from './FoldedNodesMenu'
 import { Badge } from '../ui/badge'
@@ -70,7 +70,6 @@ export const TreeNodeCard = ({
   const branchPendingId = useId()
   const pill = STATUS_PILL[node.status]
   const branchCount = branchCountLabel(node.childCount)
-  const foldedChipRef = useRef<HTMLButtonElement | null>(null)
   const tabIndex = isTabStop ? 0 : -1
 
   return (
@@ -105,7 +104,11 @@ export const TreeNodeCard = ({
         width: `${CARD_WIDTH_REM}rem`,
         zIndex: style.zIndex,
       }}
-      onDoubleClick={onOpenConversation}
+      // A13f review M1: the tree menus portal to the body, but React still bubbles their events
+      // here; only a double-click on the card itself opens its conversation.
+      onDoubleClick={(event) => {
+        if (event.currentTarget.contains(event.target as Node)) onOpenConversation()
+      }}
       onFocus={onFocus}
     >
       {pill ? (
@@ -156,51 +159,37 @@ export const TreeNodeCard = ({
         </Button>
       </div>
 
-      <CardOptionsMenu
-        title={node.title}
-        canFold={node.canFold}
-        isOpen={isCardOptionsOpen}
-        tabIndex={tabIndex}
-        onOpenChange={onCardOptionsOpenChange}
-        onFold={() => {
-          onFoldNode()
-          onCardOptionsOpenChange(false)
-        }}
-      />
+      {/* KB-05: the root cannot fold, and Fold is the menu's only item, so the root has no Options menu. */}
+      {node.canFold ? (
+        <CardOptionsMenu
+          title={node.title}
+          isOpen={isCardOptionsOpen}
+          tabIndex={tabIndex}
+          onOpenChange={onCardOptionsOpenChange}
+          onFold={() => {
+            onFoldNode()
+            onCardOptionsOpenChange(false)
+          }}
+        />
+      ) : null}
 
       {foldedCount > 0 ? (
         <div
           className="absolute -right-7 top-1/2 -translate-y-1/2"
           style={{ zIndex: isCardOptionsOpen ? zIndex.cardLayer : zIndex.inlineControls }}
         >
-          <Button
-            ref={foldedChipRef}
-            type="button"
-            variant="secondary"
-            size="sm"
-            className="min-w-8 rounded-full px-2 font-semibold text-text-muted"
-            aria-label={`${foldedCount} folded ${foldedCount === 1 ? 'node' : 'nodes'}`}
-            // A disclosure button: the popup is a list of buttons, not a role="menu", so it carries
-            // aria-expanded alone. The state is the popup's, never the card's (no aria-expanded on a treeitem).
-            aria-expanded={isFoldMenuOpen}
-            tabIndex={tabIndex}
-            onClick={(event) => {
-              event.stopPropagation()
-              onFoldedMenuOpenChange(foldedCount > 0 ? !isFoldMenuOpen : false)
-            }}
-          >
-            {foldedCount}+
-          </Button>
-
+          {/* The "N+" chip is the menu's own trigger (aria-haspopup="menu", aria-expanded): the state is
+              the popup's, never the card's (no aria-expanded on a treeitem). */}
           <FoldedNodesMenu
+            count={foldedCount}
             isOpen={isFoldMenuOpen}
             nodes={node.foldedChildren}
-            triggerRef={foldedChipRef}
+            tabIndex={tabIndex}
+            onOpenChange={onFoldedMenuOpenChange}
             onOpenNode={(foldedNodeId) => {
               onOpenFoldedNode(foldedNodeId)
               onFoldedMenuOpenChange(false)
             }}
-            onClose={() => onFoldedMenuOpenChange(false)}
           />
         </div>
       ) : null}

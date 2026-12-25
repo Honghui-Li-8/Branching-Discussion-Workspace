@@ -1574,7 +1574,8 @@ const expectMenuInList = async (page: Page, label: string) => {
  */
 const expectNoShellOverflowWithMenu = async (page: Page, label: string) => {
   await expectNoOverflow(page, label)
-  const regions = (await shellRegionOverflow(page)).filter((region) => !region.startsWith('div.sugg-row'))
+  // A13f: the row now carries its group name, so the label reads `div[Suggested follow-ups].sugg-row …`.
+  const regions = (await shellRegionOverflow(page)).filter((region) => !/^div(\[[^\]]*\])?\.sugg-row\b/.test(region))
   if (regions.length > 0) {
     throw new Error(`Horizontal overflow inside the signed-in shell at ${label}: ${regions.join(', ')}`)
   }

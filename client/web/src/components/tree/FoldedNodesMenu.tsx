@@ -1,157 +1,182 @@
-import { useEffect, useRef, type FocusEvent, type KeyboardEvent, type RefObject } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { Button } from '../ui/button'
-import { ICONS } from '../../lib/icons'
-import { cn } from '../../lib/utils'
-import { zIndex } from '../../theme/zIndex'
-import { useTreeMenuPlacement } from './treeMenuPlacement'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../ui/dropdown-menu'
+import { visibleBox } from '../../lib/visibleBox'
+import { isMenuDisplacedBy, placeTreeMenu } from './treeMenuPlacement'
 import type { FoldedNodeSummary } from '../../types/tree'
 
 type FoldedNodesMenuProps = {
+  /** How many children are folded; the chip shows "N+" and is named for it. */
+  count: number
   isOpen: boolean
   nodes: FoldedNodeSummary[]
-  /** The "N+" chip that opened the menu; Escape and the close button return focus to it. */
-  triggerRef: RefObject<HTMLButtonElement | null>
+  /** The chip's place in the tab order: -1 off the tree's tab-stop card. */
+  tabIndex: number
+  onOpenChange: (nextOpen: boolean) => void
   onOpenNode: (nodeId: string) => void
-  onClose: () => void
+}
+
+type Side = 'right' | 'left' | 'bottom' | 'top'
+type Size = { width: number; height: number }
+const SIDE_OF = { end: 'right', start: 'left', below: 'bottom', above: 'top' } as const
+/** The menu's laid-out size (`w-64`, `h-44`) and the gap to the chip (Tailwind's `1`), in rem. */
+const MENU_REM = { width: 16, height: 11 }
+const GAP_REM = 0.25
+const remPx = () => parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
+
+/** The boxes that clip the chip (the tree canvas, its region): the menu stays inside them. */
+const clippingAncestors = (element: Element) => {
+  const boxes: Element[] = []
+  for (let el = element.parentElement; el && el !== document.body; el = el.parentElement) {
+    const style = getComputedStyle(el)
+    if (/auto|scroll|hidden|clip/.test(`${style.overflow} ${style.overflowX} ${style.overflowY}`)) boxes.push(el)
+  }
+  return boxes
 }
 
 /**
- * The parent's "N+" menu: the folded children, each one an Unfold action. It
- * keeps its own focus handling: opening moves focus to the first item, Escape
- * or the close button closes and returns focus to the chip, and a press
- * outside — or focus moving outside, as Tab does — closes it without moving focus.
+ * The parent's "N+" chip and its menu: the folded children, each one an Unfold
+ * item. It follows the A13 overlay pattern through `ui/dropdown-menu` (Radix):
+ * portalled to the body, on top of the tree; opening moves focus to the first
+ * item, the arrow keys, Home and End move between items, and Escape closes it
+ * and returns focus to the chip. Choosing an item leaves focus to the tree,
+ * which moves it to the restored card (the chip is gone once the last child
+ * unfolds).
  *
  * It is the only way back to folded Closed and Deferred nodes, so it opens
- * where the tree region shows it whole (A12c, `useTreeMenuPlacement`): beside
- * the chip on the side with room, else below or above it, centred on the chip
- * and shifted inside, with its height capped on a short region. It is placed
- * once, at open: a resize that would leave it misplaced closes it as Escape does.
+ * where the tree region shows it whole (A12c): `placeTreeMenu` picks the side
+ * at open (beside the chip on the side with room, else below or above it),
+ * Radix keeps it inside the chip's clipping boxes, and its size is capped to
+ * the room it has. A resize that displaces it (a phone rotated, a window
+ * narrowed) closes it as Escape does (A12c review M1).
  */
-export const FoldedNodesMenu = ({
-  isOpen,
-  nodes,
-  triggerRef,
-  onOpenNode,
-  onClose,
-}: FoldedNodesMenuProps) => {
-  const menuRef = useRef<HTMLDivElement | null>(null)
-  const firstItemRef = useRef<HTMLButtonElement | null>(null)
-  // A resize that displaces the open menu closes it as Escape does (A12c review M1).
-  const placement = useTreeMenuPlacement({
-    isOpen,
-    menuRef,
-    triggerRef,
-    align: 'center',
-    onDisplaced: () => {
-      const focused = document.activeElement
-      onClose()
-      if (!focused || focused === document.body || focused === triggerRef.current || menuRef.current?.contains(focused)) {
-        triggerRef.current?.focus()
-      }
-    },
+export const FoldedNodesMenu = ({ count, isOpen, nodes, tabIndex, onOpenChange, onOpenNode }: FoldedNodesMenuProps) => {
+  const triggerRef = useRef<HTMLButtonElement | null>(null)
+  /**
+   * The node an Unfold chose. The unfold runs once the menu has closed (review M2): while the
+   * modal content is mounted (its exit animation too) the tree is aria-hidden, so focus on the
+   * restored card would sit inside a hidden subtree. The tree then places focus, not the close.
+   */
+  const chosenIdRef = useRef<string | null>(null)
+  const [side, setSide] = useState<Side>('right')
+  const [boundary, setBoundary] = useState<Element[]>([])
+  const onOpenChangeRef = useRef(onOpenChange)
+  useLayoutEffect(() => {
+    onOpenChangeRef.current = onOpenChange
   })
 
-  useEffect(() => {
-    if (!isOpen) {
-      return
+  // At open (the opening event, not an effect): the side, from the chip and the box it can
+  // be seen in (jsdom has no layout: the default side stays).
+  const handleOpenChange = (nextOpen: boolean) => {
+    const trigger = triggerRef.current
+    if (nextOpen && trigger) {
+      chosenIdRef.current = null
+      const rem = remPx()
+      const placement = placeTreeMenu({
+        trigger: trigger.getBoundingClientRect(),
+        menu: { width: MENU_REM.width * rem, height: MENU_REM.height * rem },
+        bounds: visibleBox(trigger),
+        gap: GAP_REM * rem,
+        align: 'center',
+      })
+      setSide(placement ? SIDE_OF[placement.side] : 'right')
+      setBoundary(clippingAncestors(trigger))
+    }
+    onOpenChange(nextOpen)
+  }
+
+  // A resize that displaces the open menu closes it; Radix's close returns focus to the chip, as Escape does.
+  useLayoutEffect(() => {
+    const trigger = triggerRef.current
+    if (!isOpen || !trigger) return
+    const visual = window.visualViewport
+    const watched: Array<{ read: () => Size; before: Size }> = []
+    const watch = (read: () => Size) => watched.push({ read, before: read() })
+    watch(() => ({ width: window.innerWidth, height: window.innerHeight }))
+    if (visual) watch(() => ({ width: visual.width, height: visual.height }))
+    const clipping = clippingAncestors(trigger)
+    for (const box of clipping) {
+      watch(() => {
+        const rect = box.getBoundingClientRect()
+        return { width: rect.width, height: rect.height }
+      })
     }
 
-    const handlePointerDown = (event: MouseEvent) => {
-      if (menuRef.current?.contains(event.target as Node)) {
-        return
-      }
-
-      onClose()
+    let displaced = false
+    const check = () => {
+      if (displaced || !watched.some(({ read, before }) => isMenuDisplacedBy(before, read()))) return
+      displaced = true
+      onOpenChangeRef.current(false)
     }
-
-    document.addEventListener('mousedown', handlePointerDown)
+    // An observer's first report is the size it starts from: equal, so it is not a resize.
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(check)
+    for (const box of clipping) observer?.observe(box)
+    window.addEventListener('resize', check)
+    visual?.addEventListener('resize', check)
     return () => {
-      document.removeEventListener('mousedown', handlePointerDown)
+      observer?.disconnect()
+      window.removeEventListener('resize', check)
+      visual?.removeEventListener('resize', check)
     }
-  }, [isOpen, onClose])
+  }, [isOpen])
 
-  // Focus waits for the placement, so its scroll never pans toward an unplaced menu.
-  useEffect(() => {
-    if (isOpen && placement.ready) {
-      firstItemRef.current?.focus()
-    }
-  }, [isOpen, placement.ready])
-
-  if (!isOpen) {
-    return null
-  }
-
-  const closeToTrigger = () => {
-    onClose()
-    triggerRef.current?.focus()
-  }
-
-  // Focus moving between the menu's own controls stays inside; focus moving
-  // anywhere else closes it. A blur to nothing (the window losing focus) has
-  // no related target and leaves it open.
-  const handleBlur = (event: FocusEvent<HTMLDivElement>) => {
-    const next = event.relatedTarget
-    if (!(next instanceof Node) || menuRef.current?.contains(next)) {
-      return
-    }
-
-    onClose()
-  }
-
-  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== 'Escape') {
-      return
-    }
-
-    event.preventDefault()
-    event.stopPropagation()
-    closeToTrigger()
-  }
+  const gapPx = GAP_REM * 16
 
   return (
-    <div
-      ref={menuRef}
-      data-side={placement.side}
-      className={cn(
-        'absolute h-44 w-64 min-h-32 min-w-48 resize overflow-auto rounded-md border border-border-default bg-bg-default p-2 shadow-sm',
-        !placement.placed && 'left-8 top-1/2 -translate-y-1/2',
-      )}
-      style={{ ...placement.style, zIndex: zIndex.popoverMenu }}
-      onMouseDown={(event) => event.stopPropagation()}
-      onKeyDown={handleKeyDown}
-      onBlur={handleBlur}
-    >
-      <div className="mb-1 flex items-center justify-between gap-2">
-        <p className="m-0 ps-2 text-caption font-medium uppercase tracking-wide text-text-muted">Folded nodes</p>
+    <DropdownMenu open={isOpen} onOpenChange={handleOpenChange}>
+      <DropdownMenuTrigger asChild>
         <Button
+          ref={triggerRef}
           type="button"
-          variant="ghost"
+          variant="secondary"
           size="sm"
-          className="w-8 shrink-0 px-0"
-          aria-label="Close folded nodes menu"
-          onClick={closeToTrigger}
+          className="min-w-8 rounded-full px-2 font-semibold text-text-muted"
+          aria-label={`${count} folded ${count === 1 ? 'node' : 'nodes'}`}
+          tabIndex={tabIndex}
+          // The canvas behind the card never sees the press.
+          onClick={(event) => event.stopPropagation()}
         >
-          <ICONS.close className="h-4 w-4" aria-hidden="true" />
+          {count}+
         </Button>
-      </div>
-
-      <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
-        {nodes.map((foldedNode, index) => (
-          <li key={foldedNode.id}>
-            <Button
-              ref={index === 0 ? firstItemRef : undefined}
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="w-full justify-start [&>span]:min-w-0"
-              aria-label={`Unfold ${foldedNode.title}`}
-              onClick={() => onOpenNode(foldedNode.id)}
-            >
-              <span className="truncate">{foldedNode.title}</span>
-            </Button>
-          </li>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        side={side}
+        align="center"
+        sideOffset={gapPx}
+        collisionBoundary={boundary}
+        collisionPadding={gapPx}
+        className="flex h-44 w-64 min-w-0 flex-col overflow-y-auto p-2"
+        style={{
+          maxHeight: 'var(--radix-dropdown-menu-content-available-height)',
+          maxWidth: 'var(--radix-dropdown-menu-content-available-width)',
+        }}
+        onCloseAutoFocus={(event) => {
+          // An Unfold moves focus to the restored card; a chip that is gone cannot take it.
+          const chosenId = chosenIdRef.current
+          if (chosenId !== null) {
+            chosenIdRef.current = null
+            event.preventDefault()
+            onOpenNode(chosenId)
+            return
+          }
+          if (!triggerRef.current?.isConnected) event.preventDefault()
+        }}
+      >
+        {/* A caption only: the menu is named by its chip ("2 folded nodes"); review L3. */}
+        <div aria-hidden="true" className="mb-1 ps-2 text-caption font-medium uppercase tracking-wide text-text-muted">Folded nodes</div>
+        {nodes.map((foldedNode) => (
+          <DropdownMenuItem
+            key={foldedNode.id}
+            className="[&>span]:min-w-0"
+            aria-label={`Unfold ${foldedNode.title}`}
+            onSelect={() => {
+              chosenIdRef.current = foldedNode.id
+            }}
+          >
+            <span className="truncate">{foldedNode.title}</span>
+          </DropdownMenuItem>
         ))}
-      </ul>
-    </div>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }

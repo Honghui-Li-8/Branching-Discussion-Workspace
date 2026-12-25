@@ -862,3 +862,85 @@ describe('AssistantSelectionMenu focus leaving the popup (A11e, B-09)', () => {
     }
   })
 })
+
+// A13f (gate 6): the menu follows the A13 overlay pattern as far as the
+// annotator's popup allows — a named non-modal dialog, its suggestions a named
+// group the arrow keys walk, axe-clean over the whole document. Where it
+// renders (the annotator's popup, inside the reply) is unchanged: see the
+// component's note on portalling.
+describe('AssistantSelectionMenu overlay pattern (A13f)', () => {
+  const SUGGESTIONS = [
+    'What are the implications of this?',
+    'Can you give a concrete example?',
+    'How does this compare to alternatives?',
+  ]
+  const chip = (name: string) => screen.getByRole('button', { name })
+
+  it('is a non-modal dialog with a name', () => {
+    renderMenu()
+
+    const dialog = screen.getByRole('dialog', { name: 'Follow-up on the selection' })
+    expect(dialog.hasAttribute('aria-modal')).toBe(false)
+    expect(dialog.contains(screen.getByRole('textbox'))).toBe(true)
+  })
+
+  it('groups the suggestions under a name, each one still a Tab stop', () => {
+    renderMenu()
+
+    const group = screen.getByRole('group', { name: 'Suggested follow-ups' })
+    for (const name of SUGGESTIONS) {
+      expect(group.contains(chip(name))).toBe(true)
+      expect(chip(name).tabIndex).toBe(0)
+    }
+  })
+
+  it('Right and Left arrows move between the suggestions, wrapping at the ends', () => {
+    renderMenu()
+
+    chip(SUGGESTIONS[0]).focus()
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(chip(SUGGESTIONS[1]))
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowRight' })
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(chip(SUGGESTIONS[0]))
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowLeft' })
+    expect(document.activeElement).toBe(chip(SUGGESTIONS[2]))
+  })
+
+  it('Home and End go to the first and the last suggestion', () => {
+    renderMenu()
+
+    chip(SUGGESTIONS[1]).focus()
+    fireEvent.keyDown(document.activeElement!, { key: 'End' })
+    expect(document.activeElement).toBe(chip(SUGGESTIONS[2]))
+    fireEvent.keyDown(document.activeElement!, { key: 'Home' })
+    expect(document.activeElement).toBe(chip(SUGGESTIONS[0]))
+  })
+
+  it('an arrow key does not change the suggestion or the input', () => {
+    const { onBranch } = renderMenu()
+
+    chip(SUGGESTIONS[0]).focus()
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowRight' })
+    expect(screen.getByRole('textbox')).toHaveProperty('value', '')
+    expect(onBranch).not.toHaveBeenCalled()
+  })
+
+  it('arrow keys in the follow-up box stay with the text', () => {
+    renderMenu({ initialDraft: 'Why?' })
+
+    const input = screen.getByRole('textbox')
+    input.focus()
+    fireEvent.keyDown(input, { key: 'ArrowLeft' })
+    fireEvent.keyDown(input, { key: 'Home' })
+    expect(document.activeElement).toBe(input)
+  })
+
+  it('has no serious or critical axe violation over the document, open and busy', async () => {
+    renderMenu({ initialDraft: 'Why?' })
+    expect(await seriousViolations(document.body)).toEqual([])
+    cleanup()
+    renderMenu({ initialDraft: 'Why?', isBranchActionPending: true, canRemove: true })
+    expect(await seriousViolations(document.body)).toEqual([])
+  })
+})
