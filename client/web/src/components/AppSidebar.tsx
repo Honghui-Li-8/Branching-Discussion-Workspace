@@ -313,7 +313,12 @@ export const AppSidebar = () => {
                               onBlur={saveRename}
                               onKeyDown={(e) => {
                                 if (e.key === 'Enter' || e.key === 'Escape') renameFocusReturnRef.current = workspace.id
-                                if (e.key === 'Enter') e.currentTarget.blur()
+                                // A11e (F2): without preventDefault the browser's Enter lands on
+                                // the row button that focus returns to, and opens the workspace.
+                                if (e.key === 'Enter') {
+                                  e.preventDefault()
+                                  e.currentTarget.blur()
+                                }
                                 if (e.key === 'Escape') setRenamingId(null)
                               }}
                               className="text-label font-medium"

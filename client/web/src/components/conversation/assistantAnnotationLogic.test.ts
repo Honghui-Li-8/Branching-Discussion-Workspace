@@ -1,6 +1,8 @@
 import { describe, expect, test } from '@jest/globals'
 import {
   ASSISTANT_ANNOTATION_KIND_PREFIX,
+  canRemoveHighlight,
+  suggestionOpenerNames,
   getAnnotationInteractionMode,
   getBranchActionKind,
   isDisplayOnlyAnnotationKind,
@@ -146,5 +148,58 @@ describe('regression: pre-existing annotation kinds unaffected by branch-origin 
 
     // Unknown ID still defaults to delete (pre-existing behaviour unchanged).
     expect(shouldDeleteAnnotationOnDismiss('completely-unknown', transient, persisted)).toBe(true)
+  })
+
+  // A11e final review M1, H1: branching from a saved suggestion converts that same
+  // row into the branch's annotation on the server, and deleting that row deletes the
+  // branch. Remove is offered only when the server's own list says the row is still a
+  // suggestion, and not while a branch that may have written is unconfirmed (its
+  // refetch has not landed). The local store's kind is not enough: hydration is held
+  // while the menu is open, so it can still say "suggestion" after the server changed.
+  test('canRemoveHighlight: a saved suggestion only, as the server lists it, and never while unconfirmed', () => {
+    const removable = { isSaved: true, kind: 'suggestion', serverKind: 'suggestion', unconfirmed: false } as const
+    expect(canRemoveHighlight(removable)).toBe(true)
+    expect(canRemoveHighlight({ ...removable, unconfirmed: true })).toBe(false)
+    expect(canRemoveHighlight({ ...removable, isSaved: false })).toBe(false)
+    // The server already made the row the branch's; the local store has not caught up.
+    expect(canRemoveHighlight({ ...removable, serverKind: 'suggestion-branch' })).toBe(false)
+    // Not in the server's list (gone, or not loaded): fail closed.
+    expect(canRemoveHighlight({ ...removable, serverKind: undefined })).toBe(false)
+    for (const kind of ['branch', 'suggestion-branch', 'branch-origin'] as const) {
+      expect(canRemoveHighlight({ ...removable, kind })).toBe(false)
+      expect(canRemoveHighlight({ ...removable, serverKind: kind })).toBe(false)
+    }
+  })
+
+  // A11e final review M2: a saved suggestion's keyboard control says what it is and
+  // which text it is, in one short line.
+  test('suggestionOpenerNames names each suggestion by its text, trimmed and shortened', () => {
+    expect(suggestionOpenerNames(['Bold lead.'])).toEqual(['Open suggestion “Bold lead.”'])
+    expect(suggestionOpenerNames(['  spaced\n  out  '])).toEqual(['Open suggestion “spaced out”'])
+    const long = 'A sentence that is well over sixty characters long, so it is cut short here.'
+    expect(suggestionOpenerNames([long])).toEqual([
+      'Open suggestion “A sentence that is well over sixty characters long, so it is…”',
+    ])
+  })
+
+  // A11e final review L3: names are unique, and a cut never splits a character.
+  test('suggestionOpenerNames numbers names that would be the same', () => {
+    expect(suggestionOpenerNames(['item', 'Other', 'item', 'item'])).toEqual([
+      'Open suggestion “item”',
+      'Open suggestion “Other”',
+      'Open suggestion “item” (2)',
+      'Open suggestion “item” (3)',
+    ])
+    // Two texts that share their first sixty characters are cut to the same excerpt.
+    const shared = 'x'.repeat(60)
+    expect(suggestionOpenerNames([`${shared} one`, `${shared} two`])).toEqual([
+      `Open suggestion “${shared}…”`,
+      `Open suggestion “${shared}…” (2)`,
+    ])
+  })
+
+  test('suggestionOpenerNames cuts by character, not by UTF-16 unit', () => {
+    const text = `${'a'.repeat(59)}😀😀 and more`
+    expect(suggestionOpenerNames([text])).toEqual([`Open suggestion “${'a'.repeat(59)}😀…”`])
   })
 })

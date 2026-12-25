@@ -5,6 +5,7 @@ import '@recogito/react-text-annotator/react-text-annotator.css'
 import '@recogito/text-annotator/text-annotator.css'
 import '../index.css'
 import { trpc } from '../trpc'
+import { trpcHttpFetch } from '../trpcHttpFetch'
 import { httpBatchLink } from '@trpc/client'
 import { AnnotationE2EHarness } from './AnnotationE2EHarness'
 import { MarkdownE2EHarness } from './MarkdownE2EHarness'
@@ -17,12 +18,8 @@ const e2eTrpcClient = trpc.createClient({
   links: [
     httpBatchLink({
       url: '/trpc',
-      fetch(url, options) {
-        return fetch(url, {
-          ...(options ?? {}),
-          credentials: 'include',
-        })
-      },
+      // The app's fetch, so a 429 reads as RATE_LIMITED here too (A11e review H1).
+      fetch: trpcHttpFetch,
     }),
   ],
 })

@@ -1,14 +1,26 @@
 import { beforeEach, describe, expect, jest, test } from '@jest/globals'
 import type { PoolClient } from 'pg'
 import { getClient } from '../db/client.js'
+import { createLogger } from '../logging/logger.js'
 import {
   branchMessageFromSelectionInTransaction,
   MessageBranchSelectionConflictError,
+  SELECTION_ALREADY_BRANCHED,
 } from './branchMessageFromSelection.js'
 
 jest.mock('../db/client.js', () => ({
   getClient: jest.fn(),
 }))
+
+jest.mock('../logging/logger.js', () => {
+  const logger = { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() }
+  return { createLogger: () => logger }
+})
+
+const loggerMock = createLogger('annotations') as unknown as Record<
+  'debug' | 'info' | 'warn' | 'error',
+  jest.Mock
+>
 
 const getClientMock = getClient as jest.MockedFunction<typeof getClient>
 
@@ -205,6 +217,60 @@ describe('branchMessageFromSelectionInTransaction', () => {
 
     expect(queryMock).toHaveBeenLastCalledWith('ROLLBACK')
     expect(releaseMock).toHaveBeenCalledTimes(1)
+  })
+
+  test('a duplicate active selection is a conflict, rolled back and logged at warn', async () => {
+    const { queryMock, releaseMock } = createMockClient()
+
+    queryMock
+      .mockResolvedValueOnce({ rows: [] }) // BEGIN
+      .mockResolvedValueOnce({ rows: [sourceRow] }) // source
+      .mockResolvedValueOnce({ rows: [] }) // no existing idempotent row
+      .mockRejectedValueOnce(
+        Object.assign(new Error('duplicate key value violates unique constraint'), {
+          code: '23505',
+          constraint: 'message_annotations_active_selection_identity_uq',
+        }),
+      ) // annotation insert collides with an active branch on the same selection
+      .mockResolvedValueOnce({ rows: [] }) // ROLLBACK
+
+    const attempt = branchMessageFromSelectionInTransaction({
+      input: buildInput(),
+      currentUserId: 'u1',
+    })
+
+    await expect(attempt).rejects.toBeInstanceOf(MessageBranchSelectionConflictError)
+    await expect(attempt).rejects.toThrow(SELECTION_ALREADY_BRANCHED)
+    expect(SELECTION_ALREADY_BRANCHED).toBe('SELECTION_ALREADY_BRANCHED')
+    expect(queryMock).toHaveBeenLastCalledWith('ROLLBACK')
+    expect(releaseMock).toHaveBeenCalledTimes(1)
+    expect(loggerMock.warn).toHaveBeenCalled()
+    expect(loggerMock.error).not.toHaveBeenCalled()
+  })
+
+  test('another unique violation is rethrown as is', async () => {
+    const { queryMock, releaseMock } = createMockClient()
+    const idempotencyViolation = Object.assign(new Error('duplicate idempotency key'), {
+      code: '23505',
+      constraint: 'message_annotations_author_message_idempotency_uq',
+    })
+
+    queryMock
+      .mockResolvedValueOnce({ rows: [] }) // BEGIN
+      .mockResolvedValueOnce({ rows: [sourceRow] }) // source
+      .mockResolvedValueOnce({ rows: [] }) // no existing idempotent row
+      .mockRejectedValueOnce(idempotencyViolation) // annotation insert
+      .mockResolvedValueOnce({ rows: [] }) // ROLLBACK
+
+    await expect(
+      branchMessageFromSelectionInTransaction({
+        input: buildInput(),
+        currentUserId: 'u1',
+      }),
+    ).rejects.toBe(idempotencyViolation)
+    expect(queryMock).toHaveBeenLastCalledWith('ROLLBACK')
+    expect(releaseMock).toHaveBeenCalledTimes(1)
+    expect(loggerMock.error).toHaveBeenCalled()
   })
 
   test('converts existing suggestion annotation into suggestion-branch with linked node', async () => {

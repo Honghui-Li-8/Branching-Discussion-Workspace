@@ -5,6 +5,7 @@ import { MutationCache, QueryCache, QueryClient } from '@tanstack/react-query'
 import type { AppRouter } from '@branching/shared'
 import { store } from './store'
 import { apiBaseUrl } from './lib/env'
+import { trpcHttpFetch } from './trpcHttpFetch'
 import {
   clearClientSessionState,
   isUnauthorizedTrpcError,
@@ -43,17 +44,7 @@ export const trpcClient = trpc.createClient({
   links: [
     httpBatchLink({
       url: `${apiBaseUrl}/trpc`,
-      fetch(url, options) {
-        return fetch(url, {
-          ...(options ?? {}),
-          credentials: 'include',
-        }).then((response) => {
-          if (response.status === 429) {
-            throw new Error('RATE_LIMITED')
-          }
-          return response
-        })
-      },
+      fetch: trpcHttpFetch,
     }),
   ],
 })

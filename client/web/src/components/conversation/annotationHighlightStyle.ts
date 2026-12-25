@@ -1,0 +1,72 @@
+import type { HighlightStyle } from '@recogito/react-text-annotator'
+import type { AssistantAnnotationKind } from './assistantAnnotationLogic'
+
+/**
+ * A11e (F7): the design tokens each highlight is painted with. The annotator
+ * paints through a style function that needs concrete colours (it parses
+ * them to apply the opacity), so the variables are read at runtime, not
+ * written as `var(...)`.
+ */
+export const HIGHLIGHT_TOKENS = {
+  /** A branch's source text, and a suggestion that became a branch. */
+  branch: '--color-warning-default',
+  /** A saved suggestion. */
+  suggestion: '--color-warning-wash',
+  /** Where this branch came from, in its parent's reply (display only). */
+  origin: '--color-accent-default',
+} as const
+
+type HighlightToken = (typeof HIGHLIGHT_TOKENS)[keyof typeof HIGHLIGHT_TOKENS]
+type HighlightColor = NonNullable<HighlightStyle['fill']>
+
+/** Reads one CSS custom property, resolved, from an element's computed style. */
+export const readCssToken =
+  (element: Element) =>
+  (name: string): string =>
+    getComputedStyle(element).getPropertyValue(name).trim()
+
+/**
+ * The style for each annotation kind. Tokens are read once, on first use; one
+ * that does not resolve leaves the library's default colour.
+ *
+ * Without colour the kinds still differ by their underline: a branch is
+ * underlined solid, a branch origin dashed, a suggestion not at all.
+ */
+export const createAnnotationHighlightStyle = (readToken: (name: string) => string) => {
+  const resolved = new Map<HighlightToken, HighlightColor | undefined>()
+  const color = (token: HighlightToken): HighlightColor | undefined => {
+    if (!resolved.has(token)) {
+      const value = readToken(token)
+      resolved.set(token, value ? (value as HighlightColor) : undefined)
+    }
+    return resolved.get(token)
+  }
+
+  return (kind: AssistantAnnotationKind): HighlightStyle => {
+    if (kind === 'suggestion') {
+      return { fill: color(HIGHLIGHT_TOKENS.suggestion), fillOpacity: 0.25 }
+    }
+
+    if (kind === 'branch-origin') {
+      const origin = color(HIGHLIGHT_TOKENS.origin)
+      return {
+        fill: origin,
+        fillOpacity: 0.18,
+        underlineStyle: 'dashed',
+        underlineColor: origin,
+        underlineThickness: 2,
+        underlineOffset: 2,
+      }
+    }
+
+    const branch = color(HIGHLIGHT_TOKENS.branch)
+    return {
+      fill: branch,
+      fillOpacity: 0.3,
+      underlineStyle: 'solid',
+      underlineColor: branch,
+      underlineThickness: 2,
+      underlineOffset: 2,
+    }
+  }
+}

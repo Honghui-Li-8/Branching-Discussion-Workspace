@@ -24,9 +24,10 @@ type UseAnnotationHydrationParams<A> = {
  * ("Branch from this reply" and the end of a drag both add one and select it) and close the
  * menu. The latest answer is applied as soon as the selection clears.
  *
- * A selection that clears with nothing held back replaces nothing (review F3): the long-press
- * Suggest path, and Delete, clear the selection before the server answers, and replacing with
- * the stale list would hide, or redraw, a highlight until that answer lands.
+ * A selection that clears with nothing held back replaces nothing (review F3): replacing with
+ * a stale list would hide, or redraw, a highlight until the server's answer lands. (Suggest and
+ * Delete cleared the selection before the answer until A11e; they now close the menu after it,
+ * with the new list already in the cache.)
  */
 export const useAnnotationHydration = <A>({
   annotator,
