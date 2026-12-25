@@ -17,6 +17,7 @@
     "test:all": "bash ./scripts/test-all.sh",
     "test:unit": "jest --config jest.config.cjs --watchman=false",
     "test:e2e": "playwright test",
+    "test:scripts": "node --test scripts/check-client-secrets.test.mjs",
     "test:e2e:list": "playwright test --list",
     "check:ownership-boundary": "yarn test:unit --runInBand server/src/ownershipImportBoundary.test.ts",
     "check:client-secrets": "node ./scripts/check-client-secrets.mjs",

@@ -4,6 +4,7 @@ set -u
 
 TASKS=(
   "unit tests|yarn test:unit|required"
+  "script unit tests|yarn test:scripts|required"
   "ownership import boundary|yarn check:ownership-boundary|required"
   "type check|yarn check:type|required"
   "e2e tests|yarn test:e2e|required"
