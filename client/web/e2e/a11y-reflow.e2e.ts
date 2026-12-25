@@ -3138,9 +3138,12 @@ test.describe('contrast: the tree canvas load failure over its grid (CR-1, A10)'
       })
       await page.setViewportSize({ width, height: 900 })
       await page.goto(PATHS.root)
-      // Below lg the list is the region shown first; the canvas is the next one.
-      if (isNarrow(width) && (await page.getByRole('heading', LIST_HEADING).isVisible())) {
+      // Below lg the list is the region shown first (A12a): wait for it, then
+      // choose the workspace so the tree region is the one on screen.
+      if (isNarrow(width)) {
+        await expect(page.getByRole('heading', LIST_HEADING)).toBeVisible()
         await page.getByRole('button', POPULATED_ROW).click()
+        await expectRegionModel(page, 'tree', `${width}px, tree with a load failure`)
       }
       // The tree query retries three times before the failure shows.
       const failure = page.getByText('Failed to load workspace tree: Network down.', { exact: true })
