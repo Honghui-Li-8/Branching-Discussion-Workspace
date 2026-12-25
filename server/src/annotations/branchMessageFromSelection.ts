@@ -36,6 +36,25 @@ export class MessageBranchSelectionConflictError extends Error {
   }
 }
 
+/**
+ * Conflict message for a branch on a selection that already has an active
+ * branch annotation. A token, like INSUFFICIENT_CREDITS: the client owns the
+ * wording.
+ */
+export const SELECTION_ALREADY_BRANCHED = 'SELECTION_ALREADY_BRANCHED'
+
+const ACTIVE_SELECTION_IDENTITY_INDEX = 'message_annotations_active_selection_identity_uq'
+
+// Postgres unique_violation (23505) on the one-active-annotation-per-selection
+// index (migration 014). Any other unique violation is left as it is.
+export const isActiveSelectionIdentityViolation = (error: unknown): boolean => {
+  if (typeof error !== 'object' || error === null) {
+    return false
+  }
+  const { code, constraint } = error as { code?: unknown; constraint?: unknown }
+  return code === '23505' && constraint === ACTIVE_SELECTION_IDENTITY_INDEX
+}
+
 export class MessageBranchSelectionInvalidInputError extends Error {
   constructor(message: string) {
     super(message)
@@ -406,12 +425,21 @@ export const branchMessageFromSelectionInTransaction = async ({
       branchNodeId: branchNode.id,
     }
   } catch (error) {
-    logger.error('[annotations] branch-from-selection failed, rolling back.', {
-      message_id: input.messageId,
-      author_user_id: currentUserId,
-      idempotency_key: input.idempotencyKey,
-      error,
-    })
+    const selectionAlreadyBranched = isActiveSelectionIdentityViolation(error)
+    if (selectionAlreadyBranched) {
+      logger.warn('[annotations] branch-from-selection selection already branched, rolling back.', {
+        message_id: input.messageId,
+        author_user_id: currentUserId,
+        idempotency_key: input.idempotencyKey,
+      })
+    } else {
+      logger.error('[annotations] branch-from-selection failed, rolling back.', {
+        message_id: input.messageId,
+        author_user_id: currentUserId,
+        idempotency_key: input.idempotencyKey,
+        error,
+      })
+    }
     logger.debug('[annotations] branch-from-selection debug error details.', {
       message_id: input.messageId,
       author_user_id: currentUserId,
@@ -438,6 +466,9 @@ export const branchMessageFromSelectionInTransaction = async ({
       }
     }
 
+    if (selectionAlreadyBranched) {
+      throw new MessageBranchSelectionConflictError(SELECTION_ALREADY_BRANCHED)
+    }
     throw error
   } finally {
     client?.release()

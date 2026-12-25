@@ -30,7 +30,7 @@ const menuBox = () => screen.getByRole('button', { name: 'Close selection menu' 
 const renderInPopup = () =>
   render(
     <div className="r6o-popup">
-      <AssistantSelectionMenu selectedText="Quoted reply" onBranch={jest.fn()} onSuggest={jest.fn()} onDelete={jest.fn()} onDismiss={jest.fn()} />
+      <AssistantSelectionMenu selectedText="Quoted reply" onBranch={jest.fn()} onSuggest={jest.fn()} onRemove={jest.fn()} onDismiss={jest.fn()} />
     </div>,
   )
 

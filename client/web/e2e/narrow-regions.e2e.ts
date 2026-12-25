@@ -38,6 +38,7 @@ import {
   armAnnotationsAnswer,
   BRANCH_FOLLOWUP,
   BRANCHED_REPLY_ID,
+  ROOT_MESSAGES,
   createBranchingBackend,
 } from './support/shellMocks'
 import {
@@ -895,29 +896,102 @@ test.describe('the follow-up menu fits a short list (A11d × A12a, 844 × 390)',
 })
 
 /**
+ * A11e (the 390 walk's F1): the open follow-up menu paints, and takes the
+ * pointer, above a later reply's highlight. Each reply's annotator puts its
+ * highlight layer at `z-index: 1`, the popup's own level, so a later reply's
+ * layer — later in the DOM — was drawn over the menu, and its highlight spans
+ * (`pointer-events: auto`) took the taps meant for the follow-up box. At
+ * 844 × 390, with a highlighted reply straight after the one branched from,
+ * the menu lies over that highlight.
+ */
+test.describe('the follow-up menu is above a later reply\'s highlight (A11e, F1)', () => {
+  const LATER_REPLY_ID = 'a1b2c3d4-0000-4000-8000-000000000003'
+  const LATER_REPLY = Array.from({ length: 4 }, () => BRANCH_REPLY_PARAGRAPH).join('\n\n')
+
+  test('844 × 390: a tap on the follow-up box over the highlight reaches the box', async ({ page }) => {
+    const backend = createBranchingBackend()
+    const fixtures: TrpcFixtures = {
+      ...backend.fixtures,
+      messagesByNode: (input) =>
+        nodeIdOf(input) === 'n-root'
+          ? [...ROOT_MESSAGES, messageRow(LATER_REPLY_ID, 'n-root', 'assistant', LATER_REPLY, 2)]
+          : backend.fixtures.messagesByNode(input),
+      // The later reply is highlighted end to end: a branch made from all of it.
+      messageAnnotationsByMessage: (input) =>
+        (input as { messageId?: string } | undefined)?.messageId === LATER_REPLY_ID
+          ? [
+              {
+                id: 'e2e-later-reply-branch',
+                messageId: LATER_REPLY_ID,
+                leadsToNodeId: 'n-branch',
+                kind: 'branch',
+                quote: LATER_REPLY,
+                startOffset: 0,
+                endOffset: LATER_REPLY.replace(/\n\n/g, '').length,
+                selectorJson: {
+                  selector: [{ quote: LATER_REPLY, start: 0, end: LATER_REPLY.replace(/\n\n/g, '').length }],
+                },
+                createdByUserId: 'e2e-user',
+                createdAt: new Date(Date.UTC(2026, 0, 2)).toISOString(),
+                updatedAt: new Date(Date.UTC(2026, 0, 2)).toISOString(),
+                deletedAt: null,
+              },
+            ]
+          : [],
+    }
+    const { panel, openMenu } = await openRootForBranching(page, LANDSCAPE_844, { ...backend, fixtures })
+    const laterHighlight = panel.locator('.r6o-span-highlight-layer .r6o-annotation')
+    await openMenu.click()
+    const followup = page.getByPlaceholder(FOLLOWUP_PLACEHOLDER)
+    await expect(followup).toBeFocused()
+    await expect.poll(async () => (await followupMenuFit(page)).inside, { message: 'menu inside the list' }).toBe(true)
+    await expect(laterHighlight.first()).toBeAttached()
+
+    // The centre of the follow-up box lies over the later reply's highlight.
+    const centre = await followup.evaluate((box) => {
+      const rect = box.getBoundingClientRect()
+      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+    })
+    const LATER_HIGHLIGHT = '.r6o-annotation[data-annotation="e2e-later-reply-branch"]'
+    const at = await page.evaluate(
+      ({ x, y, highlight }) => ({
+        overlaps: document.elementsFromPoint(x, y).some((element) => element.matches(highlight)),
+        top: document.elementFromPoint(x, y)?.matches('textarea[aria-label="Follow-up question"]') ?? false,
+      }),
+      { ...centre, highlight: LATER_HIGHLIGHT },
+    )
+    expect(at.overlaps, 'the menu lies over the later reply\'s highlight').toBe(true)
+    // Topmost there is the box, not the highlight.
+    expect(at.top, 'document.elementFromPoint over the follow-up box is the textbox').toBe(true)
+
+    // And a tap there lands in the box.
+    await page.mouse.click(centre.x, centre.y)
+    await expect(followup).toBeFocused()
+    await page.keyboard.type('Tapped in')
+    await expect(followup).toHaveValue('Tapped in')
+  })
+})
+
+/**
  * A13 stage 2, 7a (A12a R2-29): between Branch and the new branch's panel, the
  * child is open but not yet in the tree, so no panel renders and the parent's
  * panel — the follow-up menu's Branch with it — is gone. Focus holds on a
  * target that survives the swap: the region bar's `h1` at narrow, the parent's
  * card at wide; the child's panel takes it once the refetch brings the child.
- * The refetch is held here so the gap lasts long enough to observe. Every
- * frame is sampled from the moment the parent's panel is gone, so a single
- * frame on `body` or under `[inert]` fails. The request's own busy state,
- * before that, is not 7a's: the busy Branch is natively `disabled` and drops
- * focus there (routed item 16, A11e's, built after R2; recorded in the A13
- * record).
+ * The branch request and the refetch are both held here so each window lasts
+ * long enough to observe. Every frame is sampled from the Branch key press, so
+ * a single frame on `body` or under `[inert]` fails — the request's own busy
+ * state included: A11e's close-on-success keeps the menu open while it is in
+ * flight, and the busy Branch is no longer natively `disabled` (item 16), so
+ * focus stays on it (review H2: this sampling moved here from the panel's exit).
  */
 const startLostFocusProbe = (page: Page) =>
   page.evaluate(() => {
     const probe = window as unknown as { __lostFocus: string[] }
     probe.__lostFocus = []
-    let parentPanelGone = false
     const sample = () => {
-      parentPanelGone ||= document.querySelector('[data-conversation-panel]') === null
       const active = document.activeElement
-      if (!parentPanelGone) {
-        // The parent's panel is still up: the request is in flight.
-      } else if (!active || active === document.body) probe.__lostFocus.push('body')
+      if (!active || active === document.body) probe.__lostFocus.push('body')
       else if (active.closest('[inert]')) probe.__lostFocus.push(`inert ${active.tagName.toLowerCase()}`)
       requestAnimationFrame(sample)
     }
@@ -939,6 +1013,15 @@ test.describe('focus while a new branch opens (A13 stage 2, 7a; A12a R2-29)', ()
         if (backend.state.branched) await refetchHeld
         return nodes(input)
       }
+      const branch = backend.fixtures.branchAndSendFollowup
+      let releaseBranch!: () => void
+      const branchHeld = new Promise<void>((resolve) => (releaseBranch = resolve))
+      let branchRequested = false
+      backend.fixtures.branchAndSendFollowup = async (input) => {
+        branchRequested = true
+        await branchHeld
+        return branch(input)
+      }
       const { panel, state, openMenu } = await openRootForBranching(page, size, backend)
       const tree = page.getByRole('tree', TREE_LOCATOR)
 
@@ -951,7 +1034,14 @@ test.describe('focus while a new branch opens (A13 stage 2, 7a; A12a R2-29)', ()
 
       await startLostFocusProbe(page)
       await page.keyboard.press('Enter')
-      await expect.poll(() => state.branchCalls, { message: 'branch requested' }).toBe(1)
+      await expect.poll(() => branchRequested, { message: 'branch requested' }).toBe(true)
+
+      // In flight (A11e): the menu stays open and the busy Branch keeps focus (item 16).
+      const busyBranch = page.getByRole('button', { name: 'Branch', exact: true })
+      await expect(busyBranch).toHaveAttribute('aria-busy', 'true')
+      await expect(busyBranch).toBeFocused()
+      releaseBranch()
+      await expect.poll(() => state.branchCalls, { message: 'branch answered' }).toBe(1)
 
       // The gap: the child is open, its node not yet in the tree, so no panel.
       await expect(page.getByRole('region', PANEL_LOCATOR)).toHaveCount(0)
