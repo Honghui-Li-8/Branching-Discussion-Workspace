@@ -60,6 +60,24 @@ test('treats variable references as references, not credentials', () => {
   assert.deepEqual(findLineIssues("  sed -n 's/^DEV_AUTH_TOKEN=//p' \"$SERVER_ENV\" | head -n 1"), [])
 })
 
+test('treats every shell reference form as a reference: $name, ${name}, $(command)', () => {
+  assert.deepEqual(findLineIssues('FLY_API_TOKEN=${FLY_API_TOKEN_FROM_VAULT}'), [])
+  assert.deepEqual(findLineIssues('FLY_API_TOKEN=$(op read op://vault/fly/token)'), [])
+  assert.deepEqual(findLineIssues('DATABASE_URL=postgres://app:${DB_PASSWORD}@db.example.net:5432/app'), [])
+})
+
+test('flags a credential literal that merely starts with $', () => {
+  const dollarLiteral = '$' + '9fk2' + '!x7Lq'
+  assert.deepEqual(findLineIssues(`FLY_API_TOKEN=${dollarLiteral}`), ['credential assignment'])
+  assert.deepEqual(findLineIssues(`OPENAI_API_KEY: "${dollarLiteral}"`), ['credential assignment'])
+})
+
+test('flags a non-loopback postgres URL whose password starts with $', () => {
+  const password = '$' + '7Hq' + '2wz9'
+  const url = ['postgres', '://app:', password, '@db.internal.net:5432/app'].join('')
+  assert.deepEqual(findLineIssues(`DATABASE_URL=${url}`), ['credentialed connection string'])
+})
+
 test('still flags literals that only resemble references', () => {
   const camel = 'devAuth' + 'TokenValue'
   assert.deepEqual(findLineIssues(`DEV_AUTH_TOKEN: "${camel}"`), ['credential assignment'])

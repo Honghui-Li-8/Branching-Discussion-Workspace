@@ -49,8 +49,10 @@ const PLACEHOLDER_SUBSTRINGS = [
   'test-', 'local-', 'example', 'dev-token', 'placeholder', 'changeme', 'your-', 'dummy', 'fake',
 ]
 const PLACEHOLDER_EXACT = new Set(['undefined', 'null', "''", '""', ''])
-// `$` covers shell references in every form: `$name`, `${name}`, `$(command)`.
-const PLACEHOLDER_PREFIXES = ['process.env.', 'import.meta.env.', '$', '<']
+const PLACEHOLDER_PREFIXES = ['process.env.', 'import.meta.env.', '<']
+// Shell references in every form: `$name`, `${name}`, `$(command)`. Only the reference shapes, not
+// a bare `$`: a literal credential can start with `$` (`$9fk2...`), and that must stay a finding.
+const SHELL_REFERENCE = /^\$(?:\{?[A-Za-z_]|\()/
 const LOOPBACK_URL = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/(?:[^@/]*@)?(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:[/?#]|$)/i
 
 const isPlaceholder = (raw) => {
@@ -59,6 +61,7 @@ const isPlaceholder = (raw) => {
   if (PLACEHOLDER_EXACT.has(value)) return true
   if (PLACEHOLDER_SUBSTRINGS.some((token) => lower.includes(token))) return true
   if (PLACEHOLDER_PREFIXES.some((prefix) => value.startsWith(prefix))) return true
+  if (SHELL_REFERENCE.test(value)) return true
   if (LOOPBACK_URL.test(value)) return true
   return false
 }
