@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useAppDispatch, useAppSelector } from '../store/hooks'
 import { WorkspaceItemActions } from './WorkspaceItemActions'
 import { CreateWorkspacePopover } from './CreateWorkspacePopover'
@@ -9,7 +9,8 @@ import {
   selectWorkspaces,
   selectWorkspacesLoadFailed,
   selectWorkspacesLoading,
-  setActiveWorkspaceId,
+  chooseWorkspace,
+  selectRegion,
   setSidebarCollapsed,
 } from '../store/slices/appShellSlice'
 import { trpc } from '../trpc'
@@ -25,6 +26,9 @@ import { WorkspacesLoadError } from './WorkspacesLoadError'
 import { PANEL_TOGGLE_ICONS } from '../lib/icons'
 import { cn } from '../lib/utils'
 import { updatedLabel } from '../lib/updatedLabel'
+import { zIndex } from '../theme/zIndex'
+import { REGION_HIDDEN_CLASS, useIsNarrow, useRegionVisibility } from './shell/useRegionVisibility'
+import { isFocusStranded, useRegionMove } from './shell/useRegionMove'
 
 /**
  * The signed-in navigation frame (A10): identity, the workspace list with a
@@ -71,6 +75,10 @@ export const AppSidebar = () => {
   const [sidebarTab, setSidebarTab] = useState<'workspaces' | 'outline'>('workspaces')
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [renameValue, setRenameValue] = useState('')
+  // A12c (R-04): a rename ended from the keyboard (Enter or Escape) unmounts its
+  // field; focus goes back to the renamed row rather than falling to the page.
+  // A blur by pointer leaves focus where the pointer put it.
+  const renameFocusReturnRef = useRef<string | null>(null)
 
   const startRename = (id: string, title: string) => {
     setRenamingId(id)
@@ -88,17 +96,53 @@ export const AppSidebar = () => {
     deleteWorkspaceMutation.mutate({ id: workspaceId })
   }
 
+  // A12a: below `lg` the sidebar is the workspaces region, one of three that
+  // share the screen; off screen it stays mounted, inert and invisible.
+  const isNarrow = useIsNarrow()
+  const isListRegion = useAppSelector(selectRegion) === 'workspaces'
+  const { hidden, regionProps } = useRegionVisibility('workspaces')
+
+  // Focus on arriving in the list (A12a spec §7): the active workspace's row,
+  // or the create control when there is no row to land on (no workspaces, or
+  // the Outline tab showing). Also after a resize that left focus in a region
+  // now hidden (§6).
+  const asideRef = useRef<HTMLElement | null>(null)
+  const listRef = useRef<HTMLUListElement | null>(null)
+  useRegionMove(({ from, to }) => {
+    if (to !== 'workspaces' || from === 'workspaces') return
+    if (from === 'wide' && !isFocusStranded()) return
+    const target =
+      listRef.current?.querySelector<HTMLElement>('button[aria-current="true"]') ??
+      asideRef.current?.querySelector<HTMLElement>('button[aria-label="Create workspace"]')
+    target?.focus()
+  })
+
+  // A12c (R-04): see `renameFocusReturnRef`.
+  useEffect(() => {
+    const id = renameFocusReturnRef.current
+    if (renamingId !== null || id === null) return
+    renameFocusReturnRef.current = null
+    const rows = listRef.current?.querySelectorAll<HTMLElement>('li[data-workspace-id]') ?? []
+    Array.from(rows).find((row) => row.dataset.workspaceId === id)?.querySelector<HTMLElement>('button')?.focus()
+  }, [renamingId])
+
   const ExpandIcon = PANEL_TOGGLE_ICONS.left.open
   const CollapseIcon = PANEL_TOGGLE_ICONS.left.close
 
   return (
     <>
       <aside
+        ref={asideRef}
         aria-label="Workspace navigation"
+        {...regionProps}
         className={cn(
-          'flex min-h-0 flex-col border-b border-border-default bg-bg-default transition-[width] duration-300 ease-in-out motion-reduce:transition-none lg:min-h-screen lg:border-r lg:border-b-0',
+          'flex min-h-0 flex-col border-b border-border-default bg-bg-default transition-[width] duration-300 ease-in-out motion-reduce:transition-none lg:min-h-dvh lg:border-r lg:border-b-0',
           isCollapsed ? 'lg:w-12 lg:overflow-hidden' : 'lg:w-72',
+          // The region row's cell, shared with main's region content (WorkspaceLayout).
+          isNarrow && 'col-start-1 row-start-2',
+          hidden && REGION_HIDDEN_CLASS,
         )}
+        style={isNarrow ? { zIndex: zIndex.narrowRegion } : undefined}
       >
         {/* Announces sign-out and workspace-action failures in either sidebar
             state. The expanded footer is hidden while collapsed, and an open
@@ -141,6 +185,12 @@ export const AppSidebar = () => {
             </Button>
           </div>
 
+          {/* A12a: the page's one `h1` while the list is the region on screen
+              (R2-16). Elsewhere the region bar or the tree view holds it. */}
+          {isNarrow && isListRegion ? (
+            <h1 className="m-0 px-4 pt-3 text-title font-medium text-text-default">Workspaces</h1>
+          ) : null}
+
           {/* A03 sidebar anatomy (Figma 302:447, owner review 2026-09-22) with
               the owner's 2026-09-25 row pick (W3): the create action is a
               full-width primary button; each row is a one-line title over the
@@ -177,7 +227,14 @@ export const AppSidebar = () => {
               </TabsList>
 
               <TabsContent value="workspaces" className="flex min-h-0 flex-1 flex-col pt-2 text-text-default">
-                <ul className="m-0 flex max-h-56 list-none flex-col gap-0.5 overflow-y-auto px-2 pb-2 lg:max-h-none">
+                <ul
+                  ref={listRef}
+                  className={cn(
+                    'm-0 flex list-none flex-col gap-0.5 overflow-y-auto px-2 pb-2',
+                    // At narrow the list fills its region and scrolls inside it.
+                    !isNarrow && 'max-h-56 lg:max-h-none',
+                  )}
+                >
                   {isWorkspacesLoading && workspaces.length === 0 ? (
                     <li className="flex flex-col gap-1 px-1 py-1">
                       <span role="status" className="sr-only">
@@ -202,7 +259,7 @@ export const AppSidebar = () => {
                       const isRenaming = renamingId === workspace.id
 
                       return (
-                        <li key={workspace.id}>
+                        <li key={workspace.id} data-workspace-id={workspace.id}>
                           {isRenaming ? (
                             <Input
                               autoFocus
@@ -211,6 +268,7 @@ export const AppSidebar = () => {
                               onChange={(e) => setRenameValue(e.target.value)}
                               onBlur={saveRename}
                               onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === 'Escape') renameFocusReturnRef.current = workspace.id
                                 if (e.key === 'Enter') e.currentTarget.blur()
                                 if (e.key === 'Escape') setRenamingId(null)
                               }}
@@ -231,7 +289,7 @@ export const AppSidebar = () => {
                                   'flex min-w-0 flex-1 cursor-pointer flex-col gap-0.5 rounded-md py-2 pr-1 pl-3 text-left text-label transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-default focus-visible:ring-offset-2',
                                   isActive ? 'font-medium text-accent-strong' : 'text-text-default',
                                 )}
-                                onClick={() => dispatch(setActiveWorkspaceId(workspace.id))}
+                                onClick={() => dispatch(chooseWorkspace(workspace.id))}
                               >
                                 <span className="truncate">{workspace.title}</span>
                                 {summary ? (

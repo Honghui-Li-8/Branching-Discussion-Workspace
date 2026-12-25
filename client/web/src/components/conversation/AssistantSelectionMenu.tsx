@@ -1,6 +1,7 @@
-import { useEffect, useId, useRef, useState } from 'react'
-import type { CSSProperties, MouseEvent } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import type { CSSProperties, MouseEvent, RefObject } from 'react'
 import { ICONS } from '../../lib/icons'
+import { boxHeight, visibleBox } from '../../lib/visibleBox'
 
 // ── Hardcoded suggestions (placeholder — replace with computed suggestions) ──
 const BRANCH_SUGGESTIONS = [
@@ -200,6 +201,89 @@ const getLongPressButtonStyle = (progress: number): CSSProperties => {
   return { backgroundColor: '#ef4444', borderColor: '#dc2626', color: '#fff' }
 }
 
+// ── useFitHeight ──────────────────────────────────────────────────────────────
+// The popup's shift padding (floating-ui `shift({ padding: 10 })` in the annotator).
+const POPUP_SHIFT_PADDING_PX = 10
+
+/**
+ * The tallest the menu may be and still show whole: the height of the box that
+ * clips the popup, less the popup's shift padding. A menu taller than the box
+ * less both paddings is shifted to the top padding, so one padding is what it
+ * gives up. `null` (no clamp) when there is no space to measure.
+ *
+ * The box is the one floating-ui's `shift` clamps against (`getClippingRect`
+ * with `boundary: 'clippingAncestors'`, `rootBoundary: 'viewport'`): every
+ * clipping ancestor of the popup (`.r6o-popup`, the menu's parent) within the
+ * viewport — measured by `visibleBox`, not the library, which this package does
+ * not depend on directly. The copy that runs is the annotator's nested
+ * `@floating-ui/core` 1.7.5 (`shift({ padding: 10 })`); an upgrade that dedupes
+ * to the root copy (1.8.0) clamps the same way. A12c (R-05/R-06, A12a review
+ * M1): in A12a's one-column fallback the message list grows to its content, so
+ * its own height overstates the room; the visible part of the panel is the box.
+ * That box moves as the panel scrolls and as the keyboard opens, so it is
+ * re-measured on any scroll, on visual-viewport scroll and resize, and when a
+ * clipping ancestor resizes.
+ */
+const useFitHeight = (ref: RefObject<HTMLElement | null>): number | null => {
+  const [fitHeight, setFitHeight] = useState<number | null>(null)
+
+  useLayoutEffect(() => {
+    const menu = ref.current
+    if (!menu) return
+    const popup = menu.parentElement ?? menu
+    const measure = () => {
+      const space = boxHeight(visibleBox(popup)) - POPUP_SHIFT_PADDING_PX
+      setFitHeight(space > 0 ? space : null)
+    }
+    measure()
+    // Every scroll on the page while the menu is open lands here (the tree canvas
+    // included), so the scrolls of one frame share one measure (A12c review L5).
+    // A resize measures at once: the annotator places the popup from the same event.
+    let frame: number | null = null
+    const schedule = () => {
+      if (frame !== null) return
+      frame = window.requestAnimationFrame(() => {
+        frame = null
+        measure()
+      })
+    }
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
+    for (let el = popup.parentElement; el && el !== document.body; el = el.parentElement) {
+      const style = getComputedStyle(el)
+      if (/auto|scroll|hidden|clip/.test(`${style.overflow} ${style.overflowX} ${style.overflowY}`)) observer?.observe(el)
+    }
+    window.visualViewport?.addEventListener('resize', measure)
+    window.visualViewport?.addEventListener('scroll', schedule)
+    window.addEventListener('resize', measure)
+    // Capture: element scrolls do not bubble.
+    window.addEventListener('scroll', schedule, true)
+    return () => {
+      if (frame !== null) window.cancelAnimationFrame(frame)
+      observer?.disconnect()
+      window.visualViewport?.removeEventListener('resize', measure)
+      window.visualViewport?.removeEventListener('scroll', schedule)
+      window.removeEventListener('resize', measure)
+      window.removeEventListener('scroll', schedule, true)
+    }
+  }, [ref])
+
+  return fitHeight
+}
+
+/**
+ * Scrolls `menu` itself, and nothing behind it, so `target` is inside its
+ * scrollport: the least distance down or up, or to `target`'s top when it is
+ * taller than the menu. Scrolling the panel instead would move the box the cap
+ * is measured from, and the cap again.
+ */
+const keepInMenuScrollport = (menu: HTMLElement, target: HTMLElement) => {
+  const top = menu.getBoundingClientRect().top + menu.clientTop
+  const bottom = top + menu.clientHeight
+  const box = target.getBoundingClientRect()
+  if (box.top < top || box.bottom - box.top > menu.clientHeight) menu.scrollTop -= top - box.top
+  else if (box.bottom > bottom) menu.scrollTop += box.bottom - bottom
+}
+
 // ── AssistantSelectionMenu ────────────────────────────────────────────────────
 /** Branch's reason while the follow-up is empty (A11d, P5.5, M1; draft copy, R1-4). */
 const EMPTY_FOLLOWUP_REASON = 'Type a follow-up first.'
@@ -234,6 +318,22 @@ export const AssistantSelectionMenu = ({
   // const displayedHint = useTypewriter(hintText)
   const emptyReasonId = useId()
   const conflictId = useId()
+  const menuRef = useRef<HTMLDivElement | null>(null)
+  const inputRowRef = useRef<HTMLDivElement | null>(null)
+  const fitHeight = useFitHeight(menuRef)
+  // A12c: the browser scrolls a focused control into the menu at its height at
+  // that moment; a cap that then shrinks (the panel scrolled, by the caret, the
+  // focus or the reader) left it below the menu's own scrollport, out of sight
+  // until the next scroll. When the cap changes, the focused control is brought
+  // back inside it — the follow-up row whole when focus is in it, so Branch
+  // shows beside the box it sends.
+  useLayoutEffect(() => {
+    const menu = menuRef.current
+    const focused = document.activeElement
+    if (!menu || fitHeight === null || !(focused instanceof HTMLElement) || !menu.contains(focused)) return
+    const row = inputRowRef.current
+    keepInMenuScrollport(menu, row?.contains(focused) ? row : focused)
+  }, [fitHeight])
   // A11d (P5.5, M1): Branch needs a follow-up. While the input is empty it stays
   // focusable with `aria-disabled` and says why; a short press does nothing. The
   // long press (Suggest, Delete) needs no text and is unchanged (A11e's).
@@ -290,10 +390,19 @@ export const AssistantSelectionMenu = ({
   // no floor. No user-resize handle. The popup renders inside the annotator
   // (`asPortal={false}`), so `cqi` resolves against the list; outside one it
   // falls back to the viewport.
+  //
+  // Its height is capped at the space it can show in (`useFitHeight`): in a
+  // short list (844 × 390) it scrolls inside, so the follow-up box and Branch
+  // are never clipped, and focus scrolls them into view. Where it fits, the cap
+  // is above its height and nothing changes. A scroll inside it stops at its
+  // ends (`overscroll-contain`, A12a review L2): it does not chain to the list
+  // or panel behind it, which would move the reply the popup is placed over.
   return (
     <div
       data-followup-menu=""
-      className="relative w-[calc(100cqi-1.25rem)] min-w-0 max-w-prose overflow-hidden rounded-lg border border-border-strong bg-bg-default shadow-overlay"
+      ref={menuRef}
+      className="relative w-[calc(100cqi-1.25rem)] min-w-0 max-w-prose overflow-x-hidden overflow-y-auto overscroll-contain rounded-lg border border-border-strong bg-bg-default shadow-overlay"
+      style={fitHeight === null ? undefined : { maxHeight: `${fitHeight}px` }}
     >
       {/* × — dismiss only, no deletion (deletion is 5 s long-press on Branch) */}
       <button
@@ -351,7 +460,7 @@ export const AssistantSelectionMenu = ({
         </div>
 
         {/* 4 + 5. Input area + Branch button inline (send-button layout) */}
-        <div className="flex items-end gap-2 rounded-lg border border-border-strong bg-bg-default px-2 py-2 transition-colors focus-within:border-focus">
+        <div ref={inputRowRef} className="flex items-end gap-2 rounded-lg border border-border-strong bg-bg-default px-2 py-2 transition-colors focus-within:border-focus">
           <AutoResizeTextarea
             value={inputText}
             onChange={handleInputChange}

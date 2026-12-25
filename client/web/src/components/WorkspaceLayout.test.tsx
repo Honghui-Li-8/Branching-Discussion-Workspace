@@ -15,7 +15,10 @@ import { WorkspaceLayout } from './WorkspaceLayout'
 import { TEST_USER, pendingFetch, renderWithProviders } from '../testing/renderWithProviders'
 import { trpcFetch } from '../testing/trpcFetch'
 import { seriousViolations } from '../testing/axe'
+import { tabStops } from '../testing/tabStops'
+import { installMatchMedia, type MatchMediaControl } from '../testing/matchMedia'
 import { clearAuthenticatedUser, setAuthState } from '../store/slices/authSlice'
+import { setOpenNodeId } from '../store/slices/appShellSlice'
 
 // Every case here renders the full provider stack and runs an axe scan, which
 // takes seconds on a CI runner. A case that times out leaves its render behind
@@ -40,17 +43,15 @@ jest.mock('@floating-ui/dom', () => ({
 // The real tree view renders the empty state itself when no workspace is
 // active; the stand-in keeps that branch real and mocks only the canvas.
 jest.mock('./DiscussionTreeView', () => {
-  const { IntroScreen } = jest.requireActual<typeof import('./IntroScreen')>('./IntroScreen')
-  const { WorkspacesLoadError } = jest.requireActual<typeof import('./WorkspacesLoadError')>('./WorkspacesLoadError')
+  const { NoActiveWorkspace } = jest.requireActual<typeof import('./NoActiveWorkspace')>('./NoActiveWorkspace')
   const { useAppSelector } = jest.requireActual<typeof import('../store/hooks')>('../store/hooks')
-  const { selectActiveWorkspace, selectWorkspacesLoadFailed } =
+  const { selectActiveWorkspace } =
     jest.requireActual<typeof import('../store/slices/appShellSlice')>('../store/slices/appShellSlice')
   // Mirrors the real view's branches; only the canvas itself is stubbed.
   const DiscussionTreeView = () => {
     const activeWorkspace = useAppSelector(selectActiveWorkspace)
-    const isLoadFailed = useAppSelector(selectWorkspacesLoadFailed)
     if (activeWorkspace) return <section aria-label="Discussion tree (mocked)">tree</section>
-    return isLoadFailed ? <WorkspacesLoadError placement="main" /> : <IntroScreen />
+    return <NoActiveWorkspace />
   }
   return { DiscussionTreeView }
 })
@@ -343,6 +344,31 @@ describe('signed-in shell layout (A10)', () => {
     await rename('Renamed')
     await waitFor(() => expect(footerMessage(/couldn’t/i)).toBeUndefined())
     expect(announcer()?.textContent).toBe('')
+  })
+
+  it('rename ended from the keyboard returns focus to the renamed row (A12c, R-04)', async () => {
+    renderWithProviders(<WorkspaceLayout />, {
+      authStatus: 'authenticated',
+      fetchImpl: trpcFetch({ workspacesList: () => WORKSPACES, workspaceUpdate: () => WORKSPACES[0] }),
+    })
+    const startRename = async () => {
+      fireEvent.keyDown(await within(sidebar()).findByRole('button', { name: `Actions for ${WORKSPACES[0].title}` }), {
+        key: 'Enter',
+      })
+      fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: /rename/i }))
+      return within(sidebar()).findByRole('textbox', { name: 'Workspace name' })
+    }
+
+    // Escape cancels: the field goes, and focus lands on the row, not the page.
+    fireEvent.keyDown(await startRename(), { key: 'Escape' })
+    await waitFor(() => expect(document.activeElement).toBe(within(sidebar()).getByRole('button', { name: rowName(WORKSPACES[0]) })))
+
+    // Enter saves: the same.
+    const input = await startRename()
+    fireEvent.change(input, { target: { value: 'Renamed' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    fireEvent.blur(input)
+    await waitFor(() => expect(document.activeElement).toBe(within(sidebar()).getByRole('button', { name: rowName(WORKSPACES[0]) })))
   })
 
   it('collapsed: a rename that fails after collapsing is still announced', async () => {
@@ -875,5 +901,393 @@ describe('signed-in shell layout (A10)', () => {
     sidebar().appendChild(rogue)
 
     expect(await seriousViolations(container)).not.toHaveLength(0)
+  })
+})
+
+describe('narrow shell: one region at a time (A12a)', () => {
+  // Below lg (the shared stub answers the lg query with false). jsdom does not
+  // apply `inert`, and role queries ignore it, so what is hidden is read from
+  // the attribute — what axe, Tab and assistive tech honour.
+  let media: MatchMediaControl
+  beforeAll(() => {
+    class InertResizeObserver {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    Object.defineProperty(globalThis, 'ResizeObserver', { value: InertResizeObserver, configurable: true })
+  })
+  beforeEach(() => {
+    media = installMatchMedia({ wide: false })
+  })
+  afterEach(() => {
+    media.restore()
+  })
+
+  const isHidden = (element: Element) => element.closest('[inert]') !== null
+  const main = () => screen.getByRole('main', { name: 'Workspace' })
+  /** The level-one headings assistive tech is given: exactly one in every state (A12a spec §3). */
+  const exposedH1s = () => Array.from(document.querySelectorAll('h1')).filter((heading) => !isHidden(heading))
+  const barButton = (name: string | RegExp) => screen.queryByRole('button', { name })
+  const tabStopsInSidebar = () => tabStops(document.body).filter((element) => sidebar().contains(element))
+
+  /** What every state holds: `main` is never hidden, and one `h1`. */
+  const expectInvariants = () => {
+    expect(isHidden(main())).toBe(false)
+    expect(exposedH1s()).toHaveLength(1)
+  }
+
+  it('landing: the workspace list, with its own Workspaces heading and no region bar', async () => {
+    const { container, store } = renderWithProviders(<WorkspaceLayout />, {
+      authStatus: 'authenticated',
+      fetchImpl: trpcFetch({ workspacesList: () => WORKSPACES }),
+    })
+    await within(sidebar()).findByRole('button', { name: rowName(WORKSPACES[0]) })
+
+    expect(store.getState().appShell.layoutMode).toBe('narrow')
+    // Auto-selected, but the landing is still the list (R2-7).
+    expect(store.getState().appShell.activeWorkspaceId).toBe('w1')
+    expect(isHidden(sidebar())).toBe(false)
+    expect(exposedH1s()[0].textContent).toBe('Workspaces')
+    expect(barButton('Workspaces')).toBeNull()
+    expect(barButton('Tree')).toBeNull()
+    expectInvariants()
+    expect(tabStopsInSidebar().length).toBeGreaterThan(0)
+    // Arriving is not a move: the page keeps the browser's own focus.
+    expect(document.activeElement).toBe(document.body)
+    expect(await seriousViolations(container)).toHaveLength(0)
+  })
+
+  it('landing while the list loads: the list region with its skeleton', async () => {
+    const { container } = renderWithProviders(<WorkspaceLayout />, { authStatus: 'authenticated', fetchImpl: pendingFetch })
+
+    expect(within(sidebar()).getByText(/loading workspaces/i)).toBeTruthy()
+    expect(isHidden(sidebar())).toBe(false)
+    expect(exposedH1s()[0].textContent).toBe('Workspaces')
+    expectInvariants()
+    expect(await seriousViolations(container)).toHaveLength(0)
+  })
+
+  it('no workspaces: the welcome is on screen; ‹ Workspaces shows the list and hides the welcome', async () => {
+    const { container, store } = renderWithProviders(<WorkspaceLayout />, {
+      authStatus: 'authenticated',
+      fetchImpl: trpcFetch({ workspacesList: () => [] }),
+    })
+    await waitFor(() => expect(within(sidebar()).getByText(/no workspaces yet/i)).toBeTruthy())
+
+    expect(isHidden(sidebar())).toBe(true)
+    // The list finishing empty moves the landing to the welcome; nothing takes focus.
+    expect(document.activeElement).toBe(document.body)
+    expect(exposedH1s()[0].textContent).toMatch(/opening or creating a workspace/i)
+    expect(barButton('Workspaces')).toBeTruthy()
+    expect(barButton(/^Open conversation: /)).toBeNull()
+    expect(tabStopsInSidebar()).toEqual([])
+    expectInvariants()
+    expect(await seriousViolations(container)).toHaveLength(0)
+
+    fireEvent.click(barButton('Workspaces') as HTMLElement)
+    expect(store.getState().appShell.region).toBe('workspaces')
+    expect(isHidden(sidebar())).toBe(false)
+    expect(exposedH1s()[0].textContent).toBe('Workspaces')
+    expectInvariants()
+    expect(await seriousViolations(container)).toHaveLength(0)
+  })
+
+  it('choosing a workspace shows its tree under a bar with its name; ‹ Workspaces goes back', async () => {
+    const { container, store } = renderWithProviders(<WorkspaceLayout />, {
+      authStatus: 'authenticated',
+      fetchImpl: trpcFetch({ workspacesList: () => WORKSPACES }),
+    })
+    fireEvent.click(await within(sidebar()).findByRole('button', { name: rowName(WORKSPACES[1]) }))
+
+    expect(store.getState().appShell.activeWorkspaceId).toBe('w2')
+    expect(store.getState().appShell.region).toBe('tree')
+    expect(isHidden(sidebar())).toBe(true)
+    expect(isHidden(mockedTree() as HTMLElement)).toBe(false)
+    expect(screen.getByRole('heading', { level: 1, name: WORKSPACES[1].title }).getAttribute('tabindex')).toBe('-1')
+    expect(exposedH1s()[0].textContent).toBe(WORKSPACES[1].title)
+    expect(barButton('Workspaces')).toBeTruthy()
+    // Nothing is open, so there is no conversation to go forward to.
+    expect(barButton(/^Open conversation: /)).toBeNull()
+    expect(tabStopsInSidebar()).toEqual([])
+    expectInvariants()
+    expect(await seriousViolations(container)).toHaveLength(0)
+
+    fireEvent.click(barButton('Workspaces') as HTMLElement)
+    expect(store.getState().appShell.region).toBe('workspaces')
+    expect(isHidden(sidebar())).toBe(false)
+    expect(barButton('Workspaces')).toBeNull()
+    expect(within(sidebar()).getByRole('button', { name: rowName(WORKSPACES[1]) }).getAttribute('aria-current')).toBe('true')
+    expectInvariants()
+  })
+
+  it('an Outline open goes to the conversation; ‹ Tree keeps it open and offers it back by name', async () => {
+    const { container, store } = renderWithProviders(<WorkspaceLayout />, {
+      authStatus: 'authenticated',
+      fetchImpl: trpcFetch({
+        workspacesList: () => WORKSPACES,
+        nodesByWorkspace: () => [
+          { id: 'n1', parentNodeId: null, depth: 0, title: 'Root decision', status: 'open', createdAt: '2026-01-01T00:00:00Z' },
+          { id: 'n2', parentNodeId: 'n1', depth: 1, title: 'Child branch', status: 'exploring', createdAt: '2026-01-02T00:00:00Z' },
+        ],
+      }),
+    })
+    await within(sidebar()).findByRole('button', { name: rowName(WORKSPACES[0]) })
+    const outlineTab = within(sidebar()).getByRole('tab', { name: 'Outline' })
+    fireEvent.mouseDown(outlineTab, { button: 0 })
+    fireEvent.click(outlineTab)
+    fireEvent.click(await within(sidebar()).findByRole('button', { name: /Child branch/ }))
+
+    expect(store.getState().appShell.region).toBe('conversation')
+    expect(isHidden(sidebar())).toBe(true)
+    expect(barButton('Tree')).toBeTruthy()
+    expect(barButton('Workspaces')).toBeNull()
+    expect(exposedH1s()[0].textContent).toBe(WORKSPACES[0].title)
+    expectInvariants()
+    expect(await seriousViolations(container)).toHaveLength(0)
+
+    fireEvent.click(barButton('Tree') as HTMLElement)
+    expect(store.getState().appShell.region).toBe('tree')
+    expect(store.getState().appShell.openNodeId).toBe('n2')
+    const forward = barButton('Open conversation: Child branch') as HTMLElement
+    expect(forward.textContent).toMatch(/conversation/i)
+    expectInvariants()
+    expect(await seriousViolations(container)).toHaveLength(0)
+
+    fireEvent.click(forward)
+    expect(store.getState().appShell.region).toBe('conversation')
+    expect(store.getState().appShell.openNodeId).toBe('n2')
+  })
+
+  it('a blank create from the popover lands in its tree, through the real create hook', async () => {
+    const list = [...WORKSPACES]
+    const { store } = renderWithProviders(<WorkspaceLayout />, {
+      authStatus: 'authenticated',
+      fetchImpl: trpcFetch({
+        workspacesList: () => list,
+        workspaceCreate: (input) => {
+          const created = { id: 'w3', title: (input as { title: string }).title, summary: null }
+          list.push(created)
+          return created
+        },
+      }),
+    })
+    await within(sidebar()).findByRole('button', { name: rowName(WORKSPACES[0]) })
+
+    fireEvent.click(within(sidebar()).getByRole('button', { name: 'Create workspace' }))
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Create workspace' })).getByRole('button', { name: /new blank workspace/i }))
+
+    await waitFor(() => expect(store.getState().appShell.activeWorkspaceId).toBe('w3'), { timeout: 4000 })
+    expect(store.getState().appShell.region).toBe('tree')
+    expect(isHidden(sidebar())).toBe(true)
+    expect(screen.getByRole('heading', { level: 1, name: /^New Workspace 3/ })).toBeTruthy()
+    expectInvariants()
+  })
+
+  it('a blank create from the welcome lands in its tree, through the real create hook', async () => {
+    const list: typeof WORKSPACES = []
+    const { store } = renderWithProviders(<WorkspaceLayout />, {
+      authStatus: 'authenticated',
+      fetchImpl: trpcFetch({
+        workspacesList: () => list,
+        workspaceCreate: (input) => {
+          const created = { id: 'w9', title: (input as { title: string }).title, summary: null }
+          list.push(created)
+          return created
+        },
+      }),
+    })
+    await waitFor(() => expect(within(sidebar()).getByText(/no workspaces yet/i)).toBeTruthy())
+
+    fireEvent.click(within(main()).getByRole('button', { name: /new blank workspace/i }))
+
+    await waitFor(() => expect(store.getState().appShell.activeWorkspaceId).toBe('w9'), { timeout: 4000 })
+    expect(store.getState().appShell.region).toBe('tree')
+    expect(isHidden(sidebar())).toBe(true)
+    expect(screen.getByRole('heading', { level: 1, name: /^New Workspace 1/ })).toBeTruthy()
+    expectInvariants()
+  })
+
+  it('resizing: wide shows every region and no bar; back below lg the region the user was in returns', async () => {
+    const { store } = renderWithProviders(<WorkspaceLayout />, {
+      authStatus: 'authenticated',
+      fetchImpl: trpcFetch({ workspacesList: () => WORKSPACES }),
+    })
+    fireEvent.click(await within(sidebar()).findByRole('button', { name: rowName(WORKSPACES[0]) }))
+    expect(isHidden(sidebar())).toBe(true)
+
+    act(() => media.setWide(true))
+    expect(store.getState().appShell.layoutMode).toBe('wide')
+    expect(isHidden(sidebar())).toBe(false)
+    expect(barButton('Workspaces')).toBeNull()
+    // At wide the tree view's own sr-only heading is the page's h1 (mocked here), so none is exposed.
+    expect(exposedH1s()).toHaveLength(0)
+
+    act(() => media.setWide(false))
+    expect(store.getState().appShell.region).toBe('tree')
+    expect(isHidden(sidebar())).toBe(true)
+    expectInvariants()
+  })
+
+  describe('focus after every region move (A12a/3)', () => {
+    /** jsdom does not refuse focus inside `inert` (review M6), so the target is also checked to be outside it. */
+    const expectFocusOn = (element: Element) => {
+      expect(document.activeElement).toBe(element)
+      expect(element.closest('[inert]')).toBeNull()
+    }
+    const barHeading = (title: string) => screen.getByRole('heading', { level: 1, name: title })
+    /** Lets Radix's deferred close autofocus (a zero-delay timer) run. */
+    const flushTimers = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 50)))
+
+    it('choosing a workspace focuses the bar’s heading; ‹ Workspaces focuses the active row', async () => {
+      const { container } = renderWithProviders(<WorkspaceLayout />, {
+        authStatus: 'authenticated',
+        fetchImpl: trpcFetch({ workspacesList: () => WORKSPACES }),
+      })
+      const row = await within(sidebar()).findByRole('button', { name: rowName(WORKSPACES[1]) })
+      act(() => row.focus())
+
+      fireEvent.click(row)
+
+      expectFocusOn(barHeading(WORKSPACES[1].title))
+      expect(await seriousViolations(container)).toHaveLength(0)
+
+      const back = barButton('Workspaces') as HTMLElement
+      act(() => back.focus())
+      fireEvent.click(back)
+
+      expectFocusOn(within(sidebar()).getByRole('button', { name: rowName(WORKSPACES[1]) }))
+      expect(document.activeElement?.getAttribute('aria-current')).toBe('true')
+    })
+
+    it('with no workspaces, ‹ Workspaces focuses the create control', async () => {
+      renderWithProviders(<WorkspaceLayout />, {
+        authStatus: 'authenticated',
+        fetchImpl: trpcFetch({ workspacesList: () => [] }),
+      })
+      await waitFor(() => expect(within(sidebar()).getByText(/no workspaces yet/i)).toBeTruthy())
+      const back = barButton('Workspaces') as HTMLElement
+      act(() => back.focus())
+
+      fireEvent.click(back)
+
+      expectFocusOn(within(sidebar()).getByRole('button', { name: 'Create workspace' }))
+    })
+
+    it('a create from the popover focuses the new tree’s heading, and the closing popover leaves it there (M7)', async () => {
+      const list = [...WORKSPACES]
+      renderWithProviders(<WorkspaceLayout />, {
+        authStatus: 'authenticated',
+        fetchImpl: trpcFetch({
+          workspacesList: () => list,
+          workspaceCreate: (input) => {
+            const created = { id: 'w3', title: (input as { title: string }).title, summary: null }
+            list.push(created)
+            return created
+          },
+        }),
+      })
+      await within(sidebar()).findByRole('button', { name: rowName(WORKSPACES[0]) })
+      fireEvent.click(within(sidebar()).getByRole('button', { name: 'Create workspace' }))
+      const blank = within(await screen.findByRole('dialog', { name: 'Create workspace' })).getByRole('button', {
+        name: /new blank workspace/i,
+      })
+      act(() => blank.focus())
+      fireEvent.click(blank)
+
+      const heading = await screen.findByRole('heading', { level: 1, name: /^New Workspace 3/ }, { timeout: 4000 })
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Create workspace' })).toBeNull())
+      await flushTimers()
+
+      expectFocusOn(heading)
+    })
+
+    it('a popover that closes while the list is hidden does not return focus to its hidden trigger (M7)', async () => {
+      // The create landing above moves focus to the heading before the popover closes,
+      // which Radix reads as an interaction outside, so it never reaches for the trigger.
+      // This is the path where nothing else has moved focus: the list is hidden under
+      // an open popover (here, an open the shell's stand-in tree does not focus), and
+      // the popover then closes from the keyboard.
+      const { store } = renderWithProviders(<WorkspaceLayout />, {
+        authStatus: 'authenticated',
+        fetchImpl: trpcFetch({ workspacesList: () => WORKSPACES }),
+      })
+      await within(sidebar()).findByRole('button', { name: rowName(WORKSPACES[0]) })
+      const trigger = within(sidebar()).getByRole('button', { name: 'Create workspace' })
+      fireEvent.click(trigger)
+      const dialog = await screen.findByRole('dialog', { name: 'Create workspace' })
+      const blank = within(dialog).getByRole('button', { name: /new blank workspace/i })
+      act(() => blank.focus())
+      act(() => {
+        store.dispatch(setOpenNodeId('n1'))
+      })
+      expect(isHidden(trigger)).toBe(true)
+
+      fireEvent.keyDown(blank, { key: 'Escape' })
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Create workspace' })).toBeNull())
+      await flushTimers()
+
+      expect(document.activeElement).not.toBe(trigger)
+      expect(document.activeElement?.closest('[inert]') ?? null).toBeNull()
+    })
+
+    it('a create from the welcome focuses the new tree’s heading', async () => {
+      const list: typeof WORKSPACES = []
+      renderWithProviders(<WorkspaceLayout />, {
+        authStatus: 'authenticated',
+        fetchImpl: trpcFetch({
+          workspacesList: () => list,
+          workspaceCreate: (input) => {
+            const created = { id: 'w9', title: (input as { title: string }).title, summary: null }
+            list.push(created)
+            return created
+          },
+        }),
+      })
+      await waitFor(() => expect(within(sidebar()).getByText(/no workspaces yet/i)).toBeTruthy())
+      const blank = within(main()).getByRole('button', { name: /new blank workspace/i })
+      act(() => blank.focus())
+
+      fireEvent.click(blank)
+
+      const heading = await screen.findByRole('heading', { level: 1, name: /^New Workspace 1/ }, { timeout: 4000 })
+      await waitFor(() => expectFocusOn(heading))
+    })
+
+    it('a resize below lg with focus on the row just chosen moves it to the tree’s heading (§6)', async () => {
+      media.setWide(true)
+      const { store } = renderWithProviders(<WorkspaceLayout />, {
+        authStatus: 'authenticated',
+        fetchImpl: trpcFetch({ workspacesList: () => WORKSPACES }),
+      })
+      const row = await within(sidebar()).findByRole('button', { name: rowName(WORKSPACES[1]) })
+      act(() => row.focus())
+      fireEvent.click(row)
+      expectFocusOn(row)
+
+      act(() => media.setWide(false))
+
+      expect(store.getState().appShell.region).toBe('tree')
+      expectFocusOn(barHeading(WORKSPACES[1].title))
+    })
+  })
+
+  it('wide → narrow with a sidebar text entry focused lands on the list, not the stored tree', async () => {
+    media.setWide(true)
+    const { store } = renderWithProviders(<WorkspaceLayout />, {
+      authStatus: 'authenticated',
+      fetchImpl: trpcFetch({ workspacesList: () => WORKSPACES }),
+    })
+    fireEvent.click(await within(sidebar()).findByRole('button', { name: rowName(WORKSPACES[0]) }))
+    expect(store.getState().appShell.region).toBe('tree')
+    fireEvent.keyDown(within(sidebar()).getByRole('button', { name: `Actions for ${WORKSPACES[0].title}` }), { key: 'Enter' })
+    fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: /rename/i }))
+    const input = await within(sidebar()).findByRole('textbox', { name: 'Workspace name' })
+    await waitFor(() => expect(document.activeElement).toBe(input))
+
+    act(() => media.setWide(false))
+
+    expect(store.getState().appShell.region).toBe('workspaces')
+    expect(isHidden(input)).toBe(false)
   })
 })

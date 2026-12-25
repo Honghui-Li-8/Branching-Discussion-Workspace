@@ -2,7 +2,10 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- A12a spec §8: an open soft keyboard shrinks the layout viewport (and the
+         dvh units the shell is sized by), so the composer stays above it. No
+         viewport-fit=cover: the browser keeps content inside the safe area. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content" />
     <title>Trellis</title>
     <meta
       name="description"

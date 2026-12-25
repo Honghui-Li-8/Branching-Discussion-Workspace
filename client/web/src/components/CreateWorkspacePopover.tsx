@@ -4,6 +4,7 @@ import { Button } from './ui/button'
 import { Separator } from './ui/separator'
 import { ICONS } from '../lib/icons'
 import { GUIDED_EXAMPLE_KEY, useGuidedExampleEntry } from './guidance/useGuidedExampleEntry'
+import { useRegionVisibility } from './shell/useRegionVisibility'
 
 /**
  * The sidebar's create entry (A10): the "New" trigger and its popover on the
@@ -35,6 +36,7 @@ export const CreateWorkspacePopover = () => {
   })
 
   const otherPending = (key: string) => pendingKey !== null && pendingKey !== key
+  const sidebarHidden = useRegionVisibility('workspaces').hidden
 
   return (
     <Popover
@@ -54,14 +56,19 @@ export const CreateWorkspacePopover = () => {
           New workspace
         </Button>
       </PopoverTrigger>
+      {/* A12c (R-03): on a short screen (720 × 450, 844 × 390) the list is
+          taller than the room below the trigger; it takes the height Radix
+          measures as available and scrolls inside, so no example is cut off. */}
       <PopoverContent
         align="start"
         aria-label="Create workspace"
-        className="w-64 p-1"
+        className="w-64 max-h-(--radix-popover-content-available-height) overflow-y-auto p-1"
         onCloseAutoFocus={(event) => {
-          if (!leaveFocusToGuideRef.current) return
+          // A09 (M1): the guide focuses its step text after a guided create.
+          // A12a: never return focus to a trigger in a hidden region.
+          const leaveToGuide = leaveFocusToGuideRef.current
           leaveFocusToGuideRef.current = false
-          event.preventDefault()
+          if (leaveToGuide || sidebarHidden) event.preventDefault()
         }}
       >
         <Button

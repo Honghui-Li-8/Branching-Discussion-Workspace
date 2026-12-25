@@ -1,7 +1,9 @@
 import { useEffect, useId, useRef, type FocusEvent, type KeyboardEvent } from 'react'
 import { Button } from '../ui/button'
 import { OVERFLOW_ICONS } from '../../lib/icons'
+import { cn } from '../../lib/utils'
 import { zIndex } from '../../theme/zIndex'
+import { useTreeMenuPlacement } from './treeMenuPlacement'
 
 type CardOptionsMenuProps = {
   /** The card's title, so each card's trigger has its own name. */
@@ -21,6 +23,12 @@ type CardOptionsMenuProps = {
  * rather than the Radix dropdown: opening moves focus to the item, Escape
  * closes and returns focus to the trigger, and a press outside — or focus
  * moving outside, as Tab does — closes it.
+ *
+ * It opens on the side of the trigger with room inside the tree region's
+ * visible box (A12c, `useTreeMenuPlacement`): to the right, else to the left,
+ * else below — so the root card's menu stays on screen at 360 and 390, and
+ * beside a docked panel. It is placed once, at open: a resize that would leave
+ * it misplaced (a phone rotated, a window narrowed) closes it as Escape does.
  */
 export const CardOptionsMenu = ({
   title,
@@ -33,8 +41,21 @@ export const CardOptionsMenu = ({
   const rootRef = useRef<HTMLDivElement | null>(null)
   const triggerRef = useRef<HTMLButtonElement | null>(null)
   const foldRef = useRef<HTMLButtonElement | null>(null)
+  const menuRef = useRef<HTMLDivElement | null>(null)
   const triggerId = useId()
   const OverflowIcon = OVERFLOW_ICONS.horizontal
+  // A resize that displaces the open menu closes it as Escape does (A12c review M1).
+  const placement = useTreeMenuPlacement({
+    isOpen,
+    menuRef,
+    triggerRef,
+    align: 'start',
+    onDisplaced: () => {
+      const focused = document.activeElement
+      onOpenChange(false)
+      if (!focused || focused === document.body || rootRef.current?.contains(focused)) triggerRef.current?.focus()
+    },
+  })
 
   useEffect(() => {
     if (!isOpen) {
@@ -56,11 +77,12 @@ export const CardOptionsMenu = ({
   }, [isOpen, onOpenChange])
 
   // A disabled item cannot take focus, so on the root focus stays on the trigger.
+  // Focus waits for the placement, so its scroll never pans toward an unplaced menu.
   useEffect(() => {
-    if (isOpen && canFold) {
+    if (isOpen && canFold && placement.ready) {
       foldRef.current?.focus()
     }
-  }, [isOpen, canFold])
+  }, [isOpen, canFold, placement.ready])
 
   // Focus moving between the trigger and the item stays inside; focus moving
   // anywhere else closes the menu. A blur to nothing (the window losing focus)
@@ -111,10 +133,15 @@ export const CardOptionsMenu = ({
 
       {isOpen ? (
         <div
+          ref={menuRef}
           role="menu"
           aria-labelledby={triggerId}
-          className="absolute left-full top-0 ml-1 min-w-32 rounded-md border border-border-default bg-bg-default p-1 shadow-sm"
-          style={{ zIndex: zIndex.popoverMenu }}
+          data-side={placement.side}
+          className={cn(
+            'absolute min-w-32 rounded-md border border-border-default bg-bg-default p-1 shadow-sm',
+            !placement.placed && 'left-full top-0 ml-1',
+          )}
+          style={{ ...placement.style, zIndex: zIndex.popoverMenu }}
         >
           <Button
             ref={foldRef}

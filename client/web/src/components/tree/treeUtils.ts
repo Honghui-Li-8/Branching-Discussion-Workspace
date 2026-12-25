@@ -3,7 +3,8 @@ import type { BadgeStatus } from '../ui/badge'
 
 /** One source for card width (ADR-0003): the card's CSS width and the layout's arithmetic both read it. */
 export const CARD_WIDTH_REM = 15 // was 230px; 240px at the default root size
-const CANVAS_PADDING_REM = 3 // was 50px
+/** The canvas's inset on every side; with the card width it sets the narrowest useful tree (A12a). */
+export const CANVAS_PADDING_REM = 3 // was 50px
 const HORIZONTAL_GAP_REM = 20 // was 320px
 const MIN_CANVAS_HEIGHT_REM = 26.25 // was 420px
 /**

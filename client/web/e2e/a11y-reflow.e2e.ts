@@ -39,7 +39,6 @@
 import { expect, test, type Page } from '@playwright/test'
 
 import { PATHS, REFLOW_TARGETS, SECTIONS } from '../src/routePaths'
-import { guidanceDeclinedInitScript } from '../src/testing/guidanceSeed'
 import { guidanceKey, type GuidanceRecord } from '../src/lib/guidancePreference'
 import {
   GUIDE_ACTION_LABELS,
@@ -50,255 +49,62 @@ import {
   chipText,
 } from '../src/components/guidance/guidanceCopy'
 import { INTRO_WORKSPACE_TITLE } from '../src/components/guidance/introWorkspace'
-
-/** ADR-0004 — Tailwind's default set. `lg` is the product's canonical boundary. */
-const BREAKPOINTS = [
-  { name: 'sm', width: 640 },
-  { name: 'md', width: 768 },
-  { name: 'lg', width: 1024 },
-  { name: 'xl', width: 1280 },
-  { name: 'design', width: 1440 }, // A03's desktop canvas; renders in the xl range
-] as const
-
-/**
- * 200% zoom on a 1440px window leaves 720 effective CSS px — below `lg`.
- * Emulated by halving the viewport rather than by a real zoom, because CSS px
- * is what layout responds to and Playwright cannot set browser zoom directly.
- * ADR-0004 records that this narrow state exists whether or not it is designed.
- */
-const ZOOM_200_EQUIVALENT = { name: '200% zoom @1440', width: 720 }
-
-/**
- * Verification widths, not breakpoints (A10, round 2 Q4, 2026-09-22): 390 is
- * the phone width the phase verifies at, and it broke a circular "390px
- * integration with A12" clause on three tickets. The Tailwind breakpoint set
- * ADR-0004 fixes is unchanged; this list only adds a measurement.
- */
-const VERIFICATION_WIDTHS = [{ name: 'xs', width: 390 }] as const
-
-const ALL_WIDTHS = [...VERIFICATION_WIDTHS, ...BREAKPOINTS, ZOOM_200_EQUIVALENT]
-
-/** Below `lg` the public shell collapses its navigation into the sheet menu. */
-const LG = 1024
-
-/** ADR-0004 — no page-level horizontal scrolling at any supported width. */
-const hasHorizontalOverflow = (page: Page) =>
-  page.evaluate(() => {
-    const doc = document.documentElement
-    // 1px of tolerance: sub-pixel rounding routinely produces a harmless 0.5px.
-    return doc.scrollWidth > doc.clientWidth + 1
-  })
-
-/** Reports what actually overflowed, so a failure is actionable rather than just red. */
-const overflowingElements = (page: Page) =>
-  page.evaluate(() => {
-    const limit = document.documentElement.clientWidth
-    return [...document.querySelectorAll<HTMLElement>('body *')]
-      .filter((el) => el.getBoundingClientRect().right > limit + 1)
-      .slice(0, 5)
-      .map((el) => {
-        const cls = typeof el.className === 'string' ? el.className.slice(0, 60) : ''
-        return `${el.tagName.toLowerCase()}${cls ? `.${cls}` : ''}`
-      })
-  })
-
-const expectNoOverflow = async (page: Page, label: string) => {
-  if (await hasHorizontalOverflow(page)) {
-    const culprits = await overflowingElements(page)
-    throw new Error(
-      `Horizontal overflow at ${label}. Widest offenders: ${culprits.join(', ') || 'unknown'}`,
-    )
-  }
-}
-
-/**
- * A11a: the signed-in shell is a viewport-high grid that clips (`overflow:
- * hidden`), so nothing inside it can widen the document — `hasHorizontalOverflow`
- * is green there by construction, whatever the shell contains. Its regions are
- * what scroll or clip instead, so they are measured too: a vertical scroller
- * (the workspace region, the message list, the sidebar) that has grown a
- * sideways scroll, or a labelled region (the tree view, the conversation panel)
- * clipping content off its right edge, is the shell's form of page-level
- * horizontal scrolling. The tree canvas's own scroller is exempt: it is a 2-D
- * canvas and scrolls sideways by design whenever the tree is wider than its region.
- */
-const shellRegionOverflow = (page: Page) =>
-  page.evaluate(() => {
-    const scrollsY = (el: Element) => ['auto', 'scroll'].includes(getComputedStyle(el).overflowY)
-    let canvasScroller: Element | null = document.querySelector('[role="tree"]')?.parentElement ?? null
-    while (canvasScroller && !['auto', 'scroll'].includes(getComputedStyle(canvasScroller).overflowX)) {
-      canvasScroller = canvasScroller.parentElement
-    }
-    const regions = new Set<HTMLElement>([
-      ...document.querySelectorAll<HTMLElement>('main, section[aria-label], aside[aria-label]'),
-      ...[...document.querySelectorAll<HTMLElement>('body *')].filter(scrollsY),
-    ])
-    return [...regions]
-      .filter((el) => el !== canvasScroller && el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1)
-      .map((el) => {
-        const name = el.getAttribute('aria-label')
-        const cls = typeof el.className === 'string' ? el.className.slice(0, 60) : ''
-        return `${el.tagName.toLowerCase()}${name ? `[${name}]` : ''}${cls ? `.${cls}` : ''} (${el.scrollWidth} > ${el.clientWidth})`
-      })
-  })
-
-/** The document check, then the shell's own regions (see `shellRegionOverflow`). */
-const expectNoShellOverflow = async (page: Page, label: string) => {
-  await expectNoOverflow(page, label)
-  const regions = await shellRegionOverflow(page)
-  if (regions.length > 0) {
-    throw new Error(`Horizontal overflow inside the signed-in shell at ${label}: ${regions.join(', ')}`)
-  }
-}
-
-/**
- * The signed-in state, without a server. The client asks `GET /auth/me` on
- * bootstrap and `workspacesList` once authenticated; both are answered here.
- * Cross-origin (the API origin differs from Vite's), so the answers carry the
- * CORS headers a credentialed fetch requires.
- */
-type MockWorkspace = { id: string; title: string; summary: string | null }
-
-/**
- * A11a: answers per tRPC procedure, keyed by name, each given the call's own
- * input. A procedure with no entry answers `[]`, which every list query the
- * shell issues reads as empty.
- *
- * A11c: a handler may return a Promise, which is awaited before the batch is
- * fulfilled (a held response: the whole batch waits, as it would on the wire),
- * or `trpcError(...)`, which answers that position with the server's error
- * envelope instead of `result.data`.
- */
-type TrpcFixtures = Record<string, (input: unknown) => unknown>
-
-/**
- * The tRPC codes a fixture can fail with, as the server's error formatter
- * sends them. The merge procedures throw plain `Error`s, which tRPC reports as
- * INTERNAL_SERVER_ERROR with the message kept — the message is what the client
- * classifies (`classifyMergeError`).
- */
-const TRPC_ERROR_CODES = {
-  INTERNAL_SERVER_ERROR: { jsonRpc: -32603, httpStatus: 500 },
-} as const
-
-type TrpcErrorAnswer = { __trpcError: { message: string; code: keyof typeof TRPC_ERROR_CODES } }
-
-const trpcError = (message: string, code: keyof typeof TRPC_ERROR_CODES = 'INTERNAL_SERVER_ERROR'): TrpcErrorAnswer => ({
-  __trpcError: { message, code },
-})
-
-const isTrpcError = (value: unknown): value is TrpcErrorAnswer =>
-  typeof value === 'object' && value !== null && '__trpcError' in value
-
-/** One batch position: `result.data`, or the error envelope with its HTTP status. */
-const batchEntry = (call: string, value: unknown) => {
-  if (!isTrpcError(value)) return { httpStatus: 200, body: { result: { data: value ?? [] } } }
-  const { message, code } = value.__trpcError
-  const { jsonRpc, httpStatus } = TRPC_ERROR_CODES[code]
-  return { httpStatus, body: { error: { message, code: jsonRpc, data: { code, httpStatus, path: call } } } }
-}
-
-/**
- * The batch's inputs, by position. The client has no transformer, so a GET
- * carries `?input={"0":{…},"1":{…}}`; an entry wrapped as `{ json }` is
- * unwrapped too, the way the jest helper (`src/testing/trpcFetch.ts`) reads it.
- */
-const batchInputs = (url: string, postBody: string | null): unknown[] => {
-  const raw = postBody ?? new URL(url).searchParams.get('input')
-  if (!raw) return []
-  const parsed = JSON.parse(raw) as Record<string, unknown>
-  return Object.keys(parsed)
-    .sort((a, b) => Number(a) - Number(b))
-    .map((key) => {
-      const entry = parsed[key]
-      return entry && typeof entry === 'object' && 'json' in entry ? (entry as { json: unknown }).json : entry
-    })
-}
-
-/** The mocked signed-in user's `users.id`. */
-const E2E_USER_ID = 'e2e-user'
-
-const mockAuthenticated = async (
-  page: Page,
-  {
-    workspaces = [] as MockWorkspace[],
-    fixtures = {} as TrpcFixtures,
-    // A09 (spec H2): the mocked user has declined the guidance offer, so no
-    // case here measures it by accident. `fresh` leaves no record (A09's cases).
-    guidance = 'declined' as 'declined' | 'fresh',
-  } = {},
-) => {
-  if (guidance === 'declined') await page.addInitScript(guidanceDeclinedInitScript(E2E_USER_ID))
-  const handlers: TrpcFixtures = { workspacesList: () => workspaces, ...fixtures }
-  const cors = (origin: string) => ({
-    'access-control-allow-origin': origin,
-    'access-control-allow-credentials': 'true',
-    'content-type': 'application/json',
-  })
-  const originOf = (url: string) => new URL(url).origin
-
-  await page.route('**/auth/me', (route) => {
-    const origin = route.request().headers()['origin'] ?? originOf(route.request().url())
-    return route.fulfill({
-      status: 200,
-      headers: cors(origin),
-      body: JSON.stringify({
-        authenticated: true,
-        user: {
-          id: E2E_USER_ID,
-          authUserId: 'e2e-auth-user',
-          email: 'e2e@example.com',
-          displayName: 'E2E reviewer',
-          creditBalance: 100,
-        },
-      }),
-    })
-  })
-
-  await page.route('**/trpc/**', async (route) => {
-    const origin = route.request().headers()['origin'] ?? originOf(route.request().url())
-    if (route.request().method() === 'OPTIONS') {
-      return route.fulfill({ status: 204, headers: cors(origin) })
-    }
-    // Batched tRPC call: one result per procedure, in order. `workspacesList`
-    // answers with the caller's workspaces (empty by default); a procedure in
-    // `fixtures` answers from its handler with that call's input; anything
-    // else answers with an empty list, which the canvas renders as "no nodes".
-    const url = route.request().url()
-    const calls = url.split('/trpc/')[1]?.split('?')[0]?.split(',') ?? ['']
-    const inputs = batchInputs(url, route.request().method() === 'POST' ? route.request().postData() : null)
-    const entries = await Promise.all(
-      calls.map(async (call, index) => batchEntry(call, await handlers[call]?.(inputs[index]))),
-    )
-    // As tRPC sets it: one shared status for the batch, or 207 when they differ.
-    const statuses = new Set(entries.map((entry) => entry.httpStatus))
-    return route.fulfill({
-      status: statuses.size === 1 ? [...statuses][0] : 207,
-      headers: cors(origin),
-      body: JSON.stringify(entries.map((entry) => entry.body)),
-    })
-  })
-}
-
-/**
- * A11a: a small tree the populated shell renders through the real hydrator and
- * layout, in the `nodesByWorkspace` row shape (`src/testing/treeFixtures.ts`
- * builds the same rows for jest; Playwright cannot import jest helpers). It
- * carries every piece of tree chrome the reflow contract has to see:
- *
- *   Pricing strategy (root)          — "1+": Closed tangent folds into it
- *   ├─ Pricing branch  (Exploring)   — the branch the cases open; "1+": Deferred follow-up
- *   │  ├─ <220-character title>      — one unbroken 60-character token
- *   │  └─ Deferred follow-up (Deferred, folded)
- *   ├─ Merged pricing idea (Merged)  — dashed edge
- *   └─ Closed tangent (Closed, folded)
- */
-const TREE_WORKSPACE_ID = 'e2e-w1'
-
-/** A10's populated sidebar: one workspace, active on load; A11a gives it the tree below. */
-const POPULATED: MockWorkspace[] = [
-  { id: TREE_WORKSPACE_ID, title: 'MVP Branching Decisions', summary: 'Should we branch this?' },
-]
+import {
+  mockAuthenticated,
+  TREE_WORKSPACE_ID,
+  POPULATED,
+  nodeRow,
+  LONG_NODE_TITLE,
+  TREE_NODES,
+  BRANCH_REPLY_PARAGRAPH,
+  TREE_FIXTURES,
+  PROPOSED_CONCLUSION,
+  createMergeFixtures,
+  E2E_USER_ID,
+  messageRow,
+  nodeIdOf,
+  // A11d's conversation cases (rebased onto A11d, R3).
+  ASSISTANT_GENERATION_FAILED,
+  BRANCH_MESSAGES,
+  MESSAGES_BY_NODE,
+  trpcError,
+  type MockWorkspace,
+  type TrpcFixtures,
+} from './support/shellMocks'
+import {
+  TREE_LOCATOR,
+  PANEL_LOCATOR,
+  LIST_HEADING,
+  BAR_TO_WORKSPACES,
+  BAR_TO_TREE,
+  BAR_TO_CONVERSATION,
+  POPULATED_ROW,
+  readRegionModel,
+  expectRegionModel,
+  expectFocusPlaced,
+} from './support/regions'
+import {
+  LG,
+  MEASURED_SIZES,
+  assertConversationRegion,
+  assertTreeVisible,
+  evidenceScreenshot,
+  expectNoOverflow,
+  expectNoShellOverflow,
+  expectOverlayInViewport,
+  expectReachableTargets,
+  expectRegionRowHeight,
+  expectTargetSize,
+  expectViewport,
+  hasHorizontalOverflow,
+  isNarrow,
+  openNode,
+  overflowingElements,
+  readInTree,
+  shellRegionOverflow,
+  toTree,
+  treeLegibilityOffenders,
+} from './support/reflow'
 
 /**
  * A09: the same populated tree under the login-seeded intro workspace's title,
@@ -306,342 +112,58 @@ const POPULATED: MockWorkspace[] = [
  */
 const POPULATED_INTRO: MockWorkspace[] = [{ ...POPULATED[0], title: INTRO_WORKSPACE_TITLE }]
 
-const nodeRow = (
-  id: string,
-  parent: string | null,
-  depth: number,
-  title: string,
-  status: string,
-  at: number,
-  workspaceId = TREE_WORKSPACE_ID,
-) => {
-  const timestamp = new Date(Date.UTC(2026, 0, 1) + at * 60_000).toISOString()
-  return {
-    id,
-    workspaceId,
-    authorUserId: 'e2e-user',
-    parentNodeId: parent ?? id, // the root is its own parent (the canonical root shape)
-    depth,
-    type: 'decision',
-    title,
-    status,
-    confidence: 'medium',
-    summary: '',
-    conclusion: null,
-    rationale: null,
-    createdAt: timestamp,
-    updatedAt: timestamp,
-  }
-}
-
-const LONG_NODE_TITLE = (() => {
-  const words = `A long node title that keeps going ${'x'.repeat(60)} and then continues with ordinary words`
-  return (words + ' and more ordinary words'.repeat(10)).slice(0, 220)
-})()
-
-const TREE_NODES = [
-  nodeRow('n-root', null, 0, 'Pricing strategy', 'open', 0),
-  nodeRow('n-branch', 'n-root', 1, 'Pricing branch', 'exploring', 1),
-  nodeRow('n-merged', 'n-root', 1, 'Merged pricing idea', 'merged', 2),
-  nodeRow('n-closed', 'n-root', 1, 'Closed tangent', 'closed', 3),
-  nodeRow('n-long', 'n-branch', 2, LONG_NODE_TITLE, 'open', 4),
-  nodeRow('n-deferred', 'n-branch', 2, 'Deferred follow-up', 'deferred', 5),
-]
-
-const messageRow = (
-  id: string,
-  nodeId: string,
-  role: 'user' | 'assistant' | 'system',
-  content: string,
-  at: number,
-  metadata?: Record<string, unknown>,
-) => ({
-  id,
-  authorUserId: 'e2e-user',
-  nodeId,
-  turnId: null,
-  role,
-  content,
-  ...(metadata ? { metadata } : {}),
-  createdAt: new Date(Date.UTC(2026, 0, 2) + at * 60_000).toISOString(),
-})
-
-// Assistant replies carry UUIDs: only a persisted id gets "Branch from this reply".
-const ROOT_MESSAGES = [
-  messageRow('a1b2c3d4-0000-4000-8000-000000000001', 'n-root', 'user', 'How should we price the first paid tier?', 0),
-  messageRow(
-    'a1b2c3d4-0000-4000-8000-000000000002',
-    'n-root',
-    'assistant',
-    'Start from the value a team gets in its first month.\n\nA flat seat price is simplest to explain; usage tiers track cost more closely.',
-    1,
-  ),
-]
-
-const BRANCH_SOURCE_CONTEXT = 'A flat seat price is simplest to explain; usage tiers track cost more closely.'
-const BRANCH_REPLY_PARAGRAPH =
-  'Usage tiers keep the entry price low for small teams while larger teams pay in proportion to what they run. The trade-off is a bill that is harder to predict, so the tier boundaries need to be few, round and visible in the product before anyone reaches them.'
-
-const BRANCH_MESSAGES = [
-  messageRow('a1b2c3d4-0000-4000-8000-000000000010', 'n-branch', 'system', BRANCH_SOURCE_CONTEXT, 2, {
-    eventType: 'branch_event',
-    sourceNodeId: 'n-root',
-    sourceMessageId: 'a1b2c3d4-0000-4000-8000-000000000002',
-    sourceContext: BRANCH_SOURCE_CONTEXT,
-    branchNodeId: 'n-branch',
-  }),
-  messageRow('a1b2c3d4-0000-4000-8000-000000000011', 'n-branch', 'user', 'What would usage tiers look like?', 3),
-  // Six paragraphs, so the message list scrolls at every width.
-  messageRow(
-    'a1b2c3d4-0000-4000-8000-000000000012',
-    'n-branch',
-    'assistant',
-    Array.from({ length: 6 }, (_, i) => `${i + 1}. ${BRANCH_REPLY_PARAGRAPH}`).join('\n\n'),
-    4,
-  ),
-]
-
-const MESSAGES_BY_NODE: Record<string, unknown[]> = { 'n-root': ROOT_MESSAGES, 'n-branch': BRANCH_MESSAGES }
-const INHERITED_BY_NODE: Record<string, unknown[]> = { 'n-branch': ROOT_MESSAGES }
-
-const nodeIdOf = (input: unknown) => (input as { nodeId?: string } | undefined)?.nodeId ?? ''
-
-const TREE_FIXTURES: TrpcFixtures = {
-  nodesByWorkspace: (input) =>
-    (input as { workspaceId?: string } | undefined)?.workspaceId === TREE_WORKSPACE_ID ? TREE_NODES : [],
-  messagesByNode: (input) => MESSAGES_BY_NODE[nodeIdOf(input)] ?? [],
-  inheritedMessagesByNode: (input) => INHERITED_BY_NODE[nodeIdOf(input)] ?? [],
-  messageAnnotationsByMessage: () => [],
-}
+/** The intro workspace's list row, as `POPULATED_ROW` is the populated one's (its title has parentheses). */
+const INTRO_ROW = {
+  name: new RegExp(`^${INTRO_WORKSPACE_TITLE.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`),
+} as const
 
 /** Cards visible on first render: the root, Pricing branch, the long title and Merged (Closed and Deferred fold). */
 const VISIBLE_CARD_COUNT = 4
 
-/**
- * A11c: the merge procedures over the tree above, stateful per test. Pricing
- * branch is the app-created branch (it carries its branch event), so it is
- * mergeable. As the server does: initiate appends a pending proposal and sets
- * the branch to Needs Approval; cancel marks it cancelled and sets Exploring.
- * The proposal text follows the server's `placeholder` model (title: last reply).
- *
- * A11b: revise supersedes the pending proposal with a new one (an edit's text,
- * or the placeholder's conclusion with the instruction appended); approve marks
- * it approved, sets the branch Merged and appends the merge event (a `user`
- * row, as the server writes it) to the root's thread. The root's thread runs on
- * past the reply the branch came from, so it scrolls at every width and the
- * event lands at its far end.
- *
- * `hold(procedure)` holds the next call until the returned release runs, so a
- * busy state stays on screen; `failInitiate` and `failApprove` make that
- * procedure answer with the server's error envelope, changing nothing.
- */
-const ASSISTANT_GENERATION_FAILED = 'Assistant generation failed.'
-const APPROVE_FAILED_ON_SERVER = 'Connection terminated unexpectedly'
-
-const PROPOSED_CONCLUSION = `Pricing branch: ${BRANCH_REPLY_PARAGRAPH}`
-
-/** The root's thread after the branch was made: four long replies, so the parent's list scrolls. */
-const ROOT_CONTINUATION = Array.from({ length: 4 }, (_, i) =>
-  messageRow(
-    `a1b2c3d4-0000-4000-8000-${String(20 + i).padStart(12, '0')}`,
-    'n-root',
-    i % 2 === 0 ? 'user' : 'assistant',
-    `${i + 1}. ${BRANCH_REPLY_PARAGRAPH}\n\n${BRANCH_REPLY_PARAGRAPH}`,
-    5 + i,
-  ),
-)
-
-type MergeProcedure = 'initiateNodeMerge' | 'cancelMerge' | 'reviseMergeProposal' | 'approveMerge'
-
-type ReviseInput = {
-  proposalMessageId: string
-  revision: { mode: 'edit'; editedText: string } | { mode: 'reject'; revisionInstruction: string }
-}
-
-const createMergeFixtures = () => {
-  const nodes = TREE_NODES.map((node) => ({ ...node }))
-  const branchMessages: Array<ReturnType<typeof messageRow>> = [...BRANCH_MESSAGES]
-  const rootMessages: Array<ReturnType<typeof messageRow>> = [...ROOT_MESSAGES, ...ROOT_CONTINUATION]
-  const holds = new Map<string, Promise<void>>()
-  const calls: Record<MergeProcedure, number> = {
-    initiateNodeMerge: 0,
-    cancelMerge: 0,
-    reviseMergeProposal: 0,
-    approveMerge: 0,
-  }
-  const control = { failInitiate: false, failApprove: false }
-  let proposalCount = 0
-
-  const branch = () => nodes.find((node) => node.id === 'n-branch')!
-  const pendingProposal = () => branchMessages.find((row) => row.metadata?.mergeStatus === 'pending')
-  const waitIfHeld = async (procedure: MergeProcedure) => {
-    const gate = holds.get(procedure)
-    holds.delete(procedure)
-    await gate
-  }
-  const appendProposal = (conclusion: string, revisionRound: number) => {
-    proposalCount += 1
-    const proposal = messageRow(
-      `a1b2c3d4-0000-4000-8000-${String(100 + proposalCount).padStart(12, '0')}`,
-      'n-branch',
-      'assistant',
-      conclusion,
-      10 + proposalCount,
-      {
-        eventType: 'merge_proposal',
-        proposalId: `e2e-proposal-${proposalCount}`,
-        proposedConclusion: conclusion,
-        mergeStatus: 'pending',
-        revisionRound,
-      },
-    )
-    branchMessages.push(proposal)
-    return proposal
-  }
-
-  const fixtures: TrpcFixtures = {
-    ...TREE_FIXTURES,
-    nodesByWorkspace: (input) =>
-      (input as { workspaceId?: string } | undefined)?.workspaceId === TREE_WORKSPACE_ID ? nodes : [],
-    messagesByNode: (input) => {
-      const nodeId = nodeIdOf(input)
-      if (nodeId === 'n-branch') return branchMessages
-      if (nodeId === 'n-root') return rootMessages
-      return MESSAGES_BY_NODE[nodeId] ?? []
-    },
-    initiateNodeMerge: async () => {
-      calls.initiateNodeMerge += 1
-      await waitIfHeld('initiateNodeMerge')
-      if (control.failInitiate) return trpcError(ASSISTANT_GENERATION_FAILED)
-      const proposal = appendProposal(PROPOSED_CONCLUSION, 1)
-      branch().status = 'needs_approval'
-      return { proposalMessageId: proposal.id, proposedConclusion: PROPOSED_CONCLUSION }
-    },
-    cancelMerge: async () => {
-      calls.cancelMerge += 1
-      await waitIfHeld('cancelMerge')
-      const pending = pendingProposal()
-      if (!pending?.metadata) return { cancelledCount: 0 }
-      pending.metadata = { ...pending.metadata, mergeStatus: 'cancelled' }
-      branch().status = 'exploring'
-      return { cancelledCount: 1 }
-    },
-    reviseMergeProposal: async (input) => {
-      calls.reviseMergeProposal += 1
-      await waitIfHeld('reviseMergeProposal')
-      const { proposalMessageId, revision } = input as ReviseInput
-      const current = pendingProposal()
-      if (!current?.metadata || current.id !== proposalMessageId) return trpcError('INVALID_PROPOSAL')
-      const conclusion =
-        revision.mode === 'edit'
-          ? revision.editedText.trim()
-          : `${PROPOSED_CONCLUSION} (Revised: ${revision.revisionInstruction.trim()})`
-      current.metadata = { ...current.metadata, mergeStatus: 'superseded' }
-      const next = appendProposal(conclusion, Number(current.metadata.revisionRound ?? 1) + 1)
-      return { proposalMessageId: next.id, proposedConclusion: conclusion }
-    },
-    approveMerge: async (input) => {
-      calls.approveMerge += 1
-      await waitIfHeld('approveMerge')
-      if (control.failApprove) return trpcError(APPROVE_FAILED_ON_SERVER)
-      const pending = pendingProposal()
-      if (!pending?.metadata || pending.id !== (input as { proposalMessageId?: string }).proposalMessageId) {
-        return trpcError('INVALID_PROPOSAL')
-      }
-      const conclusion = String(pending.metadata.proposedConclusion)
-      const origin = BRANCH_MESSAGES[0].metadata!.sourceMessageId as string
-      pending.metadata = { ...pending.metadata, mergeStatus: 'approved' }
-      Object.assign(branch(), { status: 'merged', conclusion })
-      const event = messageRow(
-        'a1b2c3d4-0000-4000-8000-000000000200',
-        'n-root',
-        'user',
-        `Merged from "Pricing branch" (branched from message ${origin}): ${conclusion}`,
-        30,
-        {
-          eventType: 'merge_event',
-          sourceNodeId: 'n-branch',
-          sourceBranchTitle: 'Pricing branch',
-          sourceBranchOriginMessageId: origin,
-          conclusion,
-          mergedAt: new Date(Date.UTC(2026, 0, 2, 1)).toISOString(),
-        },
-      )
-      rootMessages.push(event)
-      return { parentMessageId: event.id }
-    },
-  }
-
-  return {
-    fixtures,
-    calls,
-    control,
-    /** Holds the next call to `procedure`; the returned function releases it. */
-    hold: (procedure: MergeProcedure) => {
-      let release = () => {}
-      holds.set(procedure, new Promise<void>((resolve) => (release = resolve)))
-      return () => release()
-    },
-  }
-}
-
 const MERGE_BUTTON = { name: 'Merge branch back to parent', exact: true } as const
 const CANCEL_MERGE_BUTTON = { name: 'Cancel merge proposal', exact: true } as const
 
-/** A-T3e: every merge control is at least 24×24 CSS px (A11b spec, "Touch targets"). */
-const expectTargetSize = async (control: ReturnType<Page['getByRole']>, label: string) => {
-  const box = await control.boundingBox()
-  expect(box, `${label} has no box`).not.toBeNull()
-  expect(box!.width, `${label} width`).toBeGreaterThanOrEqual(24)
-  expect(box!.height, `${label} height`).toBeGreaterThanOrEqual(24)
-}
-
-/**
- * Evidence screenshots for the ticket, taken only when `E2E_SCREENSHOT_DIR` is
- * set and only at the three review widths; a normal run writes nothing.
- */
-const SCREENSHOT_WIDTHS: ReadonlySet<number> = new Set([1440, 768, 390])
-const evidenceScreenshot = async (page: Page, width: number, state: string) => {
-  const dir = process.env.E2E_SCREENSHOT_DIR
-  if (!dir || !SCREENSHOT_WIDTHS.has(width)) return
-  await page.screenshot({ path: `${dir}/${state}-${width}.png` })
-}
-
 /** Signs in on the merge fixtures and opens Pricing branch with nothing else open. */
-const openMergeableBranch = async (page: Page, width: number, merge = createMergeFixtures()) => {
+const openMergeableBranch = async (page: Page, width: number, merge = createMergeFixtures(), height = 900) => {
   await mockAuthenticated(page, { workspaces: POPULATED, fixtures: merge.fixtures })
-  await page.setViewportSize({ width, height: 900 })
+  await page.setViewportSize({ width, height })
+  await expectViewport(page, { width, height })
   await page.goto(PATHS.root)
   await page.waitForLoadState('networkidle')
-  const tree = page.getByRole('tree', { name: 'Discussion tree' })
-  await tree.getByRole('button', { name: 'Open Pricing branch' }).click()
-  const panel = page.getByRole('complementary', { name: 'Conversation' })
+  const tree = page.getByRole('tree', TREE_LOCATOR)
+  await openNode(page, width, 'Pricing branch')
+  const panel = page.getByRole('complementary', PANEL_LOCATOR)
   await expect(panel.getByRole('group', { name: 'Branch provenance' })).toBeVisible()
   return { merge, tree, panel, branchCard: tree.getByRole('treeitem', { name: 'Pricing branch' }) }
 }
 
 /**
- * Widths where an open node's conversation panel takes the whole frame, so the
- * tree region beside it — and the recenter control inside that region — has
- * zero width. The panel's width is clamped to the frame
- * (`useDiscussionTreeUiState.ts`), and the narrow-screen region model that
- * would give the tree room is A12's. Until then the control is asserted
- * present and named here (`toBeAttached`), never visible: Playwright counts a
- * clipped element as visible, so visibility would prove nothing either way.
+ * The Recenter control, read with the tree on screen (callers at narrow reach
+ * it through `readInTree`). Its positioned box is the tree region. Below `lg`
+ * (A12a spec §3, §11) the region model replaces A11a's 390 pin, where the open
+ * panel left the tree zero width: the tree region has the tree view's whole
+ * width, and the open card is selected and in view. At `lg` and above the
+ * docked panel leaves the tree region at least a card wide (A12a, L4). At every
+ * width the control is visible and clickable.
  */
-const TREE_REGION_COLLAPSED_WIDTHS: ReadonlySet<number> = new Set([390])
-
 const expectRecenterControl = async (page: Page, width: number) => {
   const recenter = page.getByRole('button', { name: 'Recenter on open node' })
-  await expect(recenter).toBeAttached()
-  // The control's positioned box is the tree region; check the set above against it.
-  const regionWidth = await recenter.evaluate((el) => el.parentElement?.getBoundingClientRect().width ?? 0)
-  if (TREE_REGION_COLLAPSED_WIDTHS.has(width)) {
-    expect(regionWidth, `tree region at ${width}px — if it now has width, A12 landed: assert visible here`).toBe(0)
-    return
-  }
-  expect(regionWidth, `tree region at ${width}px`).toBeGreaterThan(0)
   await expect(recenter).toBeVisible()
+  const widths = await recenter.evaluate((el) => ({
+    region: el.parentElement?.getBoundingClientRect().width ?? 0,
+    view: el.closest('section[aria-label="Discussion tree view"]')?.getBoundingClientRect().width ?? 0,
+    card: el.parentElement?.querySelector('[role="treeitem"]')?.getBoundingClientRect().width ?? 0,
+  }))
+  expect(widths.region, `tree region at ${width}px`).toBeGreaterThan(0)
+  if (!isNarrow(width)) {
+    // At lg and above a docked panel leaves the tree at least one card column (A12a spec §10, L4).
+    expect(widths.card, 'a card was measured').toBeGreaterThan(0)
+    expect(widths.region, `tree region beside the docked panel at ${width}px`).toBeGreaterThanOrEqual(widths.card)
+  }
+  if (isNarrow(width)) {
+    expect(Math.abs(widths.region - widths.view), `tree region fills the tree view at ${width}px`).toBeLessThanOrEqual(1)
+    await expect(page.getByRole('tree', TREE_LOCATOR).getByRole('treeitem', { selected: true })).toBeInViewport()
+  }
   await recenter.click()
 }
 
@@ -660,9 +182,10 @@ const scrollConversationToEnd = async (page: Page) => {
 
 test.describe('reflow contract (ADR-0004) — public routes', () => {
   for (const target of REFLOW_TARGETS) {
-    for (const { name, width } of ALL_WIDTHS) {
+    for (const { name, width, height } of MEASURED_SIZES) {
       test(`${target.name} at ${name} (${width}px)`, async ({ page }) => {
-        await page.setViewportSize({ width, height: 900 })
+        await page.setViewportSize({ width, height })
+        await expectViewport(page, { width, height })
         await page.goto(target.path)
         await page.waitForLoadState('networkidle')
 
@@ -673,9 +196,17 @@ test.describe('reflow contract (ADR-0004) — public routes', () => {
         if (width < LG) {
           // Narrow shell: the navigation sheet must not widen the page either.
           await page.getByRole('button', { name: 'Open navigation menu' }).click()
-          await expect(page.getByRole('dialog', { name: 'Navigation' })).toBeVisible()
+          const sheet = page.getByRole('dialog', { name: 'Navigation' })
+          await expect(sheet).toBeVisible()
           await expectNoOverflow(page, `${target.name} ${width}px, menu open`)
+          // P2 (A12 review M3): the sheet sits inside the viewport on both axes, and
+          // every link in it scrolls into view uncovered at 24 × 24 or more.
+          await expectOverlayInViewport(sheet, `${target.name} ${width}px, navigation sheet`)
+          await expectReachableTargets(page, sheet, `${target.name} ${width}px, navigation sheet`)
           await page.keyboard.press('Escape')
+          await expect(sheet).toHaveCount(0)
+          const focused = await page.evaluate(() => !!document.activeElement && document.activeElement !== document.body)
+          expect(focused, `${target.name} ${width}px: focus after closing the sheet is not on the page body`).toBe(true)
         }
       })
     }
@@ -683,10 +214,11 @@ test.describe('reflow contract (ADR-0004) — public routes', () => {
 })
 
 test.describe('reflow contract (ADR-0004) — signed-in workspace shell', () => {
-  for (const { name, width } of ALL_WIDTHS) {
+  for (const { name, width, height } of MEASURED_SIZES) {
     test(`workspace at ${name} (${width}px)`, async ({ page }) => {
       await mockAuthenticated(page)
-      await page.setViewportSize({ width, height: 900 })
+      await page.setViewportSize({ width, height })
+      await expectViewport(page, { width, height })
       await page.goto(PATHS.root)
       await page.waitForLoadState('networkidle')
 
@@ -703,10 +235,11 @@ test.describe('reflow contract (ADR-0004) — signed-in workspace shell', () => 
   // A10: the populated shell — sidebar rows and an active workspace — was
   // measured at zero widths before this loop; the empty state above is the
   // only signed-in layout the harness knew.
-  for (const { name, width } of ALL_WIDTHS) {
+  for (const { name, width, height } of MEASURED_SIZES) {
     test(`workspace (populated) at ${name} (${width}px)`, async ({ page }) => {
       await mockAuthenticated(page, { workspaces: POPULATED, fixtures: TREE_FIXTURES })
-      await page.setViewportSize({ width, height: 900 })
+      await page.setViewportSize({ width, height })
+      await expectViewport(page, { width, height })
       await page.goto(PATHS.root)
       await page.waitForLoadState('networkidle')
 
@@ -715,6 +248,8 @@ test.describe('reflow contract (ADR-0004) — signed-in workspace shell', () => 
       await expect(page.getByRole('heading', { name: /opening or creating a workspace/i })).toHaveCount(0)
       await expect(page.getByRole('banner')).toHaveCount(0)
       // A11a: the tree itself rendered, so the measurement covers cards and edges, not "No nodes".
+      await toTree(page, width)
+      await assertTreeVisible(page)
       await expect(page.getByRole('tree', { name: 'Discussion tree' }).getByRole('treeitem')).toHaveCount(
         VISIBLE_CARD_COUNT,
       )
@@ -727,29 +262,33 @@ test.describe('reflow contract (ADR-0004) — signed-in workspace shell', () => 
   // control, the conversation panel, the provenance bar and the reply's branch
   // action. Each is asserted on screen before the page is measured, so a
   // fixture that stopped matching cannot pass as a measurement of an empty tree.
-  for (const { name, width } of ALL_WIDTHS) {
+  for (const { name, width, height } of MEASURED_SIZES) {
     test(`workspace (node open) at ${name} (${width}px)`, async ({ page }) => {
       await mockAuthenticated(page, { workspaces: POPULATED, fixtures: TREE_FIXTURES })
-      await page.setViewportSize({ width, height: 900 })
+      await page.setViewportSize({ width, height })
+      await expectViewport(page, { width, height })
       await page.goto(PATHS.root)
       await page.waitForLoadState('networkidle')
 
       const tree = page.getByRole('tree', { name: 'Discussion tree' })
+      await toTree(page, width)
       await expect(tree.getByRole('treeitem')).toHaveCount(VISIBLE_CARD_COUNT)
       await expect(tree.getByRole('treeitem', { name: LONG_NODE_TITLE })).toBeAttached()
       await expect(page.getByRole('img', { name: 'Branch connections' })).toBeAttached()
 
-      // Open the branch while nothing is open, so the tree has width at every width (at 390 the
-      // open panel then takes the whole frame).
-      await tree.getByRole('button', { name: 'Open Pricing branch' }).click()
+      // Open the branch while nothing is open; below lg the conversation then replaces the tree
+      // (A12a's region model).
+      await openNode(page, width, 'Pricing branch')
 
-      await expect(tree.getByRole('treeitem', { name: 'Pricing branch' })).toHaveAttribute('aria-selected', 'true')
       const panel = page.getByRole('complementary', { name: 'Conversation' })
       await expect(panel).toBeVisible()
       await expect(panel.getByRole('group', { name: 'Branch provenance' })).toBeVisible()
       await expect(panel.getByRole('button', { name: 'Back to parent', exact: true })).toBeVisible()
       await expect(panel.getByRole('button', { name: 'Branch from this reply', exact: true })).toBeVisible()
-      await expectRecenterControl(page, width)
+      await readInTree(page, width, async () => {
+        await expect(tree.getByRole('treeitem', { name: 'Pricing branch' })).toHaveAttribute('aria-selected', 'true')
+        await expectRecenterControl(page, width)
+      })
 
       await expectNoShellOverflow(page, `workspace (node open: branch) ${width}px`)
 
@@ -762,16 +301,34 @@ test.describe('reflow contract (ADR-0004) — signed-in workspace shell', () => 
 
       // Back to parent opens the root: its own reply's branch action, and no provenance bar.
       await panel.getByRole('button', { name: 'Back to parent', exact: true }).click()
-      await expect(tree.getByRole('treeitem', { name: 'Pricing strategy' })).toHaveAttribute('aria-selected', 'true')
+      await expect(panel.getByRole('heading', { name: 'Pricing strategy' })).toBeVisible()
       // Focus moves into the parent's conversation, not to <body> (A11a review).
       await expect(panel).toBeFocused()
       await expect(panel.getByRole('group', { name: 'Branch provenance' })).toHaveCount(0)
       await expect(panel.getByRole('button', { name: 'Branch from this reply', exact: true })).toBeVisible()
-      await expectRecenterControl(page, width)
+      await readInTree(page, width, async () => {
+        await expect(tree.getByRole('treeitem', { name: 'Pricing strategy' })).toHaveAttribute('aria-selected', 'true')
+        await expectRecenterControl(page, width)
+      })
 
       await expectNoShellOverflow(page, `workspace (node open: root) ${width}px`)
     })
   }
+
+  // A12/3 (spec L7, ticket "tree cards readable without scaling the canvas"): at
+  // the narrowest supported size a card keeps its 15 rem and nothing scales the canvas.
+  test('tree cards keep their width at xs-360 (360 × 800): no scaled canvas', async ({ page }) => {
+    await mockAuthenticated(page, { workspaces: POPULATED, fixtures: TREE_FIXTURES })
+    await page.setViewportSize({ width: 360, height: 800 })
+    await expectViewport(page, { width: 360, height: 800 })
+    await page.goto(PATHS.root)
+    await page.waitForLoadState('networkidle')
+    await toTree(page, 360)
+    await expectRegionModel(page, 'tree', '360 × 800, tree')
+    await expect(page.getByRole('tree', TREE_LOCATOR).getByRole('treeitem')).toHaveCount(VISIBLE_CARD_COUNT)
+    expect(await treeLegibilityOffenders(page), 'tree legibility at 360').toEqual([])
+    await evidenceScreenshot(page, 360, 'a12-tree-legibility')
+  })
 
   // A11a review: "Back to parent" and a confirmed branch both remount the panel, and the
   // control that was used goes with it. Focus moves to the newly opened conversation, so the
@@ -869,19 +426,176 @@ test.describe('reflow contract (ADR-0004) — signed-in workspace shell', () => 
   })
 })
 
+// A12a spec §6–7: every narrow region move puts focus on a defined target. jsdom
+// does not refuse focus inside `inert` and has no focus fixup (review M6), so the
+// ordering against `inert` is proven here: after each move the focused element is
+// the move's target, is not `body` and is under no `[inert]` container.
+test.describe('narrow region moves (A12a) — focus lands on a defined target', () => {
+  test('keyboard at 390: list → tree → conversation → tree → conversation → tree → list, and Close', async ({
+    page,
+  }) => {
+    await mockAuthenticated(page, { workspaces: POPULATED, fixtures: TREE_FIXTURES })
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto(PATHS.root)
+    await page.waitForLoadState('networkidle')
+    const tree = page.getByRole('tree', TREE_LOCATOR)
+    const panel = page.getByRole('complementary', PANEL_LOCATOR)
+    const heading = page.getByRole('heading', { level: 1, name: POPULATED[0].title, exact: true })
+    const branchCard = tree.getByRole('treeitem', { name: 'Pricing branch' })
+    await expect(page.getByRole('heading', LIST_HEADING)).toBeVisible()
+
+    // Choose the workspace: focus goes to the region bar's heading.
+    await page.getByRole('button', POPULATED_ROW).focus()
+    await page.keyboard.press('Enter')
+    await expect(heading).toBeFocused()
+    await expectFocusPlaced(page, 'after choosing the workspace')
+
+    // Tab from the heading reaches the tree's one tab stop; arrows move, Enter opens.
+    const focusedRole = () => page.evaluate(() => document.activeElement?.getAttribute('role') ?? null)
+    for (let presses = 0; presses < 20 && (await focusedRole()) !== 'treeitem'; presses += 1) {
+      await page.keyboard.press('Tab')
+    }
+    await expect(tree.getByRole('treeitem', { name: 'Pricing strategy' })).toBeFocused()
+    await page.keyboard.press('ArrowDown')
+    await expect(branchCard).toBeFocused()
+    await page.keyboard.press('Enter')
+    await assertConversationRegion(page)
+    await expect(panel).toBeFocused()
+    await expectFocusPlaced(page, 'after opening from the tree')
+
+    // ‹ Tree: the open node's card.
+    await page.getByRole('button', BAR_TO_TREE).focus()
+    await page.keyboard.press('Enter')
+    await expect(branchCard).toBeFocused()
+    await expect(branchCard).toHaveAttribute('aria-selected', 'true')
+    await expect(branchCard).toBeInViewport()
+    await expectFocusPlaced(page, 'after ‹ Tree')
+
+    // Conversation › for the node already open: back into the panel (review M2).
+    await page.getByRole('button', BAR_TO_CONVERSATION).focus()
+    await page.keyboard.press('Enter')
+    await assertConversationRegion(page)
+    await expect(panel).toBeFocused()
+    await expectFocusPlaced(page, 'after Conversation ›')
+
+    // ‹ Tree, then ‹ Workspaces: the active row.
+    await page.getByRole('button', BAR_TO_TREE).focus()
+    await page.keyboard.press('Enter')
+    await expect(branchCard).toBeFocused()
+    await page.getByRole('button', BAR_TO_WORKSPACES).focus()
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('button', POPULATED_ROW)).toBeFocused()
+    await expect(page.getByRole('button', POPULATED_ROW)).toHaveAttribute('aria-current', 'true')
+    await expectFocusPlaced(page, 'after ‹ Workspaces')
+
+    // Back to the conversation through the tree, then the header's Close: the tree's tab stop.
+    await page.keyboard.press('Enter')
+    await expect(heading).toBeFocused()
+    await page.getByRole('button', BAR_TO_CONVERSATION).focus()
+    await page.keyboard.press('Enter')
+    await expect(panel).toBeFocused()
+    await panel.getByRole('button', { name: 'Close conversation' }).focus()
+    await page.keyboard.press('Enter')
+    await assertTreeVisible(page)
+    await expect(branchCard).toBeFocused()
+    await expect(branchCard).toHaveAttribute('aria-selected', 'false')
+    await expectFocusPlaced(page, 'after Close')
+  })
+
+  test('a resize below lg that hides the focused row moves focus to the tree’s heading', async ({ page }) => {
+    await mockAuthenticated(page, { workspaces: POPULATED, fixtures: TREE_FIXTURES })
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto(PATHS.root)
+    await page.waitForLoadState('networkidle')
+    const row = page.getByRole('button', POPULATED_ROW)
+    await row.focus()
+    await page.keyboard.press('Enter')
+    await expect(row).toBeFocused()
+
+    await page.setViewportSize({ width: 390, height: 844 })
+
+    // The narrow composition has rendered (the bar is there), and the stored region is the tree.
+    await expect(page.getByRole('button', BAR_TO_WORKSPACES)).toBeVisible()
+    await expect(page.getByRole('heading', { level: 1, name: POPULATED[0].title, exact: true })).toBeFocused()
+    await expectFocusPlaced(page, 'after the resize')
+  })
+})
+
 // A11c: the merge generation states (A11b spec, S5–S7) measured at every width
 // and at 200%, as the shell above is. Each state is asserted on screen first —
 // the control, its ARIA state and the visible line — so a fixture that stopped
 // matching cannot pass as a measurement of the plain open branch.
+// A12a/5 (plan commit 9): the reflow contract per region. Below `lg` each region is
+// measured on its own — the list, the tree with nothing open, the conversation, the
+// tree with a node open, and the list again over a mounted (hidden) conversation —
+// reached through the region bar, with every bar control and Recenter at least
+// 24 × 24 (A-T3e). The containers table is asserted in each state.
+test.describe('reflow contract (ADR-0004) — every narrow region (A12a)', () => {
+  for (const { name, width, height } of MEASURED_SIZES.filter(({ width }) => isNarrow(width))) {
+    test(`workspaces → tree → conversation → tree → workspaces at ${name} (${width}px)`, async ({ page }) => {
+      await mockAuthenticated(page, { workspaces: POPULATED, fixtures: TREE_FIXTURES })
+      await page.setViewportSize({ width, height })
+      await expectViewport(page, { width, height })
+      await page.goto(PATHS.root)
+      await page.waitForLoadState('networkidle')
+      const tree = page.getByRole('tree', TREE_LOCATOR)
+      const toWorkspaces = page.getByRole('button', BAR_TO_WORKSPACES)
+      const toConversationBar = page.getByRole('button', BAR_TO_CONVERSATION)
+
+      // The list landing.
+      await expect(page.getByRole('heading', LIST_HEADING)).toBeVisible()
+      await expectRegionModel(page, 'workspaces', `${width}px, list landing`)
+      await expectNoShellOverflow(page, `workspaces region ${width}px`)
+      await evidenceScreenshot(page, width, 'a12a-region-workspaces')
+
+      // The tree, with nothing open: only the way back to the list in the bar.
+      await page.getByRole('button', POPULATED_ROW).click()
+      await expect(tree.getByRole('treeitem')).toHaveCount(VISIBLE_CARD_COUNT)
+      await expectRegionModel(page, 'tree', `${width}px, tree`)
+      await expect(toConversationBar).toHaveCount(0)
+      await expectTargetSize(toWorkspaces, `‹ Workspaces at ${width}px`)
+      await expectNoShellOverflow(page, `tree region ${width}px`)
+      await evidenceScreenshot(page, width, 'a12a-region-tree')
+
+      // The conversation, opened from its card.
+      await tree.getByRole('button', { name: 'Open Pricing branch', exact: true }).click()
+      await expect(page.getByRole('complementary', PANEL_LOCATOR).getByRole('group', { name: 'Branch provenance' })).toBeVisible()
+      await expectRegionModel(page, 'conversation', `${width}px, conversation`)
+      await expectTargetSize(page.getByRole('button', BAR_TO_TREE), `‹ Tree at ${width}px`)
+      await expectNoShellOverflow(page, `conversation region ${width}px`)
+      await evidenceScreenshot(page, width, 'a12a-region-conversation')
+
+      // Back to the tree with the node open: both bar controls, and Recenter.
+      await page.getByRole('button', BAR_TO_TREE).click()
+      await expect(tree.getByRole('treeitem', { name: 'Pricing branch' })).toHaveAttribute('aria-selected', 'true')
+      await expectRegionModel(page, 'tree', `${width}px, tree with a node open`)
+      await expectTargetSize(toWorkspaces, `‹ Workspaces at ${width}px, node open`)
+      await expectTargetSize(toConversationBar, `Conversation › at ${width}px`)
+      await expectTargetSize(page.getByRole('button', { name: 'Recenter on open node' }), `Recenter at ${width}px`)
+      await expectNoShellOverflow(page, `tree region (node open) ${width}px`)
+      await evidenceScreenshot(page, width, 'a12a-region-tree-node-open')
+
+      // Forward through the bar, then out to the list over the mounted conversation.
+      await toConversationBar.click()
+      await expectRegionModel(page, 'conversation', `${width}px, conversation through the bar`)
+      await page.getByRole('button', BAR_TO_TREE).click()
+      await toWorkspaces.click()
+      await expect(page.getByRole('heading', LIST_HEADING)).toBeVisible()
+      await expectRegionModel(page, 'workspaces', `${width}px, list over an open node`)
+      await expectNoShellOverflow(page, `workspaces region (node open) ${width}px`)
+    })
+  }
+})
+
 test.describe('reflow contract (ADR-0004) — merge generation states (A11c)', () => {
-  for (const { name, width } of ALL_WIDTHS) {
+  for (const { name, width, height } of MEASURED_SIZES) {
     test(`merge available (S5) at ${name} (${width}px)`, async ({ page }) => {
-      const { panel, branchCard } = await openMergeableBranch(page, width)
+      const { panel, branchCard } = await openMergeableBranch(page, width, undefined, height)
       const merge = panel.getByRole('button', MERGE_BUTTON)
       await expect(merge).toBeVisible()
       await expect(merge).not.toHaveAttribute('aria-disabled')
       await expect(merge).toHaveText('Merge')
-      await expect(branchCard).toHaveAccessibleDescription(/Exploring/)
+      await readInTree(page, width, () => expect(branchCard).toHaveAccessibleDescription(/Exploring/))
       await expectTargetSize(merge, `Merge at ${width}px`)
 
       await expectNoShellOverflow(page, `merge available (S5) ${width}px`)
@@ -889,7 +603,7 @@ test.describe('reflow contract (ADR-0004) — merge generation states (A11c)', (
     })
 
     test(`merge generating (S6, held), then ready and cancelling (S13) at ${name} (${width}px)`, async ({ page }) => {
-      const { merge: backend, panel, branchCard } = await openMergeableBranch(page, width)
+      const { merge: backend, panel, branchCard } = await openMergeableBranch(page, width, undefined, height)
       const release = backend.hold('initiateNodeMerge')
       const merge = panel.getByRole('button', MERGE_BUTTON)
       await merge.click()
@@ -901,7 +615,7 @@ test.describe('reflow contract (ADR-0004) — merge generation states (A11c)', (
       await expect(merge).toHaveText('Generating…')
       await expect(panel.getByText(/^Generating merge proposal \(/)).toBeVisible()
       await expect(panel.getByRole('status', { name: 'Merge updates' })).toHaveText('')
-      await expect(branchCard).toHaveAccessibleDescription(/Exploring/)
+      await readInTree(page, width, () => expect(branchCard).toHaveAccessibleDescription(/Exploring/))
       await expectTargetSize(merge, `busy Merge at ${width}px`)
       await expect.poll(() => backend.calls.initiateNodeMerge).toBe(1)
 
@@ -914,7 +628,7 @@ test.describe('reflow contract (ADR-0004) — merge generation states (A11c)', (
       release()
       await expect(panel.getByRole('group', { name: 'Merge proposal' })).toBeFocused()
       await expect(panel.getByRole('status', { name: 'Merge updates' })).toHaveText('Proposal ready')
-      await expect(branchCard).toHaveAccessibleDescription(/Needs Approval/)
+      await readInTree(page, width, () => expect(branchCard).toHaveAccessibleDescription(/Needs Approval/))
       await expect(merge).toHaveCount(0)
       await expectNoShellOverflow(page, `merge proposal ready (S8) ${width}px`)
       await evidenceScreenshot(page, width, 's8-proposal-ready')
@@ -932,13 +646,13 @@ test.describe('reflow contract (ADR-0004) — merge generation states (A11c)', (
 
       releaseCancel()
       await expect(panel.getByRole('button', MERGE_BUTTON)).toBeFocused()
-      await expect(branchCard).toHaveAccessibleDescription(/Exploring/)
+      await readInTree(page, width, () => expect(branchCard).toHaveAccessibleDescription(/Exploring/))
     })
 
     test(`merge generation failed (S7, error envelope) at ${name} (${width}px)`, async ({ page }) => {
       const backend = createMergeFixtures()
       backend.control.failInitiate = true
-      const { panel, branchCard } = await openMergeableBranch(page, width, backend)
+      const { panel, branchCard } = await openMergeableBranch(page, width, backend, height)
       const merge = panel.getByRole('button', MERGE_BUTTON)
       await merge.click()
 
@@ -951,7 +665,7 @@ test.describe('reflow contract (ADR-0004) — merge generation states (A11c)', (
       // Ready to retry, the branch untouched, the composer still there.
       await expect(merge).not.toHaveAttribute('aria-disabled')
       await expect(merge).toHaveText('Merge')
-      await expect(branchCard).toHaveAccessibleDescription(/Exploring/)
+      await readInTree(page, width, () => expect(branchCard).toHaveAccessibleDescription(/Exploring/))
       await expect(panel.getByRole('group', { name: 'Merge proposal' })).toHaveCount(0)
       await expect(panel.getByRole('textbox')).toBeVisible()
       await expectTargetSize(merge, `retry Merge at ${width}px`)
@@ -972,8 +686,7 @@ test.describe('reflow contract (ADR-0004) — merge generation states (A11c)', (
     await page.goto(PATHS.root)
     await page.waitForLoadState('networkidle')
     // The long-title child has no branch event (a seeded node): no branch point to merge into.
-    const longCard = page.getByRole('tree', { name: 'Discussion tree' }).getByRole('treeitem', { name: LONG_NODE_TITLE })
-    await longCard.getByRole('button', { name: /^Open / }).click()
+    await openNode(page, 390, LONG_NODE_TITLE)
     const panel = page.getByRole('complementary', { name: 'Conversation' })
     const merge = panel.getByRole('button', MERGE_BUTTON)
     await expect(merge).toHaveAttribute('aria-disabled', 'true')
@@ -1060,12 +773,12 @@ const ARRIVAL_MARK = 'Just brought back'
 const TALL_CONCLUSION = Array.from({ length: 24 }, (_, i) => `${i + 1}. ${BRANCH_REPLY_PARAGRAPH}`).join(' ')
 
 /** Opens Pricing branch and proposes its merge; returns with the card focused (S8). */
-const proposeMerge = async (page: Page, width: number, merge = createMergeFixtures()) => {
-  const opened = await openMergeableBranch(page, width, merge)
+const proposeMerge = async (page: Page, width: number, merge = createMergeFixtures(), height = 900) => {
+  const opened = await openMergeableBranch(page, width, merge, height)
   await opened.panel.getByRole('button', MERGE_BUTTON).click()
   const card = opened.panel.getByRole('group', PROPOSAL_CARD)
   await expect(card).toBeFocused()
-  await expect(opened.branchCard).toHaveAccessibleDescription(/Needs Approval/)
+  await readInTree(page, width, () => expect(opened.branchCard).toHaveAccessibleDescription(/Needs Approval/))
   return { ...opened, card }
 }
 
@@ -1110,13 +823,14 @@ const arrivalPlacement = (mark: ReturnType<Page['getByText']>) =>
     }
   })
 
-/** S17 at the parent, as a user and assistive technology can observe it. */
+/**
+ * S17 at the parent, as a user and assistive technology can observe it in the
+ * conversation. The tree's half is `expectParentSelectedInTree`, read after this
+ * (A12a: at narrow the tree is another region).
+ */
 const expectArrivedInParent = async (page: Page, width: number) => {
-  const tree = page.getByRole('tree', { name: 'Discussion tree' })
   const panel = page.getByRole('complementary', { name: 'Conversation' })
   // The parent opens and the branch's panel goes.
-  await expect(tree.getByRole('treeitem', { name: 'Pricing strategy' })).toHaveAttribute('aria-selected', 'true')
-  await expect(tree.getByRole('treeitem', { name: 'Pricing branch' })).not.toHaveAttribute('aria-selected', 'true')
   await expect(panel).toHaveCount(1)
   await expect(panel.getByRole('heading', { name: 'Pricing strategy' })).toBeVisible()
   await expect(panel.getByRole('group', PROPOSAL_CARD)).toHaveCount(0)
@@ -1130,8 +844,7 @@ const expectArrivedInParent = async (page: Page, width: number) => {
   await expect(event).toContainText('Merged from: Pricing branch')
   await expect(event).toContainText(PROPOSED_CONCLUSION)
   await expect.poll(() => arrivalPlacement(mark)).toEqual({ scrolls: true, scrolled: true, topInView: true })
-  // The tree reads the child Merged, and the arrival is announced from the tree-level region.
-  await expect(tree.getByRole('treeitem', { name: 'Pricing branch' })).toHaveAccessibleDescription(/Merged/)
+  // The arrival is announced from the tree-level region, which no region hides.
   await expect(page.getByRole('status', { name: 'Workspace updates' })).toHaveText('Brought back into Pricing strategy')
   // Nothing sent, nothing filled in.
   await expect(panel.getByRole('textbox', { name: 'Message' })).toHaveValue('')
@@ -1139,14 +852,23 @@ const expectArrivedInParent = async (page: Page, width: number) => {
   return { panel, mark }
 }
 
+/** S17 in the tree: the parent selected, the branch not, and the branch read Merged. */
+const expectParentSelectedInTree = (page: Page, width: number) =>
+  readInTree(page, width, async () => {
+    const tree = page.getByRole('tree', { name: 'Discussion tree' })
+    await expect(tree.getByRole('treeitem', { name: 'Pricing strategy' })).toHaveAttribute('aria-selected', 'true')
+    await expect(tree.getByRole('treeitem', { name: 'Pricing branch' })).not.toHaveAttribute('aria-selected', 'true')
+    await expect(tree.getByRole('treeitem', { name: 'Pricing branch' })).toHaveAccessibleDescription(/Merged/)
+  })
+
 // A11b: the review states (S8–S12) and the arrival in the parent (S17), measured
 // at every width and at 200% as the generation states above are, plus the
 // keyboard-only loop. Each state is asserted on screen first, so a fixture that
 // stopped matching cannot pass as a measurement of something else.
 test.describe('reflow contract (ADR-0004) — merge review and resume (A11b)', () => {
-  for (const { name, width } of ALL_WIDTHS) {
+  for (const { name, width, height } of MEASURED_SIZES) {
     test(`proposal pending (S8) at ${name} (${width}px)`, async ({ page }) => {
-      const { panel, card } = await proposeMerge(page, width)
+      const { panel, card } = await proposeMerge(page, width, undefined, height)
 
       // Approve leads; Edit and Reject follow; all three act.
       const actions = card.getByRole('button')
@@ -1169,7 +891,7 @@ test.describe('reflow contract (ADR-0004) — merge review and resume (A11b)', (
     })
 
     test(`editing the proposal (S9), empty at ${name} (${width}px)`, async ({ page }) => {
-      const { merge: backend, panel, card } = await proposeMerge(page, width)
+      const { merge: backend, panel, card } = await proposeMerge(page, width, undefined, height)
       const edit = card.getByRole('button', { name: 'Edit', exact: true })
       await edit.click()
 
@@ -1205,7 +927,7 @@ test.describe('reflow contract (ADR-0004) — merge review and resume (A11b)', (
     })
 
     test(`requesting a revision (S10), then the revised proposal at ${name} (${width}px)`, async ({ page }) => {
-      const { merge: backend, panel, card } = await proposeMerge(page, width)
+      const { merge: backend, panel, card } = await proposeMerge(page, width, undefined, height)
       await card.getByRole('button', { name: 'Reject', exact: true }).click()
 
       const field = card.getByRole('textbox', { name: 'What should be changed?' })
@@ -1241,7 +963,7 @@ test.describe('reflow contract (ADR-0004) — merge review and resume (A11b)', (
     })
 
     test(`approving held (S11), then arrived in the parent (S17) at ${name} (${width}px)`, async ({ page }) => {
-      const { merge: backend, panel, card, branchCard } = await proposeMerge(page, width)
+      const { merge: backend, panel, card, branchCard } = await proposeMerge(page, width, undefined, height)
       const release = backend.hold('approveMerge')
       await card.getByRole('button', APPROVE_BUTTON).click()
 
@@ -1255,7 +977,7 @@ test.describe('reflow contract (ADR-0004) — merge review and resume (A11b)', (
       await expectWaiting(card.getByRole('button', { name: 'Reject', exact: true }))
       await expectWaiting(panel.getByRole('button', CANCEL_MERGE_BUTTON))
       await expect(panel.getByText(/^Approving merge \(/)).toBeVisible()
-      await expect(branchCard).toHaveAccessibleDescription(/Needs Approval/)
+      await readInTree(page, width, () => expect(branchCard).toHaveAccessibleDescription(/Needs Approval/))
       await expectTargetSize(approving, `busy Approve at ${width}px`)
       await expect.poll(() => backend.calls.approveMerge).toBe(1)
 
@@ -1264,6 +986,7 @@ test.describe('reflow contract (ADR-0004) — merge review and resume (A11b)', (
 
       release()
       await expectArrivedInParent(page, width)
+      await expectParentSelectedInTree(page, width)
       expect(backend.calls.approveMerge).toBe(1)
       expect(backend.calls.cancelMerge).toBe(0)
 
@@ -1272,7 +995,7 @@ test.describe('reflow contract (ADR-0004) — merge review and resume (A11b)', (
     })
 
     test(`approve failed (S12), then a retry at ${name} (${width}px)`, async ({ page }) => {
-      const { merge: backend, panel, card, branchCard } = await proposeMerge(page, width)
+      const { merge: backend, panel, card, branchCard } = await proposeMerge(page, width, undefined, height)
       backend.control.failApprove = true
       const approve = card.getByRole('button', APPROVE_BUTTON)
       await approve.click()
@@ -1283,8 +1006,10 @@ test.describe('reflow contract (ADR-0004) — merge review and resume (A11b)', (
       await expect(panel.getByRole('status', { name: 'Merge updates' })).toHaveText("Couldn't approve. Try again.")
       await expect(approve).toBeFocused()
       await expect(approve).not.toHaveAttribute('aria-disabled')
-      await expect(branchCard).toHaveAccessibleDescription(/Needs Approval/)
-      await expect(branchCard).toHaveAttribute('aria-selected', 'true')
+      await readInTree(page, width, async () => {
+        await expect(branchCard).toHaveAccessibleDescription(/Needs Approval/)
+        await expect(branchCard).toHaveAttribute('aria-selected', 'true')
+      })
       await expectNoShellOverflow(page, `merge approve failed (S12) ${width}px`)
       await expectInsidePanel(panel, failure, `approve failure line at ${width}px`)
 
@@ -1295,6 +1020,7 @@ test.describe('reflow contract (ADR-0004) — merge review and resume (A11b)', (
       await expect(failure).toHaveCount(0)
       release()
       await expectArrivedInParent(page, width)
+      await expectParentSelectedInTree(page, width)
       expect(backend.calls.approveMerge).toBe(2)
     })
   }
@@ -1357,6 +1083,8 @@ test.describe('reflow contract (ADR-0004) — merge review and resume (A11b)', (
         'Tab after arrival leaves the parent panel',
       ).toBe(true)
       expect(await framesOnBody(), 'frames with focus on <body> during the loop').toBe(0)
+      // The tree's half last, once the keyboard-only path is done (at narrow it leaves the conversation).
+      await expectParentSelectedInTree(page, width)
     })
   }
 
@@ -1647,10 +1375,16 @@ const guideStepTextOf = (page: Page) => guideRegionOf(page).locator('p[tabindex=
 const GUIDE_LIVE_REGION = { name: 'Guide updates', exact: true } as const
 
 /** Signs in on a guided stage with the example's record written, nothing open; returns once the guide shows. */
-const openGuidedExample = async (page: Page, width: number, stage: GuidedStage, { collapsed = false } = {}) => {
+const openGuidedExample = async (
+  page: Page,
+  width: number,
+  stage: GuidedStage,
+  { collapsed = false, height = 900 } = {},
+) => {
   await mockAuthenticated(page, { workspaces: GUIDED_WORKSPACES, fixtures: guidedFixtures(stage), guidance: 'fresh' })
   await page.addInitScript(guidanceRecordInitScript(activeGuidedRecord(collapsed)))
-  await page.setViewportSize({ width, height: 900 })
+  await page.setViewportSize({ width, height })
+  await expectViewport(page, { width, height })
   await page.goto(PATHS.root)
   await page.waitForLoadState('networkidle')
   const guide = guideRegionOf(page)
@@ -1771,6 +1505,9 @@ const measureOffPathThenReturn = async (
 
   await guideRegionOf(page).getByRole('button', { name: GUIDE_ACTION_LABELS[wayBack], exact: true }).click()
   await expect(guideStepTextOf(page)).toBeFocused()
+  // A12a: at narrow the way back lands in the conversation region, the strip still
+  // above it, and the guide keeps the focus its action asked for (A12a spec §7, C12).
+  if (isNarrow(width)) await assertConversationRegion(page)
 }
 
 // A09: the welcome's new hierarchy, the first-run offer and the guide strip
@@ -1877,7 +1614,7 @@ const openBranchWithTurn = async (
   page: Page,
   width: number,
   script: TurnScript,
-  { loadFails = false }: { loadFails?: boolean } = {},
+  { loadFails = false, height = 900 }: { loadFails?: boolean; height?: number } = {},
 ) => {
   const branchMessages = [...BRANCH_MESSAGES]
   let sends = 0
@@ -1920,10 +1657,12 @@ const openBranchWithTurn = async (
     })
   })
   await mockAuthenticated(page, { workspaces: POPULATED, fixtures })
-  await page.setViewportSize({ width, height: 900 })
+  await page.setViewportSize({ width, height })
+  await expectViewport(page, { width, height })
   await page.goto(PATHS.root)
   await page.waitForLoadState('networkidle')
-  await page.getByRole('tree', { name: 'Discussion tree' }).getByRole('button', { name: 'Open Pricing branch' }).click()
+  // Region-aware (A12a): below lg the tree is its own region, reached first.
+  await openNode(page, width, 'Pricing branch')
   const panel = page.getByRole('complementary', { name: 'Conversation' })
   await expect(panel.getByRole('group', { name: 'Branch provenance' })).toBeVisible()
   const composer = panel.getByRole('textbox', { name: 'Message' })
@@ -2042,9 +1781,9 @@ test.describe('reflow contract (ADR-0004) — conversation (A11d)', () => {
     { script: 'stream-lost', state: 'C13 stream lost', shot: 'a11d-c13-stream-lost' },
   ]
   for (const { script, state, shot } of STATE_CASES) {
-    for (const { name, width } of ALL_WIDTHS) {
+    for (const { name, width, height } of MEASURED_SIZES) {
       test(`${state} at ${name} (${width}px)`, async ({ page }) => {
-        const { panel, composer, send } = await openBranchWithTurn(page, width, script)
+        const { panel, composer, send } = await openBranchWithTurn(page, width, script, { height })
         await composer.fill(A11D_QUESTION)
         await composer.press('Enter')
 
@@ -2077,9 +1816,9 @@ test.describe('reflow contract (ADR-0004) — conversation (A11d)', () => {
   // The follow-up menu in the real panel, at every width: inside the message
   // list, no overflow (its chip row scrolls sideways by design), its close and
   // chips at least 24×24, and M1's reason shown with an empty follow-up.
-  for (const { name, width } of ALL_WIDTHS) {
+  for (const { name, width, height } of MEASURED_SIZES) {
     test(`follow-up menu open (M1) at ${name} (${width}px)`, async ({ page }) => {
-      const { panel } = await openMergeableBranch(page, width)
+      const { panel } = await openMergeableBranch(page, width, undefined, height)
       await panel.getByRole('button', { name: 'Branch from this reply', exact: true }).click()
       await expectMenuInList(page, `${width}px`)
       const branch = page.getByRole('button', { name: 'Branch', exact: true })
@@ -2162,6 +1901,20 @@ test.describe('reflow contract (ADR-0004) — conversation (A11d)', () => {
       await page.unrouteAll({ behavior: 'ignoreErrors' })
     }
   })
+
+  // A12/3 (spec M3e): C1, the conversation's load failure, at every supported
+  // size. The combined case above keeps its 390 and 1440 target sizes.
+  for (const { name, width, height } of MEASURED_SIZES) {
+    test(`load failed (C1) at ${name} (${width}px)`, async ({ page }) => {
+      test.setTimeout(60_000)
+      const failed = await openBranchWithTurn(page, width, 'generating', { loadFails: true, height })
+      // The client retries a failed query (with back-off) before it shows the failure.
+      await expect(panelText(failed.panel, /^Failed to load messages:/)).toBeVisible({ timeout: 20_000 })
+      await expectTargetSize(failed.panel.getByRole('button', { name: 'Retry', exact: true }), `load Retry at ${name}`)
+      await expectNoShellOverflow(page, `load failed (C1) ${name} ${width} × ${height}`)
+      await evidenceScreenshot(page, width, 'a12-c1-load-failed')
+    })
+  }
 
   test('contrast: the new captions and notes clear 4.5:1 (WCAG 1.4.3)', async ({ page }) => {
     test.setTimeout(90_000)
@@ -2296,11 +2049,90 @@ test.describe('reflow contract (ADR-0004) — conversation (A11d)', () => {
   })
 })
 
+// R3 (A12a rebased onto A11d): A11d's composer states, refusal and header
+// conclusion inside A12a's narrow regions. Each state holds the region model
+// and survives a move to the tree and back.
+test.describe('A11d conversation inside the narrow regions (A12a)', () => {
+  const NARROW_STATES: Array<{ script: TurnScript; text: string }> = [
+    { script: 'send-failed', text: COMPOSER_COPY.notSent },
+    { script: 'reply-failed', text: COMPOSER_COPY.replyFailed },
+    { script: 'stream-lost', text: COMPOSER_COPY.streamLost },
+  ]
+  for (const { script, text } of NARROW_STATES) {
+    test(`${script} at 390: one region, and the status line survives ‹ Tree and Conversation ›`, async ({ page }) => {
+      const { panel, composer } = await openBranchWithTurn(page, 390, script)
+      await composer.fill(A11D_QUESTION)
+      await composer.press('Enter')
+      await expect(panelText(panel, text)).toBeVisible()
+      await expectRegionModel(page, 'conversation', `390px, ${script}`)
+      await expectNoShellOverflow(page, `${script} 390px`)
+
+      await page.getByRole('button', BAR_TO_TREE).click()
+      await expectRegionModel(page, 'tree', `390px, ${script}, in the tree`)
+      await page.getByRole('button', BAR_TO_CONVERSATION).click()
+      await expectRegionModel(page, 'conversation', `390px, ${script}, back`)
+      await expect(panelText(panel, text), `${script} after the round trip`).toBeVisible()
+      await expectNoShellOverflow(page, `${script} 390px, back`)
+    })
+  }
+
+  test('a refused Send at 390 keeps focus and its alert; the held send survives ‹ Tree and Conversation ›', async ({
+    page,
+  }) => {
+    const { panel, composer, send } = await openBranchWithTurn(page, 390, 'hold')
+    await composer.fill(A11D_QUESTION)
+    await composer.press('Enter')
+    await expect(send).toHaveAttribute('aria-busy', 'true')
+
+    await composer.fill('A second question')
+    await send.focus()
+    await page.keyboard.press('Enter')
+    await expect(send).toBeFocused()
+    await expect(panel.getByRole('alert', { name: 'Conversation alerts' })).toHaveText(COMPOSER_COPY.replyInFlight)
+    await expectRegionModel(page, 'conversation', '390px, refused Send')
+
+    await page.getByRole('button', BAR_TO_TREE).click()
+    await expectRegionModel(page, 'tree', '390px, refused Send, in the tree')
+    await page.getByRole('button', BAR_TO_CONVERSATION).click()
+    await expectRegionModel(page, 'conversation', '390px, refused Send, back')
+    await expect(send, 'the held send after the round trip').toHaveAttribute('aria-busy', 'true')
+    await expect(panelText(panel, /^Sending…/)).toBeVisible()
+    await expect(composer).toHaveValue('A second question')
+  })
+
+  // The header conclusion follows the region's width: hidden in a 390px
+  // region (under 32rem), shown with at least 8rem in a 768px one.
+  for (const { width, shows } of [
+    { width: 390, shows: false },
+    { width: 768, shows: true },
+  ]) {
+    test(`header conclusion in the ${width}px conversation region: ${shows ? 'shown' : 'hidden'}`, async ({ page }) => {
+      const { panel } = await openMergeableBranch(page, width)
+      await expectRegionModel(page, 'conversation', `${width}px, header`)
+      const header = panel.locator('header')
+      const conclusion = header.locator('p[title]')
+      await expect(header.getByRole('button', { name: 'Toggle fullscreen conversation panel' })).toHaveCount(0)
+      if (shows) {
+        await expect(conclusion).toBeVisible()
+        expect((await conclusion.boundingBox())?.width ?? 0, `conclusion width at ${width}px`).toBeGreaterThanOrEqual(128)
+        expect(
+          (await header.getByRole('heading', { level: 2 }).boundingBox())?.width ?? 0,
+          `topic width at ${width}px`,
+        ).toBeGreaterThanOrEqual(120)
+      } else {
+        await expect(conclusion).toBeHidden()
+      }
+      await expectNoShellOverflow(page, `header at ${width}px`)
+    })
+  }
+})
+
 test.describe('reflow contract (ADR-0004) — guided first run (A09)', () => {
-  for (const { name, width } of ALL_WIDTHS) {
+  for (const { name, width, height } of MEASURED_SIZES) {
     test(`welcome (W0) at ${name} (${width}px)`, async ({ page }) => {
       await mockAuthenticated(page, { guidance: 'fresh' })
-      await page.setViewportSize({ width, height: 900 })
+      await page.setViewportSize({ width, height })
+      await expectViewport(page, { width, height })
       await page.goto(PATHS.root)
       await page.waitForLoadState('networkidle')
 
@@ -2327,7 +2159,8 @@ test.describe('reflow contract (ADR-0004) — guided first run (A09)', () => {
 
     test(`first-run offer (G0) at ${name} (${width}px)`, async ({ page }) => {
       await mockAuthenticated(page, { workspaces: POPULATED_INTRO, fixtures: TREE_FIXTURES, guidance: 'fresh' })
-      await page.setViewportSize({ width, height: 900 })
+      await page.setViewportSize({ width, height })
+      await expectViewport(page, { width, height })
       await page.goto(PATHS.root)
       await page.waitForLoadState('networkidle')
 
@@ -2340,6 +2173,8 @@ test.describe('reflow contract (ADR-0004) — guided first run (A09)', () => {
         GUIDE_ACTION_LABELS['not-now'],
       ])
       // The workspace under the offer is the populated intro tree, not the welcome.
+      // At narrow the landing is the list, under the strip; the tree is one tap away.
+      await toTree(page, width, INTRO_ROW)
       await expect(page.getByRole('tree', { name: 'Discussion tree' }).getByRole('treeitem')).toHaveCount(
         VISIBLE_CARD_COUNT,
       )
@@ -2351,13 +2186,15 @@ test.describe('reflow contract (ADR-0004) — guided first run (A09)', () => {
     })
 
     test(`guide off-path (O1), then step 1 Branch at ${name} (${width}px)`, async ({ page }) => {
-      const { tree, panel } = await openGuidedExample(page, width, 1)
+      const { tree, panel } = await openGuidedExample(page, width, 1, { height })
       await measureOffPathThenReturn(page, width, 1, 'open-main-topic', 'o1-off-path')
 
       await expectGuideAtStep(page, 1)
       await expect(guideStepTextOf(page)).toContainText(PRODUCT_LABELS.BRANCH_FROM_REPLY)
       await expect(guideButtons(page)).toHaveText([GUIDE_ACTION_LABELS['hide-guide']])
-      await expect(tree.getByRole('treeitem', { name: GUIDED_ROOT_TITLE })).toHaveAttribute('aria-selected', 'true')
+      await readInTree(page, width, () =>
+        expect(tree.getByRole('treeitem', { name: GUIDED_ROOT_TITLE })).toHaveAttribute('aria-selected', 'true'),
+      )
       await expect(panel.getByRole('heading', { name: GUIDED_ROOT_TITLE })).toBeVisible()
       await expect(
         panel.getByRole('button', { name: PRODUCT_LABELS.BRANCH_FROM_REPLY, exact: true }).last(),
@@ -2369,12 +2206,14 @@ test.describe('reflow contract (ADR-0004) — guided first run (A09)', () => {
     })
 
     test(`guide off-path (O2), then step 2 Explore at ${name} (${width}px)`, async ({ page }) => {
-      const { tree, panel } = await openGuidedExample(page, width, 2)
+      const { tree, panel } = await openGuidedExample(page, width, 2, { height })
       await measureOffPathThenReturn(page, width, 2, 'open-branch', 'o2-off-path')
 
       await expectGuideAtStep(page, 2)
       await expect(guideStepTextOf(page)).toContainText(PRODUCT_LABELS.MERGE)
-      await expect(tree.getByRole('treeitem', { name: GUIDED_BRANCH_TITLE })).toHaveAttribute('aria-selected', 'true')
+      await readInTree(page, width, () =>
+        expect(tree.getByRole('treeitem', { name: GUIDED_BRANCH_TITLE })).toHaveAttribute('aria-selected', 'true'),
+      )
       await expect(panel.getByRole('group', { name: 'Branch provenance' })).toBeVisible()
       await expect(panel.getByRole('button', MERGE_BUTTON)).toBeVisible()
 
@@ -2384,13 +2223,13 @@ test.describe('reflow contract (ADR-0004) — guided first run (A09)', () => {
     })
 
     test(`guide off-path (O2), then step 3 Approve at ${name} (${width}px)`, async ({ page }) => {
-      const { tree, panel } = await openGuidedExample(page, width, 3)
+      const { tree, panel } = await openGuidedExample(page, width, 3, { height })
       await measureOffPathThenReturn(page, width, 3, 'open-branch', 'o2-off-path-approve')
 
       await expectGuideAtStep(page, 3)
       await expect(guideStepTextOf(page)).toContainText(PRODUCT_LABELS.APPROVE)
-      await expect(tree.getByRole('treeitem', { name: GUIDED_BRANCH_TITLE })).toHaveAccessibleDescription(
-        /Needs Approval/,
+      await readInTree(page, width, () =>
+        expect(tree.getByRole('treeitem', { name: GUIDED_BRANCH_TITLE })).toHaveAccessibleDescription(/Needs Approval/),
       )
       await expect(panel.getByRole('group', PROPOSAL_CARD).getByRole('button', APPROVE_BUTTON)).toBeVisible()
 
@@ -2402,7 +2241,7 @@ test.describe('reflow contract (ADR-0004) — guided first run (A09)', () => {
     test(`guide off-path (O3), then the completion card and the Done chip at ${name} (${width}px)`, async ({
       page,
     }) => {
-      const { tree, panel } = await openGuidedExample(page, width, 4)
+      const { tree, panel } = await openGuidedExample(page, width, 4, { height })
       await measureOffPathThenReturn(page, width, 4, 'open-main-topic', 'o3-off-path')
 
       // Completion (step 4 on the main topic), recorded the moment it is reached.
@@ -2413,7 +2252,9 @@ test.describe('reflow contract (ADR-0004) — guided first run (A09)', () => {
         GUIDE_ACTION_LABELS['continue-on-your-own'],
         GUIDE_ACTION_LABELS['start-fresh-example'],
       ])
-      await expect(tree.getByRole('treeitem', { name: GUIDED_BRANCH_TITLE })).toHaveAccessibleDescription(/Merged/)
+      await readInTree(page, width, () =>
+        expect(tree.getByRole('treeitem', { name: GUIDED_BRANCH_TITLE })).toHaveAccessibleDescription(/Merged/),
+      )
       await expect(panel.getByRole('heading', { name: GUIDED_ROOT_TITLE })).toBeVisible()
       await expect.poll(async () => (await readStoredGuidance(page))?.status).toBe('completed')
 
@@ -2435,7 +2276,7 @@ test.describe('reflow contract (ADR-0004) — guided first run (A09)', () => {
     })
 
     test(`guide hidden to the chip at ${name} (${width}px)`, async ({ page }) => {
-      await openGuidedExample(page, width, 2, { collapsed: true })
+      await openGuidedExample(page, width, 2, { collapsed: true, height })
 
       await expect(guideRegionOf(page).getByText(chipText('Explore', 2, false), { exact: true })).toBeVisible()
       await expect(guideButtons(page)).toHaveText([GUIDE_ACTION_LABELS['show-guide'], GUIDE_ACTION_LABELS['end-guide']])
@@ -2686,7 +2527,7 @@ test.describe('reflow harness self-check (ADR-0004) — these must be able to fa
     await page.setViewportSize({ width: 390, height: 900 })
     await page.goto(PATHS.root)
     await page.waitForLoadState('networkidle')
-    await page.getByRole('tree', { name: 'Discussion tree' }).getByRole('button', { name: 'Open Pricing branch' }).click()
+    await openNode(page, 390, 'Pricing branch')
     const bar = page.getByRole('group', { name: 'Branch provenance' })
     await expect(bar).toBeVisible()
     expect(await shellRegionOverflow(page)).toEqual([])
@@ -2734,14 +2575,60 @@ test.describe('reflow harness self-check (ADR-0004) — these must be able to fa
     expect(await shellRegionOverflow(page)).toEqual([])
   })
 
+  // A12a/5: the region model's assertion can fail. A hidden region painted back on
+  // screen, and a region that collapsed to nothing, are both caught.
+  const openThenBackToTree = async (page: Page) => {
+    await mockAuthenticated(page, { workspaces: POPULATED, fixtures: TREE_FIXTURES })
+    await page.setViewportSize({ width: 390, height: 900 })
+    await page.goto(PATHS.root)
+    await page.waitForLoadState('networkidle')
+    await openNode(page, 390, 'Pricing branch')
+    await page.getByRole('button', BAR_TO_TREE).click()
+    await expectRegionModel(page, 'tree', '390px, before the seed')
+  }
+
+  test('a seeded visible hidden region is caught: exactly one region is on screen', async ({ page }) => {
+    await openThenBackToTree(page)
+    await page.locator('[data-region="conversation"]').evaluate((el) => {
+      el.style.visibility = 'visible'
+    })
+
+    expect((await readRegionModel(page, 'tree')).visible, 'the seeded region reads as painted').toEqual([
+      'conversation',
+      'tree',
+    ])
+    await expect(expectRegionModel(page, 'tree', '390px, seeded', 500), 'the region model must fail').rejects.toThrow()
+
+    await page.locator('[data-region="conversation"]').evaluate((el) => {
+      el.style.visibility = ''
+    })
+    await expectRegionModel(page, 'tree', '390px, seed removed')
+  })
+
+  test('a seeded zero-width tree region is caught: the region fills its row', async ({ page }) => {
+    await openThenBackToTree(page)
+    await page.locator('[data-region="tree"]').evaluate((el) => {
+      el.style.flex = 'none'
+      el.style.width = '0'
+    })
+
+    expect((await readRegionModel(page, 'tree')).fills, 'the seeded region reads as not filling').toBe(false)
+    await expect(expectRegionModel(page, 'tree', '390px, seeded', 500), 'the region model must fail').rejects.toThrow()
+
+    await page.locator('[data-region="tree"]').evaluate((el) => {
+      el.style.flex = ''
+      el.style.width = ''
+    })
+    await expectRegionModel(page, 'tree', '390px, seed removed')
+  })
+
   // A11c: the merge cases' overflow check can see a merge caption that does not wrap.
   test('a seeded wide element in the merge reason caption is detected as overflow at 390', async ({ page }) => {
     await mockAuthenticated(page, { workspaces: POPULATED, fixtures: createMergeFixtures().fixtures })
     await page.setViewportSize({ width: 390, height: 900 })
     await page.goto(PATHS.root)
     await page.waitForLoadState('networkidle')
-    const longCard = page.getByRole('tree', { name: 'Discussion tree' }).getByRole('treeitem', { name: LONG_NODE_TITLE })
-    await longCard.getByRole('button', { name: /^Open / }).click()
+    await openNode(page, 390, LONG_NODE_TITLE)
     const caption = page.getByText("This branch has no recorded branch point, so it can't be merged.", { exact: true })
     await expect(caption).toBeVisible()
     expect(await shellRegionOverflow(page)).toEqual([])
@@ -2795,6 +2682,266 @@ test.describe('reflow harness self-check (ADR-0004) — these must be able to fa
     expect(await shellRegionOverflow(page)).toEqual([])
     expect(await guideTextOverflow(page)).toEqual([])
   })
+
+  // A12/3: the legibility check can see a scaled canvas.
+  test('a seeded scale(0.5) on the tree canvas is caught by the legibility check at 360', async ({ page }) => {
+    await mockAuthenticated(page, { workspaces: POPULATED, fixtures: TREE_FIXTURES })
+    await page.setViewportSize({ width: 360, height: 800 })
+    await page.goto(PATHS.root)
+    await page.waitForLoadState('networkidle')
+    await toTree(page, 360)
+    expect(await treeLegibilityOffenders(page)).toEqual([])
+
+    await page.locator('[data-region="tree"]').evaluate((el) => {
+      el.style.transform = 'scale(0.5)'
+    })
+    const found = (await treeLegibilityOffenders(page)).join(' | ')
+    expect(found, 'the legibility check must see the scaled region').toContain('scaled by transform (0.5, 0.5)')
+    expect(found, 'and the narrowed card').toMatch(/a card is \d+px wide, under 15rem/)
+  })
+
+  // A12/2: the overlay, reachability and region-row assertions can fail. Each
+  // seeded violation runs at 360 × 800 and at 200% zoom's real 720 × 450, and
+  // each asserts the error names its offender, so a failure for another reason
+  // cannot pass.
+  for (const size of [
+    { width: 360, height: 800 },
+    { width: 720, height: 450 },
+  ]) {
+    const at = `${size.width} × ${size.height}`
+
+    /** Signs in on the populated tree at `size`; at narrow the landing is the workspace list. */
+    const signInAt = async (page: Page) => {
+      await mockAuthenticated(page, { workspaces: POPULATED, fixtures: TREE_FIXTURES })
+      await page.setViewportSize(size)
+      await page.goto(PATHS.root)
+      await page.waitForLoadState('networkidle')
+    }
+
+    /** The scan's error text, or '' when it passes. */
+    const scanError = (page: Page, region: string, label: string, opts?: { treeCanvas?: boolean }) =>
+      expectReachableTargets(page, page.locator(region), label, opts).then(
+        () => '',
+        (error: Error) => error.message,
+      )
+
+    /**
+     * A point in `region`'s visible box at least `clear` px from every control,
+     * for a seeded target that must meet nothing else.
+     */
+    const freeSpot = (page: Page, region: string, clear: number) =>
+      page.locator(region).evaluate((root, clear) => {
+        const view = root.getBoundingClientRect()
+        // The scan's own target set (TARGET_SELECTOR in support/reflow.ts), not every [role]: a
+        // landmark or the tree itself covers the region and would leave no room anywhere.
+        const targets = [
+          ...root.ownerDocument.querySelectorAll(
+            'button, a[href], [role="button"], [role="link"], [role="menuitem"], [role="tab"], [role="treeitem"], [role="switch"], [role="checkbox"], input, textarea, select',
+          ),
+        ]
+          .map((el) => el.getBoundingClientRect())
+          .filter((box) => box.width > 0 && box.height > 0)
+        const gap = (x: number, y: number, box: DOMRect) =>
+          Math.hypot(Math.max(box.left - x, 0, x - box.right), Math.max(box.top - y, 0, y - box.bottom))
+        const bottom = Math.min(view.bottom, document.documentElement.clientHeight) - clear
+        const right = Math.min(view.right, document.documentElement.clientWidth) - clear
+        for (let y = view.top + clear; y <= bottom; y += 8) {
+          for (let x = view.left + clear; x <= right; x += 8) {
+            if (targets.every((box) => gap(x, y, box) >= clear)) return { x: Math.round(x), y: Math.round(y) }
+          }
+        }
+        throw new Error('no free spot in the region for the seeded target')
+      }, clear)
+
+    for (const { axis, translate, side } of [
+      { axis: 'horizontal', translate: '100vw 0', side: 'right' },
+      { axis: 'vertical', translate: '0 100vh', side: 'bottom' },
+    ]) {
+      test(`a seeded open sidebar overlay pushed off screen (${axis}) is caught at ${at}`, async ({ page }) => {
+        await signInAt(page)
+        await page.getByRole('button', { name: 'E2E reviewer, account menu' }).click()
+        const menu = page.getByRole('menu')
+        await expect(menu).toBeVisible()
+        await expectOverlayInViewport(menu, `account menu at ${at}`)
+
+        await menu.evaluate((el, value) => {
+          el.style.translate = value
+        }, translate)
+        await expect(
+          expectOverlayInViewport(menu, `seeded account menu at ${at}`, undefined, { timeout: 500 }),
+          'the overlay check must fail',
+        ).rejects.toThrow(new RegExp(`past the viewport's ${side} edge by \\d+px`))
+
+        await menu.evaluate((el) => {
+          el.style.translate = ''
+        })
+        await expectOverlayInViewport(menu, `account menu at ${at}, seed removed`)
+      })
+    }
+
+    test(`a seeded tree-card menu past the tree region's edge is caught only against the region at ${at}`, async ({
+      page,
+    }) => {
+      await signInAt(page)
+      await toTree(page, size.width)
+      // A region narrower than the viewport, as a docked panel leaves it at lg, and a
+      // menu-shaped box in the canvas running past its right edge but not the viewport's.
+      await page.getByRole('tree', TREE_LOCATOR).evaluate((tree) => {
+        let scroller = tree.parentElement
+        while (scroller && !['auto', 'scroll'].includes(getComputedStyle(scroller).overflowX)) {
+          scroller = scroller.parentElement
+        }
+        if (!scroller) throw new Error('the tree has no canvas scroller')
+        scroller.dataset.e2e = 'canvas-scroller'
+        scroller.style.flex = 'none'
+        scroller.style.width = '50%'
+        scroller.style.position = 'relative'
+        const box = document.createElement('div')
+        box.id = '__seeded_tree_menu'
+        box.setAttribute('role', 'menu')
+        Object.assign(box.style, {
+          position: 'absolute',
+          top: '8px',
+          left: `${scroller.clientWidth - 40}px`,
+          width: '8rem',
+          height: '5rem',
+          background: 'white',
+        })
+        scroller.appendChild(box)
+      })
+      const seeded = page.locator('#__seeded_tree_menu')
+      const canvas = page.locator('[data-e2e="canvas-scroller"]')
+
+      // Inside the viewport: the viewport alone passes it.
+      await expectOverlayInViewport(seeded, `seeded tree menu at ${at}, viewport only`)
+      await expect(
+        expectOverlayInViewport(seeded, `seeded tree menu at ${at}`, canvas, { timeout: 500 }),
+        'the region check must fail',
+      ).rejects.toThrow(/past the region's right edge by \d+px/)
+    })
+
+    test(`a seeded 20 × 20 control next to another is caught; one spaced 24 px apart is not, at ${at}`, async ({
+      page,
+    }) => {
+      await signInAt(page)
+      await toTree(page, size.width)
+      const region = '[data-region="tree"]'
+      const spot = await freeSpot(page, region, 40)
+      const seed = (withNeighbour: boolean) =>
+        page.locator(region).evaluate(
+          (root, { spot, withNeighbour }) => {
+            document.getElementById('__seeded_targets')?.remove()
+            const wrap = document.createElement('div')
+            wrap.id = '__seeded_targets'
+            Object.assign(wrap.style, { position: 'fixed', left: `${spot.x - 10}px`, top: `${spot.y - 10}px`, zIndex: '2147483647' })
+            const button = (name: string, px: number, left: number) => {
+              const el = document.createElement('button')
+              el.setAttribute('aria-label', name)
+              Object.assign(el.style, {
+                position: 'absolute',
+                left: `${left}px`,
+                top: '0',
+                width: `${px}px`,
+                height: `${px}px`,
+                padding: '0',
+                border: '0',
+                background: 'black',
+              })
+              wrap.appendChild(el)
+            }
+            button('Seeded small', 20, 0)
+            if (withNeighbour) button('Seeded neighbour', 32, 21)
+            root.appendChild(wrap)
+          },
+          { spot, withNeighbour },
+        )
+
+      await seed(true)
+      expect(
+        await scanError(page, region, `seeded 20px control beside another at ${at}`, { treeCanvas: true }),
+        'the target scan must name the crowded 20px control',
+      ).toMatch(/"Seeded small": [^\n]*under 24 × 24 \(20 × 20\)/)
+
+      await seed(false)
+      expect(
+        await scanError(page, region, `seeded spaced 20px control at ${at}`, { treeCanvas: true }),
+        'WCAG 2.5.8 spacing exception: a lone 20px control with 24 px of room is not an offender',
+      ).not.toContain('Seeded small')
+    })
+
+    test(`a seeded element painted over Send is caught by the hit test at ${at}`, async ({ page }) => {
+      await signInAt(page)
+      await openNode(page, size.width, 'Pricing branch')
+      const send = page.getByRole('complementary', PANEL_LOCATOR).getByRole('button', { name: 'Send', exact: true })
+      await expect(send).toBeVisible()
+      await send.evaluate((el) => {
+        const box = el.getBoundingClientRect()
+        const cover = document.createElement('div')
+        cover.id = '__seeded_cover'
+        Object.assign(cover.style, {
+          position: 'fixed',
+          left: `${box.left - 4}px`,
+          top: `${box.top - 4}px`,
+          width: `${box.width + 8}px`,
+          height: `${box.height + 8}px`,
+          zIndex: '2147483647',
+          background: 'white',
+        })
+        document.body.appendChild(cover)
+      })
+      expect(
+        await scanError(page, '[data-region="conversation"]', `seeded cover over Send at ${at}`),
+        'the target scan must name the covered Send',
+      ).toMatch(/"Send": [^\n]*covered/)
+    })
+
+    test(`a seeded control clipped by an overflow-hidden box is caught as not in the viewport at ${at}`, async ({
+      page,
+    }) => {
+      await signInAt(page)
+      await openNode(page, size.width, 'Pricing branch')
+      const region = '[data-region="conversation"]'
+      const spot = await freeSpot(page, region, 8)
+      await page.locator(region).evaluate((root, spot) => {
+        const clip = document.createElement('div')
+        clip.id = '__seeded_clip'
+        Object.assign(clip.style, {
+          position: 'fixed',
+          left: `${spot.x}px`,
+          top: `${spot.y}px`,
+          width: '3rem',
+          height: '2.5rem',
+          overflow: 'hidden',
+          zIndex: '2147483647',
+          background: 'white',
+        })
+        const spacer = document.createElement('div')
+        spacer.style.height = '12rem'
+        const button = document.createElement('button')
+        button.setAttribute('aria-label', 'Seeded clipped')
+        Object.assign(button.style, { display: 'block', width: '2.5rem', height: '2.5rem' })
+        clip.append(spacer, button)
+        root.appendChild(clip)
+      }, spot)
+      expect(
+        await scanError(page, region, `seeded clipped control at ${at}`),
+        'the target scan must name the clipped control',
+      ).toMatch(/"Seeded clipped": [^\n]*not wholly in the viewport/)
+    })
+
+    test(`a seeded zero-height active region is caught by the region-row check at ${at}`, async ({ page }) => {
+      await signInAt(page)
+      await toTree(page, size.width)
+      await expectRegionRowHeight(page, `tree region at ${at}`)
+      await page.locator('[data-region="tree"]').evaluate((el) => {
+        Object.assign(el.style, { flex: 'none', height: '0', minHeight: '0' })
+      })
+      await expect(
+        expectRegionRowHeight(page, `seeded tree region at ${at}`, 6, { timeout: 500 }),
+        'the region-row check must fail',
+      ).rejects.toThrow(/region tree shows 0px of a 96px floor/)
+    })
+  }
 })
 
 test.describe('landing content (A07) — the visual loads and every anchor focuses its section', () => {

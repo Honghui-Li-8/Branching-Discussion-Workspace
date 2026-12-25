@@ -10,9 +10,11 @@ import {
   useState,
 } from 'react'
 import type { TreeMessage, TreeNode } from '../types/tree'
+import { useStore } from 'react-redux'
+import type { RootState } from '../store'
 import { useAppSelector } from '../store/hooks'
 import { selectAuthUser } from '../store/slices/authSlice'
-import { selectActiveWorkspace } from '../store/slices/appShellSlice'
+import { selectActiveWorkspace, selectIsConversationVisible } from '../store/slices/appShellSlice'
 import { trpc } from '../trpc'
 import { useNodeConversation } from './discussion-tree/hooks/useNodeConversation'
 import { useBranchConversationView } from './discussion-tree/hooks/useBranchConversationView'
@@ -39,6 +41,8 @@ import { ConversationMessageList } from './conversation/ConversationMessageList'
 import { ConversationPanelHeader } from './conversation/ConversationPanelHeader'
 import { BranchProvenanceBar } from './conversation/BranchProvenanceBar'
 import { useBranchRequest, usePanelFocusRequest } from './discussion-tree/branchRequestContext'
+import { useIsNarrow } from './shell/useRegionVisibility'
+import { useChromeOverflow } from './shell/useChromeOverflow'
 
 const RESIZE_KEY_STEP = 24
 
@@ -121,7 +125,7 @@ const getNodeConclusion = (messages: TreeMessage[] | undefined, loadError: strin
 
 const AUTO_SCROLL_BOTTOM_THRESHOLD_PX = 48
 
-const isNearBottom = (element: HTMLDivElement): boolean =>
+const isNearBottom = (element: HTMLElement): boolean =>
   element.scrollHeight - (element.scrollTop + element.clientHeight) <=
   AUTO_SCROLL_BOTTOM_THRESHOLD_PX
 
@@ -169,6 +173,9 @@ export const NodeConversationPanel = ({
 }: NodeConversationPanelProps) => {
   const authUser = useAppSelector(selectAuthUser)
   const activeWorkspace = useAppSelector(selectActiveWorkspace)
+  // A12a: below `lg` the panel is a region of its own and fills it; the docked
+  // width, the separator and the fullscreen toggle are desktop-only.
+  const isNarrow = useIsNarrow()
   const [conversationModel, setConversationModel] = useState(CHAT_MODELS[0])
   const conversation = useNodeConversation({
     nodeId: node.id,
@@ -217,12 +224,18 @@ export const NodeConversationPanel = ({
   // unmounts. An action that settles then refreshes data only: it moves no
   // focus and announces nothing.
   const isMountedRef = useRef(false)
+  const store = useStore<RootState>()
   /**
    * Whether the user is still in this panel, so a settled merge action may
    * move focus, show its outcome or resume into the parent (review M3). The
-   * one "user left" test: today, the panel is still mounted.
+   * one "user left" test: the panel is still mounted and, read at call time,
+   * the conversation is on screen — a narrow user back in the tree has left
+   * it (A12a spec §11, C2).
    */
-  const isUserPresent = useCallback(() => isMountedRef.current, [])
+  const isUserPresent = useCallback(
+    () => isMountedRef.current && selectIsConversationVisible(store.getState()),
+    [store],
+  )
   // The panel is keyed per node (`DiscussionTreeView`), so another node gets a
   // fresh panel: nothing here resets on a node change, and the cleanup below
   // is what stops this panel's timers once it is gone (A11b).
@@ -551,6 +564,10 @@ export const NodeConversationPanel = ({
   // While it holds, nothing re-pins the thread to the bottom; the user's own
   // scroll gesture or send releases it.
   const isArrivalHeldRef = useRef(false)
+  // A12a spec §8 (review M3): true while the panel scrolls as one column. The
+  // thread's scroller is then the panel, not the message list, so the follow,
+  // the "scrolled up" test and the arrival scroll act on the panel.
+  const isColumnScrollingRef = useRef(false)
   const arrivedMessageIdRef = useRef<string | null>(null)
   const currentTimedStageRef = useRef<TurnStage | null>(null)
   const currentStageStartedAtMsRef = useRef<number | null>(null)
@@ -723,29 +740,58 @@ export const NodeConversationPanel = ({
       scrollConversationToBottom()
     }
 
+    const panel = panelRef.current
+    // Each scroller's offset at its last scroll event. Only a move up leaves the
+    // bottom: a scroll event is dispatched a frame after the scroll that queued
+    // it, so content that grew in between (a part, the status line under the
+    // list in one column) reads as a gap the reader never made.
+    const lastScrollTop = new WeakMap<HTMLElement, number>()
     const handleScroll = () => {
+      const threadScroller = isColumnScrollingRef.current ? panel : scrollContainer
+      if (!threadScroller) {
+        return
+      }
+      const previousTop = lastScrollTop.get(threadScroller)
+      lastScrollTop.set(threadScroller, threadScroller.scrollTop)
       if (isArrivalHeldRef.current) {
         return
       }
-      isPinnedToBottomRef.current = isNearBottom(scrollContainer)
+      // No earlier offset to compare: the distance from the bottom decides, as it always did.
+      const movedUp = previousTop === undefined || threadScroller.scrollTop < previousTop
+      isPinnedToBottomRef.current =
+        isNearBottom(threadScroller) || (isPinnedToBottomRef.current && !movedUp)
     }
     // The user's own gesture, which comes before the scroll it causes.
     const releaseArrivalHold = () => {
       isArrivalHeldRef.current = false
     }
-    const panel = panelRef.current
+    // In one scrolling column (A12a, review M3) a gesture anywhere on the panel
+    // scrolls the thread, and the panel's own scrollbar is the panel itself.
+    const releaseOnColumnGesture = (event: Event) => {
+      if (isColumnScrollingRef.current && (event.type !== 'pointerdown' || event.target === panel)) {
+        releaseArrivalHold()
+      }
+    }
 
     scrollContainer.addEventListener('scroll', handleScroll, { passive: true })
     scrollContainer.addEventListener('wheel', releaseArrivalHold, { passive: true })
     scrollContainer.addEventListener('touchstart', releaseArrivalHold, { passive: true })
     scrollContainer.addEventListener('pointerdown', releaseArrivalHold)
     panel?.addEventListener('keydown', releaseArrivalHold)
+    panel?.addEventListener('scroll', handleScroll, { passive: true })
+    panel?.addEventListener('wheel', releaseOnColumnGesture, { passive: true })
+    panel?.addEventListener('touchstart', releaseOnColumnGesture, { passive: true })
+    panel?.addEventListener('pointerdown', releaseOnColumnGesture)
     return () => {
       scrollContainer.removeEventListener('scroll', handleScroll)
       scrollContainer.removeEventListener('wheel', releaseArrivalHold)
       scrollContainer.removeEventListener('touchstart', releaseArrivalHold)
       scrollContainer.removeEventListener('pointerdown', releaseArrivalHold)
       panel?.removeEventListener('keydown', releaseArrivalHold)
+      panel?.removeEventListener('scroll', handleScroll)
+      panel?.removeEventListener('wheel', releaseOnColumnGesture)
+      panel?.removeEventListener('touchstart', releaseOnColumnGesture)
+      panel?.removeEventListener('pointerdown', releaseOnColumnGesture)
     }
   }, [node.id])
 
@@ -1076,32 +1122,75 @@ export const NodeConversationPanel = ({
     }
   }
 
+  // A12a spec §8 (review M5): at narrow, when the fixed chrome leaves the message
+  // list less than its floor, the panel scrolls as one column instead of clipping,
+  // so focusing the composer brings it and Send into view. Every child keeps its
+  // own height (`flex-none`), and the chrome below the list is scroll padding, so
+  // following the latest reply never scrolls the composer away. Above the
+  // threshold nothing changes.
+  const compact = useChromeOverflow(panelRef, conversationScrollRef, isNarrow)
+
+  // Review M3: the switch moves the thread to the other scroller, and the old
+  // one's offset does not carry over (the list's collapses to 0 as it grows to
+  // its content). Re-apply what the reader had: the held arrival (A11b S17), or
+  // the bottom while following. A control the user focused inside the panel
+  // (the composer as the keyboard opens) was already brought into view by
+  // `useChromeOverflow`, and wins.
+  useLayoutEffect(() => {
+    if (isColumnScrollingRef.current === compact.overflows) {
+      return
+    }
+    isColumnScrollingRef.current = compact.overflows
+    const panel = panelRef.current
+    const focused = document.activeElement
+    if (!panel || (focused !== panel && panel.contains(focused))) {
+      return
+    }
+    if (isArrivalHeldRef.current) {
+      conversationScrollRef.current
+        ?.querySelector<HTMLElement>('[data-merge-arrival]')
+        ?.scrollIntoView({ block: 'start', behavior: 'auto' })
+    } else if (isPinnedToBottomRef.current) {
+      scrollConversationToBottom()
+    }
+  }, [compact.overflows])
+
   return (
     <aside
       ref={panelRef}
       tabIndex={-1}
       aria-label="Conversation"
-      className="relative flex h-full min-h-0 shrink-0 flex-col overflow-hidden border-l border-border-default bg-bg-default focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
-      style={{ width: `${width}px` }}
+      data-compact={compact.overflows || undefined}
+      className={`relative flex h-full min-h-0 shrink-0 flex-col bg-bg-default focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus ${compact.overflows ? 'overflow-y-auto *:flex-none' : 'overflow-hidden'} ${isNarrow ? 'w-full' : 'border-l border-border-default'}`}
+      style={
+        isNarrow
+          ? compact.overflows
+            ? { scrollPaddingBottom: `${compact.trailingChrome}px` }
+            : undefined
+          : { width: `${width}px` }
+      }
     >
-      <div
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="Resize conversation panel"
-        aria-valuenow={Math.round(width)}
-        aria-valuemin={Math.round(minWidth)}
-        aria-valuemax={Math.round(maxWidth)}
-        tabIndex={0}
-        className="absolute inset-y-0 left-0 w-2 -translate-x-1 cursor-ew-resize touch-none hover:bg-accent-wash/60 focus-visible:bg-accent-wash focus-visible:outline-none"
-        onPointerDown={handleResizeStart}
-        onKeyDown={handleResizeKeyDown}
-      />
+      {isNarrow ? null : (
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize conversation panel"
+          aria-valuenow={Math.round(width)}
+          aria-valuemin={Math.round(minWidth)}
+          aria-valuemax={Math.round(maxWidth)}
+          tabIndex={0}
+          className="absolute inset-y-0 left-0 w-2 -translate-x-1 cursor-ew-resize touch-none hover:bg-accent-wash/60 focus-visible:bg-accent-wash focus-visible:outline-none"
+          onPointerDown={handleResizeStart}
+          onKeyDown={handleResizeKeyDown}
+        />
+      )}
 
       <ConversationPanelHeader
         topic={node.title}
         conclusion={getNodeConclusion(messages, conversation.messagesLoadError)}
         isFullscreen={isFullscreen}
         onToggleFullScreen={onToggleFullScreen}
+        showFullscreenToggle={!isNarrow}
         onClose={onClose}
         mergeFlow={mergeFlow}
         mergeButtonRef={mergeButtonRef}
