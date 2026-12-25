@@ -1265,8 +1265,12 @@ describe('merge-loop seam (A11c)', () => {
       fireEvent.click(within(card).getByRole('button', { name: APPROVE }))
       await within(card).findByRole('button', { name: 'Approving…', busy: true })
 
-      fireEvent.click(within(panel()).getByRole('button', { name: 'Close conversation' }))
+      const close = within(panel()).getByRole('button', { name: 'Close conversation' })
+      act(() => close.focus())
+      fireEvent.click(close)
       expect(conversationPanels()).toHaveLength(0)
+      // KB-01: the real Close, at wide, hands focus back to the closed branch's card.
+      expect(document.activeElement).toBe(branchCard())
 
       held.resolve()
 
