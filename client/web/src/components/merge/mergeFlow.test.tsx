@@ -21,6 +21,7 @@ import { DiscussionTreeView } from '../DiscussionTreeView'
 import { renderWithProviders } from '../../testing/renderWithProviders'
 import { trpcFetch } from '../../testing/trpcFetch'
 import { seriousViolations } from '../../testing/axe'
+import { PRODUCT_LABELS } from '../guidance/guidanceCopy'
 import { setLayoutMode, showRegion } from '../../store/slices/appShellSlice'
 import {
   APP_BRANCH,
@@ -114,7 +115,9 @@ const mergeElsewhere = (backend: ReturnType<typeof createMergeBackend>) => {
 }
 
 const APPROVE = 'Approve and bring back'
-const CONSEQUENCE = `Approving adds this conclusion to "${ROOT_TITLE}" and makes this branch read-only.`
+/** The merged branch's status line (VP-01): what is blocked and what is not. */
+const MERGED_BANNER = 'This branch has been merged. No new messages here; you can still branch from a reply.'
+const CONSEQUENCE = `Approving adds this conclusion to "${ROOT_TITLE}". This branch then takes no new messages; you can still branch from its replies.`
 
 /** The branch's pending proposal on the fake server, for a test to change behind the client's back. */
 const pendingOnServer = (backend: ReturnType<typeof createMergeBackend>) => {
@@ -325,6 +328,12 @@ describe('merge-loop seam (A11c)', () => {
     expect(await findBranchWithStatus('Merged')).toBe(branchCard())
     expect(within(panel()).queryByRole('button', { name: MERGE })).toBeNull()
     expect(within(panel()).queryByRole('textbox', { name: 'Message' })).toBeNull()
+    // VP-01 (D7, A11b item 8): branching from a merged branch stays allowed,
+    // so the banner names only what is blocked, new messages, and says so.
+    expect(within(panel()).getByText(MERGED_BANNER)).toBeTruthy()
+    expect(within(panel()).queryByText(/read-only/)).toBeNull()
+    expect(within(panel()).getByText(BRANCH_REPLY_TEXT)).toBeTruthy()
+    expect(within(panel()).getByRole('button', { name: 'Branch from this reply' })).toBeTruthy()
     expect(await seriousViolations(container)).toHaveLength(0)
   })
 
@@ -543,7 +552,13 @@ describe('merge-loop seam (A11c)', () => {
       const card = await proposeMerge()
 
       const actions = within(card).getAllByRole('button')
-      expect(actions.map((button) => button.textContent)).toEqual([APPROVE, 'Edit', 'Reject'])
+      expect(actions.map((button) => button.textContent)).toEqual([APPROVE, 'Edit', 'Request revision'])
+      // FA-09: the guide names these controls by the same words the card shows.
+      expect(actions.map((button) => button.textContent)).toEqual([
+        PRODUCT_LABELS.APPROVE,
+        PRODUCT_LABELS.EDIT,
+        PRODUCT_LABELS.REQUEST_REVISION,
+      ])
       for (const button of actions) expect(button.hasAttribute('aria-disabled')).toBe(false)
       expect(within(card).getByRole('button', { name: APPROVE, description: CONSEQUENCE })).toBe(actions[0])
       expect(card.textContent).toContain(CONCLUSION)
@@ -680,11 +695,11 @@ describe('merge-loop seam (A11c)', () => {
       expect(await seriousViolations(container)).toHaveLength(0)
     })
 
-    it('S10: Reject opens a labelled field; Submit waits until it says something; Cancel returns to Reject', async () => {
+    it('S10: Request revision opens a labelled field; Submit waits until it says something; Cancel returns to it', async () => {
       const { container, calls, proposeMerge } = renderLoop(APP_BRANCH)
       const card = await proposeMerge()
 
-      fireEvent.click(cardButton(card, 'Reject'))
+      fireEvent.click(cardButton(card, 'Request revision'))
       const field = within(card).getByRole('textbox', { name: 'What should be changed?' })
       await waitFor(() => expect(document.activeElement).toBe(field))
       expectWaiting(within(card).getByRole('button', { name: 'Submit', description: COPY.emptyRevision }))
@@ -694,14 +709,14 @@ describe('merge-loop seam (A11c)', () => {
       expect(await seriousViolations(container)).toHaveLength(0)
 
       fireEvent.click(cardButton(card, 'Cancel'))
-      await waitFor(() => expect(document.activeElement).toBe(cardButton(card, 'Reject')))
+      await waitFor(() => expect(document.activeElement).toBe(cardButton(card, 'Request revision')))
       expect(callsTo(calls, 'reviseMergeProposal')).toBe(0)
     })
 
     it('S10 -> S8: Enter submits the revision, and the revised proposal takes focus', async () => {
       const { container, calls, proposeMerge } = renderLoop(APP_BRANCH)
       const card = await proposeMerge()
-      fireEvent.click(cardButton(card, 'Reject'))
+      fireEvent.click(cardButton(card, 'Request revision'))
       const field = within(card).getByRole('textbox', { name: 'What should be changed?' })
 
       fireEvent.change(field, { target: { value: 'Mention churn' } })
@@ -730,7 +745,7 @@ describe('merge-loop seam (A11c)', () => {
       expect(document.activeElement).toBe(approve)
       expectWaiting(approving)
       expectWaiting(cardButton(card, 'Edit'))
-      expectWaiting(cardButton(card, 'Reject'))
+      expectWaiting(cardButton(card, 'Request revision'))
       expectWaiting(cancelMerge())
       fireEvent.click(approving)
       fireEvent.click(cardButton(card, 'Edit'))
@@ -776,7 +791,7 @@ describe('merge-loop seam (A11c)', () => {
     it('S12: a failed revision keeps the form and the instruction, and focus is back on Submit', async () => {
       const { container, backend, proposeMerge } = renderLoop(APP_BRANCH)
       const card = await proposeMerge()
-      fireEvent.click(cardButton(card, 'Reject'))
+      fireEvent.click(cardButton(card, 'Request revision'))
       const field = within(card).getByRole<HTMLInputElement>('textbox', { name: 'What should be changed?' })
       fireEvent.change(field, { target: { value: 'Mention churn' } })
       backend.failNext('reviseMergeProposal', 'Network error')
@@ -790,7 +805,7 @@ describe('merge-loop seam (A11c)', () => {
       expect(await seriousViolations(container)).toHaveLength(0)
     })
 
-    it('S13: while a cancel is held, Approve, Edit and Reject wait (A11c review M1)', async () => {
+    it('S13: while a cancel is held, Approve, Edit and Request revision wait (A11c review M1)', async () => {
       const { container, backend, calls, proposeMerge } = renderLoop(APP_BRANCH)
       const card = await proposeMerge()
       const held = backend.hold('cancelMerge')
@@ -798,7 +813,7 @@ describe('merge-loop seam (A11c)', () => {
       fireEvent.click(cancelMerge())
 
       await within(panel()).findByRole('button', { name: CANCEL_MERGE, busy: true })
-      for (const name of [APPROVE, 'Edit', 'Reject']) expectWaiting(cardButton(card, name))
+      for (const name of [APPROVE, 'Edit', 'Request revision']) expectWaiting(cardButton(card, name))
       fireEvent.click(cardButton(card, APPROVE))
       fireEvent.click(cardButton(card, 'Edit'))
       expect(within(card).queryByRole('textbox')).toBeNull()
@@ -856,7 +871,7 @@ describe('merge-loop seam (A11c)', () => {
     it('S16 from revise: merged elsewhere turns the panel read-only, with no resume', async () => {
       const { container, backend, proposeMerge, settled } = renderLoop(APP_BRANCH)
       await proposeMerge()
-      fireEvent.click(cardButton('Reject'))
+      fireEvent.click(cardButton('Request revision'))
       const field = within(panel()).getByRole('textbox', { name: 'What should be changed?' })
       fireEvent.change(field, { target: { value: 'Mention churn' } })
       mergeElsewhere(backend)
@@ -900,7 +915,7 @@ describe('merge-loop seam (A11c)', () => {
 
       const expectContentOnly = () => {
         expect(proposalCard()).toBeNull()
-        for (const name of [APPROVE, 'Edit', 'Reject']) {
+        for (const name of [APPROVE, 'Edit', 'Request revision']) {
           expect(within(panel()).queryByRole('button', { name })).toBeNull()
         }
         expect(within(panel()).getByText('Proposed conclusion')).toBeTruthy()
@@ -958,7 +973,7 @@ describe('merge-loop seam (A11c)', () => {
     it('S15 from revise: a proposal cancelled elsewhere refreshes to none, and focus goes to Merge', async () => {
       const { container, backend, proposeMerge, settled } = renderLoop(APP_BRANCH)
       await proposeMerge()
-      fireEvent.click(cardButton('Reject'))
+      fireEvent.click(cardButton('Request revision'))
       const field = within(panel()).getByRole('textbox', { name: 'What should be changed?' })
       fireEvent.change(field, { target: { value: 'Mention churn' } })
       pendingOnServer(backend).mergeStatus = 'cancelled'
@@ -1000,7 +1015,7 @@ describe('merge-loop seam (A11c)', () => {
       await openBranch()
 
       const card = await findProposalCard()
-      for (const name of [APPROVE, 'Edit', 'Reject']) {
+      for (const name of [APPROVE, 'Edit', 'Request revision']) {
         // Approve's description adds its consequence after the reason (q-a).
         const description = name === APPROVE ? `${COPY.noBranchOrigin} ${CONSEQUENCE}` : COPY.noBranchOrigin
         const action = within(card).getByRole('button', { name, description })
@@ -1265,8 +1280,12 @@ describe('merge-loop seam (A11c)', () => {
       fireEvent.click(within(card).getByRole('button', { name: APPROVE }))
       await within(card).findByRole('button', { name: 'Approving…', busy: true })
 
-      fireEvent.click(within(panel()).getByRole('button', { name: 'Close conversation' }))
+      const close = within(panel()).getByRole('button', { name: 'Close conversation' })
+      act(() => close.focus())
+      fireEvent.click(close)
       expect(conversationPanels()).toHaveLength(0)
+      // KB-01: the real Close, at wide, hands focus back to the closed branch's card.
+      expect(document.activeElement).toBe(branchCard())
 
       held.resolve()
 

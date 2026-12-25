@@ -14,9 +14,9 @@ import { Card, CardGrid, MarkedList } from './CardGrid'
 const WORKS_NOW = [
   'Branch a side conversation from any assistant message.',
   'Keep several branches open at once; each stays attached to where it started.',
-  'Approve and bring back a conclusion, with edit and reject on the way.',
-  'Merged branches stay in the tree as read-only history.',
-  'Sign in with Google; starting examples are available after sign-in.',
+  'Approve and bring back a conclusion, with edits and revision requests on the way.',
+  'Merged branches stay in the tree; they take no new messages, but you can still branch from their replies.',
+  'Sign in with Google; a sample workspace is in your sidebar, and more examples are under New workspace › Start from example.',
 ] as const
 
 const LIMITATIONS = [

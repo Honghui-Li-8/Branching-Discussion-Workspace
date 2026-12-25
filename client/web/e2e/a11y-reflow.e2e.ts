@@ -772,7 +772,7 @@ test.describe('reflow contract (ADR-0004) — merge generation states (A11c)', (
 
 const APPROVE_BUTTON = { name: 'Approve and bring back', exact: true } as const
 const PROPOSAL_CARD = { name: 'Merge proposal', exact: true } as const
-const CONSEQUENCE = 'Approving adds this conclusion to "Pricing strategy" and makes this branch read-only.'
+const CONSEQUENCE = 'Approving adds this conclusion to "Pricing strategy". This branch then takes no new messages; you can still branch from its replies.'
 const ARRIVAL_MARK = 'Just brought back'
 /** An edited conclusion of ~6,000 characters: taller than the parent's message list at every width. */
 const TALL_CONCLUSION = Array.from({ length: 24 }, (_, i) => `${i + 1}. ${BRANCH_REPLY_PARAGRAPH}`).join(' ')
@@ -875,9 +875,9 @@ test.describe('reflow contract (ADR-0004) — merge review and resume (A11b)', (
     test(`proposal pending (S8) at ${name} (${width}px)`, async ({ page }) => {
       const { panel, card } = await proposeMerge(page, width, undefined, height)
 
-      // Approve leads; Edit and Reject follow; all three act.
+      // Approve leads; Edit and Request revision follow; all three act.
       const actions = card.getByRole('button')
-      await expect(actions).toHaveText(['Approve and bring back', 'Edit', 'Reject'])
+      await expect(actions).toHaveText(['Approve and bring back', 'Edit', 'Request revision'])
       for (const action of await actions.all()) {
         await expect(action).not.toHaveAttribute('aria-disabled')
         await expectTargetSize(action, `${await action.textContent()} at ${width}px`)
@@ -933,7 +933,7 @@ test.describe('reflow contract (ADR-0004) — merge review and resume (A11b)', (
 
     test(`requesting a revision (S10), then the revised proposal at ${name} (${width}px)`, async ({ page }) => {
       const { merge: backend, panel, card } = await proposeMerge(page, width, undefined, height)
-      await card.getByRole('button', { name: 'Reject', exact: true }).click()
+      await card.getByRole('button', { name: 'Request revision', exact: true }).click()
 
       const field = card.getByRole('textbox', { name: 'What should be changed?' })
       await expect(field).toBeFocused()
@@ -979,7 +979,7 @@ test.describe('reflow contract (ADR-0004) — merge review and resume (A11b)', (
       await expect(approving).toBeFocused()
       expect(await page.evaluate(() => document.activeElement === document.body), 'focus on <body>').toBe(false)
       await expectWaiting(card.getByRole('button', { name: 'Edit', exact: true }))
-      await expectWaiting(card.getByRole('button', { name: 'Reject', exact: true }))
+      await expectWaiting(card.getByRole('button', { name: 'Request revision', exact: true }))
       await expectWaiting(panel.getByRole('button', CANCEL_MERGE_BUTTON))
       await expect(panel.getByText(/^Approving merge \(/)).toBeVisible()
       await readInTree(page, width, () => expect(branchCard).toHaveAccessibleDescription(/Needs Approval/))

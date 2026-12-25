@@ -67,7 +67,7 @@ export type MergeSendGate = { state: 'allowed' } | { state: 'blocked'; reason: s
 
 /**
  * What the panel allows the pending proposal card's actions (Approve and
- * bring back, Edit, Reject). `busy`: one of them is in flight, and the card
+ * bring back, Edit, Request revision). `busy`: one of them is in flight, and the card
  * knows which. The card combines this with its own mode and fields
  * (`deriveProposalCard`).
  */
@@ -99,8 +99,8 @@ export const MERGE_FLOW_TEXT = {
   cancelFailed: "Couldn't cancel the merge. Try again.",
   alreadyMerged: 'This branch was already merged.',
   sendBlockedGenerating: 'A merge proposal is being generated. Wait for it to finish.',
-  sendBlockedPending: 'A merge proposal is pending. Approve it, edit or reject it, or cancel the merge first.',
-  sendBlockedMerged: 'This node has been merged and is read-only.',
+  sendBlockedPending: 'A merge proposal is pending. Approve it, edit it, request a revision, or cancel the merge first.',
+  sendBlockedMerged: 'This branch has been merged. No new messages here; you can still branch from a reply.',
   proposalChanged: 'This proposal changed. Showing the current state.',
   // A11b: the proposal card (S8–S12). The three start labels are the status line's.
   approving: 'Approving merge',
@@ -280,7 +280,7 @@ export const deriveProposalCard = ({ gate, mode, acting, isDraftEmpty, failure }
 
   if (mode === 'pending') {
     card.approve = send('approve', MERGE_FLOW_TEXT.approvingLabel)
-    // Edit and Reject only open a form; they wait on the same things a request does.
+    // Edit and Request revision (`reject`) only open a form; they wait on the same things a request does.
     card.edit = acting ? HELD : (blocked ?? ENABLED)
     card.reject = acting ? HELD : (blocked ?? ENABLED)
     if (failure === 'approve') card.failure = MERGE_FLOW_TEXT.approveFailed

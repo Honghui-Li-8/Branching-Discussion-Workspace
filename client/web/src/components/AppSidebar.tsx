@@ -83,6 +83,22 @@ export const AppSidebar = () => {
   const isCollapsed = useAppSelector(selectSidebarCollapsed)
   const setIsCollapsed = (val: boolean) => dispatch(setSidebarCollapsed(val))
 
+  // KB-02: the pressed toggle leaves with the state it toggled — Expand unmounts,
+  // Collapse is hidden with the expanded subtree — so focus would fall to `body`.
+  // A press hands focus to its counterpart once the commit has rendered it.
+  const expandButtonRef = useRef<HTMLButtonElement | null>(null)
+  const collapseButtonRef = useRef<HTMLButtonElement | null>(null)
+  const toggleFocusPendingRef = useRef(false)
+  const toggleSidebar = (collapse: boolean) => {
+    toggleFocusPendingRef.current = true
+    setIsCollapsed(collapse)
+  }
+  useLayoutEffect(() => {
+    if (!toggleFocusPendingRef.current) return
+    toggleFocusPendingRef.current = false
+    ;(isCollapsed ? expandButtonRef : collapseButtonRef).current?.focus()
+  }, [isCollapsed])
+
   const [sidebarTab, setSidebarTab] = useState<'workspaces' | 'outline'>('workspaces')
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [renameValue, setRenameValue] = useState('')
@@ -205,7 +221,8 @@ export const AppSidebar = () => {
               variant="ghost"
               size="sm"
               className="px-2"
-              onClick={() => setIsCollapsed(false)}
+              ref={expandButtonRef}
+              onClick={() => toggleSidebar(false)}
               aria-label="Expand sidebar"
               title="Expand sidebar"
             >
@@ -222,7 +239,8 @@ export const AppSidebar = () => {
               variant="ghost"
               size="sm"
               className="hidden px-2 lg:inline-flex"
-              onClick={() => setIsCollapsed(true)}
+              ref={collapseButtonRef}
+              onClick={() => toggleSidebar(true)}
               aria-label="Collapse sidebar"
               title="Collapse sidebar"
             >

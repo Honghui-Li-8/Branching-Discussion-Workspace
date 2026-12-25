@@ -1010,6 +1010,76 @@ describe('discussion tree seam (A11a)', () => {
     })
   })
 
+  describe('Close at wide (KB-01)', () => {
+    const panel = () => screen.getByRole('region', { name: 'Conversation (stub)' })
+    const openFromTree = (title: string) =>
+      fireEvent.click(within(card(title)).getByRole('button', { name: `Open ${title}` }))
+    /** The header's Close: the panel goes, and with it the control that had focus. */
+    const closeFromPanel = (store: { dispatch: (action: ReturnType<typeof setOpenNodeId>) => unknown }) => {
+      act(() => panel().focus())
+      act(() => {
+        store.dispatch(setOpenNodeId(null))
+      })
+      expect(screen.queryByRole('region', { name: 'Conversation (stub)' })).toBeNull()
+    }
+
+    it('focus returns to the closed node’s card, which keeps the tree’s one tab stop', async () => {
+      const { container, store } = renderTree(WIDE)
+      await findCard('Wide child 3')
+      openFromTree('Wide child 3')
+
+      closeFromPanel(store)
+
+      expect(document.activeElement).toBe(card('Wide child 3'))
+      expect(cards().filter((item) => item.tabIndex === 0)).toEqual([card('Wide child 3')])
+      expect(await seriousViolations(container)).toHaveLength(0)
+    })
+
+    it('the card focus returns to is scrolled into view, as every other card focus is', async () => {
+      const { store } = renderTree(WIDE)
+      await findCard('Wide child 3')
+      openFromTree('Wide child 3')
+      const scrollIntoView = Element.prototype.scrollIntoView as jest.Mock
+      // The open's own follow, then the user scrolls the canvas away.
+      await waitFor(() => expect(scrollIntoView).toHaveBeenCalled())
+      scrollIntoView.mockClear()
+
+      closeFromPanel(store)
+
+      await waitFor(() => expect(scrollIntoView.mock.contexts).toEqual([card('Wide child 3')]))
+      expect(document.activeElement).toBe(card('Wide child 3'))
+    })
+
+    it('when the closed node’s card has gone, focus goes to the tree’s tab stop instead', async () => {
+      const { store } = renderTree(WIDE)
+      await findCard('Wide child 1')
+      openFromTree('Wide child 1')
+      // The open node is folded away while its conversation stays open.
+      openOptions('Wide child 1')
+      fireEvent.click(within(optionsMenu('Wide child 1')).getByRole('menuitem', { name: 'Fold' }))
+      await waitFor(() => expect(within(treeRegion()).queryByRole('treeitem', { name: 'Wide child 1' })).toBeNull())
+
+      closeFromPanel(store)
+
+      expect(document.activeElement).toBe(card('Wide root'))
+      expect(card('Wide root').tabIndex).toBe(0)
+    })
+
+    it('focus the user moved elsewhere stays where it is', async () => {
+      const { store } = renderTree(WIDE)
+      await findCard('Wide child 3')
+      openFromTree('Wide child 3')
+      const elsewhere = card('Wide child 5')
+      act(() => elsewhere.focus())
+
+      act(() => {
+        store.dispatch(setOpenNodeId(null))
+      })
+
+      expect(document.activeElement).toBe(elsewhere)
+    })
+  })
+
   describe('keyboard (A11a/5)', () => {
     const tree = () => within(treeRegion()).getByRole('tree', { name: 'Discussion tree' })
     /** The treeitems that sit in the tab sequence; roving focus keeps it to one. */

@@ -236,6 +236,24 @@ describe('signed-in shell layout (A10)', () => {
     expect(await seriousViolations(container)).toHaveLength(0)
   })
 
+  it('collapsed: each toggle hands focus to its counterpart, never to the page (KB-02)', async () => {
+    renderWithProviders(<WorkspaceLayout />, {
+      authStatus: 'authenticated',
+      fetchImpl: trpcFetch({ workspacesList: () => WORKSPACES }),
+    })
+    await within(sidebar()).findByRole('button', { name: rowName(WORKSPACES[0]) })
+
+    const collapse = within(sidebar()).getByRole('button', { name: 'Collapse sidebar' })
+    act(() => collapse.focus())
+    fireEvent.click(collapse)
+    // The pressed control is hidden by `lg:hidden` (CSS jsdom does not apply), so focus must move on.
+    expect(document.activeElement).toBe(within(sidebar()).getByRole('button', { name: 'Expand sidebar' }))
+
+    fireEvent.click(document.activeElement as HTMLElement)
+    expect(within(sidebar()).queryByRole('button', { name: 'Expand sidebar' })).toBeNull()
+    expect(document.activeElement).toBe(within(sidebar()).getByRole('button', { name: 'Collapse sidebar' }))
+  })
+
   it('row actions: a visible menu offers Rename and Delete, and Delete confirms as immediate', async () => {
     const { container } = renderWithProviders(<WorkspaceLayout />, {
       authStatus: 'authenticated',
@@ -246,6 +264,8 @@ describe('signed-in shell layout (A10)', () => {
     fireEvent.keyDown(trigger, { key: 'Enter' })
     const menu = await screen.findByRole('menu')
     expect(within(menu).getByRole('menuitem', { name: /rename/i })).toBeTruthy()
+    // FA-02: no permanently disabled Duplicate — a dead control is hidden, not shown.
+    expect(within(menu).queryByRole('menuitem', { name: /duplicate/i })).toBeNull()
     // A13 stage 2: the open menu itself is scanned (it portals into the body).
     expect(await seriousViolations(container)).toHaveLength(0)
     fireEvent.click(within(menu).getByRole('menuitem', { name: /delete/i }))
@@ -285,6 +305,8 @@ describe('signed-in shell layout (A10)', () => {
     const menu = await screen.findByRole('menu')
     expect(within(menu).getByRole('menuitem', { name: /rename/i })).toBeTruthy()
     expect(within(menu).getByRole('menuitem', { name: /delete/i })).toBeTruthy()
+    // FA-02: the context menu matches the overflow menu — no dead Duplicate.
+    expect(within(menu).queryByRole('menuitem', { name: /duplicate/i })).toBeNull()
     // A13 stage 2 (Surface row 8): scanned while open.
     expect(await seriousViolations(container)).toHaveLength(0)
   })

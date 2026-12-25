@@ -1100,7 +1100,7 @@ export const NodeConversationPanel = ({
             : composerProgressEntry
               ? { message: composerProgressEntry, severity: 'info', isLive: false }
               : isMerged
-                ? { message: 'This branch has been merged. The conversation is read-only.', severity: 'merge', isLive: false }
+                ? { message: 'This branch has been merged. No new messages here; you can still branch from a reply.', severity: 'merge', isLive: false }
                 : null
 
   const statusBarClass: Record<StatusSeverity, string> = {

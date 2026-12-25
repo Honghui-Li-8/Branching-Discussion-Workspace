@@ -169,6 +169,28 @@ const WorkspaceTreeCanvas = ({ activeWorkspace }: WorkspaceTreeCanvasProps) => {
     else releaseHeldTabStop()
   }, [isAwaitingBranchChild])
 
+  // KB-01: Close at wide. The header's Close goes with the panel, and at wide no
+  // region move follows (narrow's coordinator below handles it there), so focus
+  // fell to `body` and the next Tab started over at the skip link. It returns to
+  // the closed node's card — the control that opened it, or the card holding the
+  // tab stop that followed the open (A11a) — and, if that card has gone (folded
+  // away while open), to the tree's tab stop. Only when focus was lost: a user
+  // who moved on keeps their place. Like every other card focus, it asks
+  // auto-follow to bring the card into view: the canvas may have been scrolled.
+  const closedNodeIdRef = useRef(ui.conversationNodeId)
+  const returnFocusAfterClose = useEffectEvent((closedNodeId: string) => {
+    if (isNarrow || !isFocusLost()) return
+    const target = findCard(closedNodeId) ?? findReturnCard()
+    if (!target) return
+    target.focus({ preventScroll: true })
+    if (target.dataset.nodeId) follow.requestScroll(target.dataset.nodeId)
+  })
+  useLayoutEffect(() => {
+    const closedNodeId = closedNodeIdRef.current
+    closedNodeIdRef.current = ui.conversationNodeId
+    if (closedNodeId !== null && ui.conversationNodeId === null) returnFocusAfterClose(closedNodeId)
+  }, [ui.conversationNodeId])
+
   // Narrow focus coordinator (A12a spec §6–7), for the two regions this view holds.
   // - Into the conversation, for any reason — an open from the tree or the Outline,
   //   the bar's Conversation ›, the node that is already open included (review M2) —
