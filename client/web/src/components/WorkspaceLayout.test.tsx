@@ -106,11 +106,19 @@ const rowName = (workspace: { title: string }) => new RegExp(`^${workspace.title
 
 const sidebar = () => screen.getByRole('navigation', { name: 'Workspace navigation' })
 /** The expanded account row is named after the user it shows (WCAG 2.5.3). */
-/** The sidebar's live region: announces failures whichever sidebar state is showing. */
-const announcer = () => sidebar().querySelector('[aria-live="assertive"]')
+/** The sidebar's polite live region: announces rename/delete failures whichever sidebar state is showing (LR-1). */
+const announcer = () => sidebar().querySelector('[aria-live="polite"]')
 /** The visible copy of a sidebar message (the live region repeats it for assistive tech). */
 const footerMessage = (text: RegExp) =>
   within(sidebar()).queryAllByText(text).find((el) => !el.hasAttribute('aria-live'))
+/** The sidebar's live regions whose text matches: an explicit `aria-live`, or a live role. */
+const liveRegionsWith = (text: RegExp) =>
+  Array.from(sidebar().querySelectorAll<HTMLElement>('[aria-live], [role="alert"], [role="status"], [role="log"]')).filter(
+    (region) => text.test(region.textContent ?? ''),
+  )
+/** A region's politeness: its `aria-live`, else its role's implicit value (alert is assertive). */
+const politenessOf = (region: HTMLElement) =>
+  region.getAttribute('aria-live') ?? (region.getAttribute('role') === 'alert' ? 'assertive' : 'polite')
 const accountRow = () => within(sidebar()).getByRole('button', { name: `${TEST_USER.displayName}, account menu` })
 
 /**
@@ -228,6 +236,24 @@ describe('signed-in shell layout (A10)', () => {
     expect(await seriousViolations(container)).toHaveLength(0)
   })
 
+  it('collapsed: each toggle hands focus to its counterpart, never to the page (KB-02)', async () => {
+    renderWithProviders(<WorkspaceLayout />, {
+      authStatus: 'authenticated',
+      fetchImpl: trpcFetch({ workspacesList: () => WORKSPACES }),
+    })
+    await within(sidebar()).findByRole('button', { name: rowName(WORKSPACES[0]) })
+
+    const collapse = within(sidebar()).getByRole('button', { name: 'Collapse sidebar' })
+    act(() => collapse.focus())
+    fireEvent.click(collapse)
+    // The pressed control is hidden by `lg:hidden` (CSS jsdom does not apply), so focus must move on.
+    expect(document.activeElement).toBe(within(sidebar()).getByRole('button', { name: 'Expand sidebar' }))
+
+    fireEvent.click(document.activeElement as HTMLElement)
+    expect(within(sidebar()).queryByRole('button', { name: 'Expand sidebar' })).toBeNull()
+    expect(document.activeElement).toBe(within(sidebar()).getByRole('button', { name: 'Collapse sidebar' }))
+  })
+
   it('row actions: a visible menu offers Rename and Delete, and Delete confirms as immediate', async () => {
     const { container } = renderWithProviders(<WorkspaceLayout />, {
       authStatus: 'authenticated',
@@ -238,6 +264,8 @@ describe('signed-in shell layout (A10)', () => {
     fireEvent.keyDown(trigger, { key: 'Enter' })
     const menu = await screen.findByRole('menu')
     expect(within(menu).getByRole('menuitem', { name: /rename/i })).toBeTruthy()
+    // FA-02: no permanently disabled Duplicate — a dead control is hidden, not shown.
+    expect(within(menu).queryByRole('menuitem', { name: /duplicate/i })).toBeNull()
     // A13 stage 2: the open menu itself is scanned (it portals into the body).
     expect(await seriousViolations(container)).toHaveLength(0)
     fireEvent.click(within(menu).getByRole('menuitem', { name: /delete/i }))
@@ -277,6 +305,8 @@ describe('signed-in shell layout (A10)', () => {
     const menu = await screen.findByRole('menu')
     expect(within(menu).getByRole('menuitem', { name: /rename/i })).toBeTruthy()
     expect(within(menu).getByRole('menuitem', { name: /delete/i })).toBeTruthy()
+    // FA-02: the context menu matches the overflow menu — no dead Duplicate.
+    expect(within(menu).queryByRole('menuitem', { name: /duplicate/i })).toBeNull()
     // A13 stage 2 (Surface row 8): scanned while open.
     expect(await seriousViolations(container)).toHaveLength(0)
   })
@@ -410,6 +440,68 @@ describe('signed-in shell layout (A10)', () => {
     expect(announcer()?.textContent).toBe('')
   })
 
+  // LR-1 (A13 record; review L6): A-T3e §6 keeps assertive for blocking errors.
+  // A failed rename or delete leaves the workspace as it was, and a failed
+  // Outline load leaves the canvas, so each is announced politely.
+  describe('LR-1: non-blocking failures are announced politely (A-T3e §6)', () => {
+    const failingActions = () =>
+      trpcFetch({
+        workspacesList: () => WORKSPACES,
+        workspaceUpdate: () => {
+          throw new Error('Failed to fetch')
+        },
+        workspaceDelete: () => {
+          throw new Error('Failed to fetch')
+        },
+      })
+    const openActions = async () => {
+      fireEvent.keyDown(await within(sidebar()).findByRole('button', { name: `Actions for ${WORKSPACES[0].title}` }), {
+        key: 'Enter',
+      })
+      return screen.findByRole('menu')
+    }
+
+    it('a failed rename', async () => {
+      renderWithProviders(<WorkspaceLayout />, { authStatus: 'authenticated', fetchImpl: failingActions() })
+      fireEvent.click(within(await openActions()).getByRole('menuitem', { name: /rename/i }))
+      const input = await within(sidebar()).findByRole('textbox', { name: 'Workspace name' })
+      fireEvent.change(input, { target: { value: 'Renamed' } })
+      fireEvent.keyDown(input, { key: 'Enter' })
+      fireEvent.blur(input)
+
+      await waitFor(() => expect(liveRegionsWith(/couldn’t rename/i)).not.toHaveLength(0))
+      expect(liveRegionsWith(/couldn’t rename/i).map(politenessOf)).toEqual(['polite'])
+    })
+
+    it('a failed delete', async () => {
+      renderWithProviders(<WorkspaceLayout />, { authStatus: 'authenticated', fetchImpl: failingActions() })
+      fireEvent.click(within(await openActions()).getByRole('menuitem', { name: /delete/i }))
+      fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Delete' }))
+
+      await waitFor(() => expect(liveRegionsWith(/couldn’t delete/i)).not.toHaveLength(0))
+      expect(liveRegionsWith(/couldn’t delete/i).map(politenessOf)).toEqual(['polite'])
+    })
+
+    it('a failed Outline load', async () => {
+      renderWithProviders(<WorkspaceLayout />, {
+        authStatus: 'authenticated',
+        fetchImpl: trpcFetch({
+          workspacesList: () => WORKSPACES,
+          nodesByWorkspace: () => {
+            throw new Error('Connection reset')
+          },
+        }),
+      })
+      await within(sidebar()).findByRole('button', { name: rowName(WORKSPACES[0]) })
+      const outlineTab = within(sidebar()).getByRole('tab', { name: 'Outline' })
+      fireEvent.mouseDown(outlineTab, { button: 0 })
+      fireEvent.click(outlineTab)
+
+      await waitFor(() => expect(liveRegionsWith(/could not load the outline/i)).not.toHaveLength(0))
+      expect(liveRegionsWith(/could not load the outline/i).map(politenessOf)).toEqual(['polite'])
+    })
+  })
+
   it('rename ended from the keyboard returns focus to the renamed row (A12c, R-04)', async () => {
     renderWithProviders(<WorkspaceLayout />, {
       authStatus: 'authenticated',
@@ -505,6 +597,57 @@ describe('signed-in shell layout (A10)', () => {
     await waitFor(() => expect(store.getState().auth.status).toBe('unauthenticated'))
     // The next account signed in on this page must not inherit this one's list.
     expect(queryClient.getQueryCache().getAll().filter((query) => query.state.data !== undefined)).toHaveLength(0)
+  })
+
+  it('logout then sign-in: the list comes back even when the server returns the same one', async () => {
+    const calls: string[] = []
+    const base = trpcFetch({ workspacesList: () => WORKSPACES }, calls)
+    const fetchImpl: typeof fetch = (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (!url.includes('/auth/logout')) return base(input, init)
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({}) } as unknown as Response)
+    }
+    const { store } = renderWithProviders(<WorkspaceLayout />, { authStatus: 'authenticated', fetchImpl })
+    await within(sidebar()).findByRole('button', { name: rowName(WORKSPACES[0]) })
+
+    fireEvent.keyDown(accountRow(), { key: 'Enter' })
+    fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Logout' }))
+    await waitFor(() => expect(store.getState().auth.status).toBe('unauthenticated'))
+    expect(store.getState().appShell.workspaces).toHaveLength(0)
+
+    // Sign back in as the same user, as a successful sign-in dispatches it.
+    const listRequests = () => calls.filter((procedure) => procedure === 'workspacesList').length
+    const listRequestsBefore = listRequests()
+    act(() => {
+      store.dispatch(setAuthState({ status: 'authenticated', user: TEST_USER }))
+    })
+    await waitFor(() => expect(listRequests()).toBeGreaterThan(listRequestsBefore))
+    // A refetch identical to the logged-out cache must still re-sync the shell
+    // (trellis-07p, trellis-swj). The real app routes away while signed out;
+    // here the shell stays mounted and Radix can leave the closed menu's
+    // aria-hidden behind, so this reads the store and text, not roles.
+    await waitFor(() => expect(store.getState().appShell.workspaces.map((w) => w.id)).toEqual(['w1', 'w2']))
+    expect(store.getState().appShell.activeWorkspaceId).toBe('w1')
+    expect(sidebar().textContent).toContain(WORKSPACES[0].title)
+    expect(within(sidebar()).queryByText(/no workspaces yet/i)).toBeNull()
+  })
+
+  it('sign-in twice: a second sign-in landing after the first keeps the list', async () => {
+    const { store } = renderWithProviders(<WorkspaceLayout />, {
+      authStatus: 'unauthenticated',
+      fetchImpl: trpcFetch({ workspacesList: () => WORKSPACES }),
+    })
+    act(() => {
+      store.dispatch(setAuthState({ status: 'authenticated', user: TEST_USER }))
+    })
+    await within(sidebar()).findByRole('button', { name: rowName(WORKSPACES[0]) })
+
+    // An equal user as a new object, as a second sign-in response delivers it.
+    act(() => {
+      store.dispatch(setAuthState({ status: 'authenticated', user: { ...TEST_USER } }))
+    })
+    await within(sidebar()).findByRole('button', { name: rowName(WORKSPACES[0]) })
+    expect(within(sidebar()).queryByText(/no workspaces yet/i)).toBeNull()
   })
 
   it('collapsed: a failed logout is reported in the account menu, which stays open', async () => {

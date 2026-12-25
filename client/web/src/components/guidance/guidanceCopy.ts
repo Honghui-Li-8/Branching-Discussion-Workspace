@@ -17,7 +17,7 @@ export const PRODUCT_LABELS = {
   MERGE: 'Merge',
   APPROVE: 'Approve and bring back',
   EDIT: 'Edit',
-  REJECT: 'Reject',
+  REQUEST_REVISION: 'Request revision',
   ARRIVAL_MARK: 'Just brought back',
   /** The sidebar's create trigger (A10) and the guided item in its menu. */
   NEW_WORKSPACE: 'New workspace',
@@ -71,9 +71,9 @@ export const STEP_COPY: Record<GuideStep, CopyPart[]> = {
     label(PRODUCT_LABELS.APPROVE),
     ' adds it to the main topic. ',
     label(PRODUCT_LABELS.EDIT),
-    ' or ',
-    label(PRODUCT_LABELS.REJECT),
-    ' change it first.',
+    ' changes it first; ',
+    label(PRODUCT_LABELS.REQUEST_REVISION),
+    ' asks for a new one.',
   ],
   4: [
     'Brought back. The conclusion is in the main topic, marked ',

@@ -83,6 +83,22 @@ export const AppSidebar = () => {
   const isCollapsed = useAppSelector(selectSidebarCollapsed)
   const setIsCollapsed = (val: boolean) => dispatch(setSidebarCollapsed(val))
 
+  // KB-02: the pressed toggle leaves with the state it toggled — Expand unmounts,
+  // Collapse is hidden with the expanded subtree — so focus would fall to `body`.
+  // A press hands focus to its counterpart once the commit has rendered it.
+  const expandButtonRef = useRef<HTMLButtonElement | null>(null)
+  const collapseButtonRef = useRef<HTMLButtonElement | null>(null)
+  const toggleFocusPendingRef = useRef(false)
+  const toggleSidebar = (collapse: boolean) => {
+    toggleFocusPendingRef.current = true
+    setIsCollapsed(collapse)
+  }
+  useLayoutEffect(() => {
+    if (!toggleFocusPendingRef.current) return
+    toggleFocusPendingRef.current = false
+    ;(isCollapsed ? expandButtonRef : collapseButtonRef).current?.focus()
+  }, [isCollapsed])
+
   const [sidebarTab, setSidebarTab] = useState<'workspaces' | 'outline'>('workspaces')
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [renameValue, setRenameValue] = useState('')
@@ -188,9 +204,14 @@ export const AppSidebar = () => {
             state. The expanded footer is hidden while collapsed, and an open
             menu hides the page from assistive tech except explicit aria-live
             regions (and a menu cannot own one), so the announcement lives here.
-            The footer and the account menu show the same message visually. */}
+            The footer and the account menu show the same message visually.
+            LR-1 (A-T3e §6): only the sign-out failure is assertive; a failed
+            rename or delete leaves the workspace as it was, so it is polite. */}
         <p aria-live="assertive" className="sr-only">
-          {authError && !isAuthBootstrapPending ? authError : (workspaceActionError ?? '')}
+          {authError && !isAuthBootstrapPending ? authError : ''}
+        </p>
+        <p aria-live="polite" className="sr-only">
+          {authError && !isAuthBootstrapPending ? '' : (workspaceActionError ?? '')}
         </p>
         {/* Collapsed strip — desktop only. Rendered only while collapsed so the
             expand control is the one recovery path and is observable as such. */}
@@ -200,7 +221,8 @@ export const AppSidebar = () => {
               variant="ghost"
               size="sm"
               className="px-2"
-              onClick={() => setIsCollapsed(false)}
+              ref={expandButtonRef}
+              onClick={() => toggleSidebar(false)}
               aria-label="Expand sidebar"
               title="Expand sidebar"
             >
@@ -217,7 +239,8 @@ export const AppSidebar = () => {
               variant="ghost"
               size="sm"
               className="hidden px-2 lg:inline-flex"
-              onClick={() => setIsCollapsed(true)}
+              ref={collapseButtonRef}
+              onClick={() => toggleSidebar(true)}
               aria-label="Collapse sidebar"
               title="Collapse sidebar"
             >

@@ -225,6 +225,15 @@ describe('deriveMergeFlow: the first matching rule wins', () => {
     expect(flow.status).toEqual(silent(T.generating))
   })
 
+  test('a merged node blocks new messages only: branching from a reply stays allowed (VP-01, D7)', () => {
+    expect(T.sendBlockedMerged).toBe('This branch has been merged. No new messages here; you can still branch from a reply.')
+  })
+
+  test('the blocked-send reason names the card actions by their labels (FA-09)', () => {
+    expect(T.sendBlockedPending).toMatch(/request a revision/)
+    expect(T.sendBlockedPending).not.toMatch(/reject/i)
+  })
+
   test('a send names the pending card once it shows, even before generation settles', () => {
     const flow = deriveMergeFlow({ ...IDLE_BRANCH, inFlight: 'initiate', proposal: 'pending' })
     expect(flow.send).toEqual(blocked(T.sendBlockedPending))
@@ -285,7 +294,7 @@ const CARD_MATRIX: Array<[string, Partial<ProposalCardInput>, Partial<ProposalCa
     { submitRevision: disabled(T.emptyRevision), cancelRevision: enabled, validation: T.emptyRevision },
   ],
   [
-    'S11 approving: Approve busy, Edit and Reject wait',
+    'S11 approving: Approve busy, Edit and Request revision wait',
     { acting: 'approve', gate: { state: 'busy' } },
     { approve: busy(T.approvingLabel), edit: waiting, reject: waiting },
   ],
@@ -325,12 +334,12 @@ const CARD_MATRIX: Array<[string, Partial<ProposalCardInput>, Partial<ProposalCa
     { confirmEdit: enabled, discardEdit: enabled, validation: T.emptyConclusion },
   ],
   [
-    'S8b no branch origin: Approve, Edit and Reject disabled with the S2 reason',
+    'S8b no branch origin: Approve, Edit and Request revision disabled with the S2 reason',
     { gate: disabled(T.noBranchOrigin) },
     { approve: disabled(T.noBranchOrigin), edit: disabled(T.noBranchOrigin), reject: disabled(T.noBranchOrigin) },
   ],
   [
-    'S13 cancelling: Approve, Edit and Reject wait (A11c review M1)',
+    'S13 cancelling: Approve, Edit and Request revision wait (A11c review M1)',
     { gate: { state: 'disabled' } },
     { approve: waiting, edit: waiting, reject: waiting },
   ],

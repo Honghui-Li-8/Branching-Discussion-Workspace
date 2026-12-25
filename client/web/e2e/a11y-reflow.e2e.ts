@@ -772,7 +772,7 @@ test.describe('reflow contract (ADR-0004) — merge generation states (A11c)', (
 
 const APPROVE_BUTTON = { name: 'Approve and bring back', exact: true } as const
 const PROPOSAL_CARD = { name: 'Merge proposal', exact: true } as const
-const CONSEQUENCE = 'Approving adds this conclusion to "Pricing strategy" and makes this branch read-only.'
+const CONSEQUENCE = 'Approving adds this conclusion to "Pricing strategy". This branch then takes no new messages; you can still branch from its replies.'
 const ARRIVAL_MARK = 'Just brought back'
 /** An edited conclusion of ~6,000 characters: taller than the parent's message list at every width. */
 const TALL_CONCLUSION = Array.from({ length: 24 }, (_, i) => `${i + 1}. ${BRANCH_REPLY_PARAGRAPH}`).join(' ')
@@ -875,9 +875,9 @@ test.describe('reflow contract (ADR-0004) — merge review and resume (A11b)', (
     test(`proposal pending (S8) at ${name} (${width}px)`, async ({ page }) => {
       const { panel, card } = await proposeMerge(page, width, undefined, height)
 
-      // Approve leads; Edit and Reject follow; all three act.
+      // Approve leads; Edit and Request revision follow; all three act.
       const actions = card.getByRole('button')
-      await expect(actions).toHaveText(['Approve and bring back', 'Edit', 'Reject'])
+      await expect(actions).toHaveText(['Approve and bring back', 'Edit', 'Request revision'])
       for (const action of await actions.all()) {
         await expect(action).not.toHaveAttribute('aria-disabled')
         await expectTargetSize(action, `${await action.textContent()} at ${width}px`)
@@ -933,7 +933,7 @@ test.describe('reflow contract (ADR-0004) — merge review and resume (A11b)', (
 
     test(`requesting a revision (S10), then the revised proposal at ${name} (${width}px)`, async ({ page }) => {
       const { merge: backend, panel, card } = await proposeMerge(page, width, undefined, height)
-      await card.getByRole('button', { name: 'Reject', exact: true }).click()
+      await card.getByRole('button', { name: 'Request revision', exact: true }).click()
 
       const field = card.getByRole('textbox', { name: 'What should be changed?' })
       await expect(field).toBeFocused()
@@ -979,7 +979,7 @@ test.describe('reflow contract (ADR-0004) — merge review and resume (A11b)', (
       await expect(approving).toBeFocused()
       expect(await page.evaluate(() => document.activeElement === document.body), 'focus on <body>').toBe(false)
       await expectWaiting(card.getByRole('button', { name: 'Edit', exact: true }))
-      await expectWaiting(card.getByRole('button', { name: 'Reject', exact: true }))
+      await expectWaiting(card.getByRole('button', { name: 'Request revision', exact: true }))
       await expectWaiting(panel.getByRole('button', CANCEL_MERGE_BUTTON))
       await expect(panel.getByText(/^Approving merge \(/)).toBeVisible()
       await readInTree(page, width, () => expect(branchCard).toHaveAccessibleDescription(/Needs Approval/))
@@ -1703,9 +1703,13 @@ const panelText = (panel: ReturnType<Page['getByRole']>, text: string | RegExp) 
  * first opaque background behind it, translucent layers composited, element
  * opacity applied. ADR-0004 leaves contrast to the browser (jsdom has no
  * computed colour); this is where A11d's new captions are checked.
+ *
+ * `overBackgroundImages` (CR-1): also measures against each colour stop of a
+ * `background-image` behind the text (the canvas's line grid), and returns the
+ * lowest ratio — a 1 px line can cross a glyph wherever the text lands.
  */
-const contrastOf = (locator: ReturnType<Page['getByRole']>) =>
-  locator.evaluate((element) => {
+const contrastOf = (locator: ReturnType<Page['getByRole']>, { overBackgroundImages = false } = {}) =>
+  locator.evaluate((element, overImages) => {
     type Rgba = { r: number; g: number; b: number; a: number }
     const parse = (value: string): Rgba => {
       const rgb = value.match(/^rgba?\(([^)]+)\)$/)
@@ -1726,19 +1730,31 @@ const contrastOf = (locator: ReturnType<Page['getByRole']>) =>
       b: top.b * top.a + under.b * (1 - top.a),
       a: 1,
     })
-    const layers: Rgba[] = []
+    // Nearest first; each node's background colour, and (opt-in) its background-image's colour stops.
+    const nodes: Array<{ bg: Rgba; images: Rgba[] }> = []
     let opacity = 1
     for (let node: Element | null = element; node; node = node.parentElement) {
       const style = getComputedStyle(node)
       opacity *= Number(style.opacity)
       const bg = parse(style.backgroundColor)
-      if (bg.a > 0) layers.push(bg)
+      const stops = overImages ? (style.backgroundImage.match(/rgba?\([^)]+\)|color\(srgb [^)]+\)/g) ?? []) : []
+      nodes.push({ bg, images: stops.map(parse).filter((stop) => stop.a > 0) })
       if (bg.a >= 1) break
     }
-    let background: Rgba = { r: 255, g: 255, b: 255, a: 1 }
-    for (const layer of layers.reverse()) background = over(layer, background)
+    // Composited from the farthest node in; an image paints over its own node's colour.
+    const composite = (image?: { at: number; colour: Rgba }) => {
+      let background: Rgba = { r: 255, g: 255, b: 255, a: 1 }
+      for (let at = nodes.length - 1; at >= 0; at -= 1) {
+        if (nodes[at].bg.a > 0) background = over(nodes[at].bg, background)
+        if (image?.at === at) background = over(image.colour, background)
+      }
+      return background
+    }
+    const backgrounds = [
+      composite(),
+      ...nodes.flatMap(({ images }, at) => images.map((colour) => composite({ at, colour }))),
+    ]
     const fg = parse(getComputedStyle(element).color)
-    const text = over({ ...fg, a: fg.a * opacity }, background)
     const luminance = ({ r, g, b }: Rgba) => {
       const channel = (c: number) => {
         const v = c / 255
@@ -1746,14 +1762,22 @@ const contrastOf = (locator: ReturnType<Page['getByRole']>) =>
       }
       return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
     }
-    const [light, dark] = [luminance(text), luminance(background)].sort((x, y) => y - x)
+    const ratioOn = (background: Rgba) => {
+      const text = over({ ...fg, a: fg.a * opacity }, background)
+      const [light, dark] = [luminance(text), luminance(background)].sort((x, y) => y - x)
+      return (light + 0.05) / (dark + 0.05)
+    }
     // Unrounded (review L7): 4.495:1 must not pass a 4.5:1 bar; the annotation rounds.
-    return (light + 0.05) / (dark + 0.05)
-  })
+    return Math.min(...backgrounds.map(ratioOn))
+  }, overBackgroundImages)
 
-const expectContrast = async (locator: ReturnType<Page['getByRole']>, label: string) => {
+const expectContrast = async (
+  locator: ReturnType<Page['getByRole']>,
+  label: string,
+  options: { overBackgroundImages?: boolean } = {},
+) => {
   await expect(locator, `${label} is on screen`).toBeVisible()
-  const ratio = await contrastOf(locator)
+  const ratio = await contrastOf(locator, options)
   test.info().annotations.push({ type: 'contrast', description: `${label}: ${Math.round(ratio * 100) / 100}:1` })
   expect(ratio, `${label} contrast (WCAG 1.4.3, 4.5:1)`).toBeGreaterThanOrEqual(4.5)
 }
@@ -3095,6 +3119,36 @@ test.describe('contrast: links on a tinted background (A13 stage 2, A06 and A10)
       const notice = page.getByRole('status').filter({ hasText: 'Your session expired' })
       await expect(notice).toBeVisible()
       await expectContrast(notice.getByRole('link', { name: 'Sign in', exact: true }), `session notice link at ${width}px`)
+    })
+  }
+})
+
+/**
+ * CR-1 (A13 record, R2-7; A13 review L5): the tree canvas's load-failure line
+ * (`text-error-default`, #dc2626) is 4.83:1 on the canvas but 4.27:1 where a
+ * 1 px grid line (`--color-border-subtle`) crosses a glyph. Measured against
+ * every colour the canvas paints behind it, grid lines included, at 1440 and 390.
+ */
+test.describe('contrast: the tree canvas load failure over its grid (CR-1, A10)', () => {
+  for (const width of [1440, 390]) {
+    test(`the canvas's load-failure line clears 4.5:1 over the grid at ${width}px`, async ({ page }) => {
+      await mockAuthenticated(page, {
+        workspaces: POPULATED,
+        fixtures: { ...TREE_FIXTURES, nodesByWorkspace: () => trpcError('Network down.') },
+      })
+      await page.setViewportSize({ width, height: 900 })
+      await page.goto(PATHS.root)
+      // Below lg the list is the region shown first (A12a): wait for it, then
+      // choose the workspace so the tree region is the one on screen.
+      if (isNarrow(width)) {
+        await expect(page.getByRole('heading', LIST_HEADING)).toBeVisible()
+        await page.getByRole('button', POPULATED_ROW).click()
+        await expectRegionModel(page, 'tree', `${width}px, tree with a load failure`)
+      }
+      // The tree query retries three times before the failure shows.
+      const failure = page.getByText('Failed to load workspace tree: Network down.', { exact: true })
+      await expect(failure).toBeVisible({ timeout: 20_000 })
+      await expectContrast(failure, `canvas load failure at ${width}px`, { overBackgroundImages: true })
     })
   }
 })

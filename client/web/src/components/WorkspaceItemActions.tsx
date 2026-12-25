@@ -82,10 +82,6 @@ export const WorkspaceItemActions = ({
               <ICONS.rename className="h-4 w-4" aria-hidden="true" />
               Rename
             </ContextMenuItem>
-            <ContextMenuItem disabled>
-              <ICONS.duplicate className="h-4 w-4" aria-hidden="true" />
-              Duplicate
-            </ContextMenuItem>
             <ContextMenuSeparator />
             <ContextMenuItem destructive onSelect={() => openConfirm(rowRef)}>
               <ICONS.delete className="h-4 w-4" aria-hidden="true" />
@@ -110,10 +106,6 @@ export const WorkspaceItemActions = ({
             <DropdownMenuItem onSelect={onRename}>
               <ICONS.rename className="h-4 w-4" aria-hidden="true" />
               Rename
-            </DropdownMenuItem>
-            <DropdownMenuItem disabled>
-              <ICONS.duplicate className="h-4 w-4" aria-hidden="true" />
-              Duplicate
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem destructive onSelect={() => openConfirm(overflowRef)}>

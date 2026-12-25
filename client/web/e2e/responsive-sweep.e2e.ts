@@ -751,7 +751,7 @@ test.describe('responsive sweep — signed-in states', () => {
       await openNode(page, width, 'Merged pricing idea')
       const panel = page.getByRole('region', PANEL_LOCATOR)
       await expect(panel.getByRole('heading', { name: 'Merged pricing idea' })).toBeVisible()
-      await expect(panel.getByText('This branch has been merged. The conversation is read-only.')).toBeVisible()
+      await expect(panel.getByText('This branch has been merged. No new messages here; you can still branch from a reply.')).toBeVisible()
       await expectNoShellOverflow(page, `merged read-only ${at}`)
       await evidenceScreenshot(page, width, 'a12-s18-merged-read-only')
     })

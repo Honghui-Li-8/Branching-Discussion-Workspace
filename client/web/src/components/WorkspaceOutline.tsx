@@ -69,7 +69,8 @@ const OutlineTree = ({ workspaceId }: { workspaceId: string }) => {
   }
   if (error && !tree) {
     return (
-      <p role="alert" className="m-0 px-3 py-2 text-caption text-error-default">
+      // LR-1 (A-T3e §6): not blocking (the canvas stays), so polite rather than an alert.
+      <p role="status" className="m-0 px-3 py-2 text-caption text-error-default">
         Could not load the outline: {error.message}
       </p>
     )
