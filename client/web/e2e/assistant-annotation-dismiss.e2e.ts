@@ -303,8 +303,19 @@ const selectTextAndWaitForMenu = async (page: Page) => {
 // Branch now sends a follow-up question with the branch request: branchAndSendFollowup
 // requires a non-empty `text`, and handleConfirmSelection returns early on empty input.
 // The follow-up must therefore be typed before Branch does anything at all.
+//
+// Click the box before typing, as a mouse user does. The menu renders inside the reply
+// (`asPortal={false}`), so focusing the box collapses the document selection there, and
+// @recogito/text-annotator 3.4.9's selectionchange handler deletes the just-dragged
+// annotation (closing the menu) unless a pointerdown came within 300 ms. `fill()` alone
+// focuses with no pointerdown, so on a loaded machine, 300 ms after the drag, the menu
+// closed under the Branch click. A Tab into the box does the same; A11e (1e7f170b) fixes
+// that path in the menu by moving the selection off the reply before focusing.
 const branchWithFollowup = async (page: Page, followupText: string) => {
-  await page.getByRole('textbox').fill(followupText)
+  const followup = page.getByRole('textbox', { name: 'Follow-up question' })
+  await followup.click()
+  await followup.fill(followupText)
+  await expect(followup).toHaveValue(followupText)
   await page.getByRole('button', { name: 'Branch' }).click()
 }
 
