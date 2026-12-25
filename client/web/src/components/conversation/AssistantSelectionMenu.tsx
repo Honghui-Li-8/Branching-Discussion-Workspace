@@ -126,6 +126,9 @@ const useLongPress = (
   onClick: () => void,
   onLongPressSuggest: () => void,
   onLongPressDelete: () => void,
+  // A11d review M8: while a branch is pending a hold does nothing — a 5 s hold
+  // would otherwise delete the highlight the pending branch is creating.
+  isBlocked: boolean,
 ): UseLongPressReturn => {
   const [longPressProgress, setLongPressProgress] = useState(0)
   const startTimeRef = useRef<number | null>(null)
@@ -155,6 +158,7 @@ const useLongPress = (
   const longPressMouseDown = (e: MouseEvent<HTMLButtonElement>) => {
     e.preventDefault() // prevent browser text-selection during hold
     reset()
+    if (isBlocked) return
     startTimeRef.current = performance.now()
     rafRef.current = requestAnimationFrame(tick)
   }
@@ -166,6 +170,8 @@ const useLongPress = (
     }
     const elapsed = performance.now() - startTimeRef.current
     reset()
+    // A hold that began before the branch went pending decides nothing either.
+    if (isBlocked) return
 
     if (elapsed >= LONG_PRESS_DELETE_MS) {
       onLongPressDelete()
@@ -303,8 +309,13 @@ const keepInMenuScrollport = (menu: HTMLElement, target: HTMLElement) => {
 }
 
 // ── AssistantSelectionMenu ────────────────────────────────────────────────────
+/** An `aria-describedby` value from the ids that apply, or none. */
+const idList = (...ids: Array<string | null>): string | undefined => ids.filter(Boolean).join(' ') || undefined
+
 /** Branch's reason while the follow-up is empty (A11d, P5.5, M1; draft copy, R1-4). */
 const EMPTY_FOLLOWUP_REASON = 'Type a follow-up first.'
+/** Branch's description while its request is in flight (A11d r1-12: the label stays "Branch"). */
+const BRANCH_PENDING_REASON = 'Creating branch…'
 const SUGGESTION_CONFLICT = 'Clear your input first to use a suggestion.'
 
 type AssistantSelectionMenuProps = {
@@ -318,6 +329,21 @@ type AssistantSelectionMenuProps = {
   // return it to the control that opened the menu.
   focusInputOnOpen?: boolean
   returnFocusTo?: HTMLElement | null
+  /**
+   * Where focus goes on dismiss when no opener is known (a drag selection): the
+   * reply's "Branch from this reply" control, so it never lands on <body>.
+   */
+  fallbackFocus?: HTMLElement | null
+  /** The follow-up typed earlier on this reply (A11e: kept per reply for the session). */
+  initialDraft?: string
+  /** Every change to the follow-up, so the draft outlives the menu. */
+  onDraftChange?: (text: string) => void
+  /**
+   * Why the last branch from this selection failed (A11e). Shown in the menu's
+   * polite region until the next keystroke or Branch press; a new failure
+   * (a new object) shows again.
+   */
+  failure?: { text: string } | null
 }
 
 export const AssistantSelectionMenu = ({
@@ -329,13 +355,21 @@ export const AssistantSelectionMenu = ({
   isBranchActionPending = false,
   focusInputOnOpen = false,
   returnFocusTo = null,
+  fallbackFocus = null,
+  initialDraft = '',
+  onDraftChange,
+  failure = null,
 }: AssistantSelectionMenuProps) => {
-  const [inputText, setInputText] = useState('')
+  const [inputText, setInputText] = useState(initialDraft)
   const [suggestionConflictError, setSuggestionConflictError] = useState<string | null>(null)
   // const [hintText, setHintText] = useState(() => selectHintText(440))
   // const displayedHint = useTypewriter(hintText)
   const emptyReasonId = useId()
   const conflictId = useId()
+  const failureId = useId()
+  // The failure the user has moved past (typed, or pressed Branch again).
+  const [clearedFailure, setClearedFailure] = useState<{ text: string } | null>(null)
+  const shownFailure = failure && failure !== clearedFailure ? failure : null
   const menuRef = useRef<HTMLDivElement | null>(null)
   const inputRowRef = useRef<HTMLDivElement | null>(null)
   const fitHeight = useFitHeight(menuRef)
@@ -358,18 +392,33 @@ export const AssistantSelectionMenu = ({
   // focusable with `aria-disabled` and says why; a short press does nothing. The
   // long press (Suggest, Delete) needs no text and is unchanged (A11e's).
   const isFollowupEmpty = !inputText.trim()
+  // A13 item 16 (R2-18): a pending Branch is never natively disabled — focus
+  // would drop to <body> — it is aria-disabled and aria-busy, keeps its name,
+  // and says why on the reason line. Its activation is ignored meanwhile.
+  const branchReason = isBranchActionPending
+    ? BRANCH_PENDING_REASON
+    : isFollowupEmpty
+      ? EMPTY_FOLLOWUP_REASON
+      : null
 
   // A11d (P5.3): no mouse-up clamp. The width follows the conversation (below),
   // so resize, zoom and touch need no rescue, and nothing writes a pixel width.
 
-  const handleInputChange = (value: string) => {
+  const changeInputText = (value: string) => {
     setInputText(value)
+    onDraftChange?.(value)
+  }
+
+  const handleInputChange = (value: string) => {
+    changeInputText(value)
     setSuggestionConflictError(null)
+    setClearedFailure(failure)
   }
 
   const handleBranchClick = () => {
     if (isBranchActionPending) return
     if (isFollowupEmpty) return
+    setClearedFailure(failure)
     onBranch(inputText)
   }
 
@@ -382,7 +431,7 @@ export const AssistantSelectionMenu = ({
   }
 
   const { longPressMouseDown, longPressMouseUp, longPressMouseLeave, longPressProgress } =
-    useLongPress(handleBranchClick, handleSuggestLongPress, handleDeleteLongPress)
+    useLongPress(handleBranchClick, handleSuggestLongPress, handleDeleteLongPress, isBranchActionPending)
 
   // Enter / Space on a button dispatch a click with `detail === 0`; a mouse click has
   // `detail >= 1` and is already handled on mouseup by useLongPress, so it is ignored here.
@@ -391,9 +440,44 @@ export const AssistantSelectionMenu = ({
     handleBranchClick()
   }
 
-  const handleDismissClick = () => {
+  // × and Escape close the same way: the draft is already kept (every change
+  // is reported), and focus goes back to the opener, else the reply's control.
+  const dismissAndRestoreFocus = () => {
     onDismiss()
-    returnFocusTo?.focus()
+    ;(returnFocusTo ?? fallbackFocus)?.focus()
+  }
+
+  // A11e: Escape closes the menu. The annotator registers no dismiss hook, so
+  // Escape did nothing. Listened for on the document while the menu is open,
+  // not on the menu: a drag-opened menu does not take focus (moving it would
+  // collapse the selection), so its Escape arrives on <body> (review M2). An
+  // Escape aimed at another control — focus outside the menu and not on the
+  // page itself — is left to that control.
+  const dismissRef = useRef(dismissAndRestoreFocus)
+  useLayoutEffect(() => {
+    dismissRef.current = dismissAndRestoreFocus
+  })
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      // keyCode 229: Safari ends IME composition with a keydown that is not
+      // marked isComposing.
+      if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229 || event.defaultPrevented) return
+      const focused = document.activeElement
+      const focusOnPage = !focused || focused === document.body
+      // The popup root, not just the menu: Tab from Branch reaches the
+      // library's own close button, a sibling of the menu inside `.r6o-popup`.
+      const menuScope = menuRef.current?.closest('.r6o-popup') ?? menuRef.current
+      const focusInMenu = !!focused && !!menuScope?.contains(focused)
+      if (!focusOnPage && !focusInMenu) return
+      event.preventDefault()
+      dismissRef.current()
+    }
+    document.addEventListener('keydown', handleKeyDown)
+    return () => document.removeEventListener('keydown', handleKeyDown)
+  }, [])
+
+  const handleDismissClick = () => {
+    dismissAndRestoreFocus()
   }
 
   const handleSuggestionClick = (suggestion: string) => {
@@ -401,7 +485,7 @@ export const AssistantSelectionMenu = ({
       setSuggestionConflictError(SUGGESTION_CONFLICT)
       return
     }
-    setInputText(suggestion)
+    changeInputText(suggestion)
   }
 
   // A11d (P5.1, R1-6): the width comes from the conversation, not a pin. The
@@ -486,6 +570,12 @@ export const AssistantSelectionMenu = ({
               {suggestionConflictError}
             </p>
           ) : null}
+          {/* A11e: a refused branch says why here, politely; focus stays on Branch. */}
+          {shownFailure ? (
+            <p id={failureId} className="m-0 mt-1 mb-1 text-caption text-error-strong">
+              {shownFailure.text}
+            </p>
+          ) : null}
         </div>
 
         {/* 4 + 5. Input area + Branch button inline (send-button layout) */}
@@ -495,22 +585,22 @@ export const AssistantSelectionMenu = ({
             onChange={handleInputChange}
             placeholder="Ask a follow-up question to explore this further…"
             focusOnOpen={focusInputOnOpen}
-            describedBy={suggestionConflictError ? conflictId : undefined}
+            describedBy={idList(suggestionConflictError ? conflictId : null, shownFailure ? failureId : null)}
           />
           {/* Branch button — aligned to bottom of last text line */}
           <button
             type="button"
-            disabled={isBranchActionPending}
-            aria-disabled={isFollowupEmpty && !isBranchActionPending ? true : undefined}
-            aria-describedby={isFollowupEmpty && !isBranchActionPending ? emptyReasonId : undefined}
+            aria-disabled={branchReason ? true : undefined}
+            aria-busy={isBranchActionPending ? true : undefined}
+            aria-describedby={idList(branchReason ? emptyReasonId : null, shownFailure ? failureId : null)}
             onMouseDown={longPressMouseDown}
             onMouseUp={longPressMouseUp}
             onMouseLeave={longPressMouseLeave}
             onClick={handleBranchKeyboardClick}
-            className="mb-0.5 flex-shrink-0 select-none rounded-md border border-[#6ea9c7] bg-white px-3 py-1 text-[11px] font-semibold text-[#1f607d] hover:bg-[#eef9ff] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5da8d2]/50 disabled:cursor-not-allowed disabled:opacity-50"
+            className="mb-0.5 flex-shrink-0 select-none rounded-md border border-[#6ea9c7] bg-white px-3 py-1 text-[11px] font-semibold text-[#1f607d] hover:bg-[#eef9ff] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5da8d2]/50 aria-busy:cursor-wait"
             style={getLongPressButtonStyle(longPressProgress)}
           >
-            {isBranchActionPending ? 'Branching…' : 'Branch'}
+            Branch
           </button>
         </div>
         {/* The reason's line is always laid out, and only shown while it applies:
@@ -518,11 +608,9 @@ export const AssistantSelectionMenu = ({
             over the reply, and a moved Branch can release onto the text). */}
         <p
           id={emptyReasonId}
-          className={`m-0 mt-1 text-right text-caption text-text-muted ${
-            isFollowupEmpty && !isBranchActionPending ? '' : 'invisible'
-          }`}
+          className={`m-0 mt-1 text-right text-caption text-text-muted ${branchReason ? '' : 'invisible'}`}
         >
-          {EMPTY_FOLLOWUP_REASON}
+          {branchReason ?? EMPTY_FOLLOWUP_REASON}
         </p>
 
       </div>{/* end action zone */}

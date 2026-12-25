@@ -74,13 +74,86 @@ describe('AssistantSelectionMenu Branch button', () => {
   it('does not branch from keyboard or mouse while the branch is pending', () => {
     const { onBranch } = renderMenu({ isBranchActionPending: true })
     typeFollowup('Why?')
-    const button = screen.getByRole<HTMLButtonElement>('button', { name: 'Branching…' })
-    expect(button.disabled).toBe(true)
 
-    fireEvent.click(button, { detail: 0 })
-    mouseClick(button)
+    fireEvent.click(branchButton(), { detail: 0 })
+    mouseClick(branchButton())
 
     expect(onBranch).not.toHaveBeenCalled()
+  })
+})
+
+const CREATING_BRANCH = 'Creating branch…'
+
+// A13 item 16 / R2-18: a busy Branch must keep focus, so it is never natively
+// disabled; it says it is busy (A11d r1-12: the label stays "Branch").
+describe('AssistantSelectionMenu busy Branch (A11e, item 16)', () => {
+  it('keeps focus and its name: no disabled, aria-disabled and aria-busy, described as creating', async () => {
+    const handlers = { onBranch: jest.fn(), onSuggest: jest.fn(), onDelete: jest.fn(), onDismiss: jest.fn() }
+    const { container, rerender } = render(<AssistantSelectionMenu selectedText="Quoted reply" {...handlers} />)
+    typeFollowup('Why?')
+    const branch = branchButton()
+    branch.focus()
+    expect(document.activeElement).toBe(branch)
+
+    rerender(<AssistantSelectionMenu selectedText="Quoted reply" {...handlers} isBranchActionPending />)
+
+    const busy = screen.getByRole<HTMLButtonElement>('button', { name: 'Branch', description: CREATING_BRANCH })
+    expect(busy).toBe(branch)
+    expect(busy.disabled).toBe(false)
+    expect(busy.hasAttribute('disabled')).toBe(false)
+    expect(busy.getAttribute('aria-disabled')).toBe('true')
+    expect(busy.getAttribute('aria-busy')).toBe('true')
+    expect(busy.textContent).toBe('Branch')
+    expect(document.activeElement).toBe(busy)
+    expect(screen.queryByText(EMPTY_FOLLOWUP)).toBeNull()
+    expect(await seriousViolations(container)).toEqual([])
+  })
+
+  it('a resting Branch carries no aria-busy', () => {
+    renderMenu()
+    typeFollowup('Why?')
+    expect(branchButton().hasAttribute('aria-busy')).toBe(false)
+  })
+
+  it('ignores a long press while pending: no suggest, no delete (A11d review M8)', () => {
+    const now = jest.spyOn(performance, 'now')
+    try {
+      const { onBranch, onSuggest, onDelete } = renderMenu({ isBranchActionPending: true })
+      typeFollowup('Why?')
+      for (const [down, up] of [
+        [1_000, 4_000],
+        [10_000, 16_000],
+      ]) {
+        now.mockReturnValue(down)
+        fireEvent.mouseDown(branchButton())
+        now.mockReturnValue(up)
+        fireEvent.mouseUp(branchButton())
+      }
+
+      expect(onSuggest).not.toHaveBeenCalled()
+      expect(onDelete).not.toHaveBeenCalled()
+      expect(onBranch).not.toHaveBeenCalled()
+    } finally {
+      now.mockRestore()
+    }
+  })
+
+  it('a hold that started before the branch went pending does not delete on release', () => {
+    const now = jest.spyOn(performance, 'now')
+    try {
+      const handlers = { onBranch: jest.fn(), onSuggest: jest.fn(), onDelete: jest.fn(), onDismiss: jest.fn() }
+      const { rerender } = render(<AssistantSelectionMenu selectedText="Quoted reply" {...handlers} />)
+      now.mockReturnValue(1_000)
+      fireEvent.mouseDown(branchButton())
+      rerender(<AssistantSelectionMenu selectedText="Quoted reply" {...handlers} isBranchActionPending />)
+      now.mockReturnValue(7_000)
+      fireEvent.mouseUp(branchButton())
+
+      expect(handlers.onDelete).not.toHaveBeenCalled()
+      expect(handlers.onSuggest).not.toHaveBeenCalled()
+    } finally {
+      now.mockRestore()
+    }
   })
 })
 
@@ -242,5 +315,170 @@ describe('AssistantSelectionMenu focus', () => {
     expect(onBranch).not.toHaveBeenCalled()
     expect(document.activeElement).toBe(opener)
     opener.remove()
+  })
+})
+
+// A11e (owner d-06 items 2, 3): the draft lives outside the menu, and Escape closes.
+describe('AssistantSelectionMenu draft and Escape (A11e)', () => {
+  it('seeds the input from initialDraft and reports every change, suggestions included', () => {
+    const onDraftChange = jest.fn()
+    renderMenu({ initialDraft: 'Kept from before', onDraftChange })
+    expect(screen.getByRole('textbox')).toHaveProperty('value', 'Kept from before')
+
+    typeFollowup('')
+    expect(onDraftChange).toHaveBeenLastCalledWith('')
+    fireEvent.click(screen.getByRole('button', { name: 'Can you give a concrete example?' }))
+    expect(onDraftChange).toHaveBeenLastCalledWith('Can you give a concrete example?')
+    typeFollowup('Why?')
+    expect(onDraftChange).toHaveBeenLastCalledWith('Why?')
+  })
+
+  it('Escape in the menu dismisses and returns focus to the opener', async () => {
+    const opener = document.createElement('button')
+    document.body.appendChild(opener)
+    try {
+      const { onDismiss } = renderMenu({ focusInputOnOpen: true, returnFocusTo: opener })
+      const input = screen.getByRole('textbox')
+      await waitFor(() => expect(document.activeElement).toBe(input))
+
+      fireEvent.keyDown(input, { key: 'Escape' })
+
+      expect(onDismiss).toHaveBeenCalledTimes(1)
+      expect(document.activeElement).toBe(opener)
+    } finally {
+      opener.remove()
+    }
+  })
+
+  it('Escape with focus left on the page (a drag selection) dismisses and focuses the fallback (review M2)', () => {
+    const fallback = document.createElement('button')
+    document.body.appendChild(fallback)
+    try {
+      const { onDismiss } = renderMenu({ fallbackFocus: fallback })
+      expect(document.activeElement).toBe(document.body)
+
+      fireEvent.keyDown(document.body, { key: 'Escape' })
+
+      expect(onDismiss).toHaveBeenCalledTimes(1)
+      expect(document.activeElement).toBe(fallback)
+    } finally {
+      fallback.remove()
+    }
+  })
+
+  it('Escape while composing text (IME) does nothing', () => {
+    const { onDismiss } = renderMenu()
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Escape', isComposing: true })
+    expect(onDismiss).not.toHaveBeenCalled()
+  })
+
+  it('Escape that Safari sends while composing (keyCode 229) does nothing (review L)', () => {
+    const { onDismiss } = renderMenu()
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Escape', keyCode: 229 })
+    expect(onDismiss).not.toHaveBeenCalled()
+  })
+
+  it("Escape on the annotator popup's own close button (Tab from Branch) dismisses (review L)", () => {
+    // The library mounts its screen-reader close button beside our menu, inside
+    // its popup root (react-text-annotator 3.4.9, `.r6o-popup > .r6o-popup-sr-only`).
+    const popup = document.createElement('div')
+    popup.className = 'r6o-popup'
+    const libraryClose = document.createElement('button')
+    libraryClose.className = 'r6o-popup-sr-only'
+    const mount = document.createElement('div')
+    popup.append(mount, libraryClose)
+    document.body.appendChild(popup)
+    try {
+      const handlers = { onBranch: jest.fn(), onSuggest: jest.fn(), onDelete: jest.fn(), onDismiss: jest.fn() }
+      render(<AssistantSelectionMenu selectedText="Quoted reply" {...handlers} />, { container: mount })
+      libraryClose.focus()
+
+      fireEvent.keyDown(libraryClose, { key: 'Escape' })
+
+      expect(handlers.onDismiss).toHaveBeenCalledTimes(1)
+    } finally {
+      cleanup()
+      popup.remove()
+    }
+  })
+
+  it('Escape meant for another control outside the menu is left alone', () => {
+    const elsewhere = document.createElement('input')
+    document.body.appendChild(elsewhere)
+    try {
+      const { onDismiss } = renderMenu()
+      elsewhere.focus()
+
+      fireEvent.keyDown(elsewhere, { key: 'Escape' })
+
+      expect(onDismiss).not.toHaveBeenCalled()
+      expect(document.activeElement).toBe(elsewhere)
+    } finally {
+      elsewhere.remove()
+    }
+  })
+
+  it('the close button falls back to the fallback control when no opener is known', () => {
+    const fallback = document.createElement('button')
+    document.body.appendChild(fallback)
+    try {
+      const { onDismiss } = renderMenu({ fallbackFocus: fallback })
+      fireEvent.click(screen.getByRole('button', { name: 'Close selection menu' }))
+
+      expect(onDismiss).toHaveBeenCalledTimes(1)
+      expect(document.activeElement).toBe(fallback)
+    } finally {
+      fallback.remove()
+    }
+  })
+
+  it('stops listening for Escape once closed', () => {
+    const { onDismiss } = renderMenu()
+    cleanup()
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    expect(onDismiss).not.toHaveBeenCalled()
+  })
+})
+
+const REFUSED = "Couldn't branch. You've used your token allowance. Contact us to request more."
+
+// A11e (owner d-06 item 1): a refused branch keeps the menu and says why.
+describe('AssistantSelectionMenu branch failure (A11e)', () => {
+  it('shows the failure in the polite region, describing the input and Branch', async () => {
+    const { container } = renderMenu({ initialDraft: 'Why?', failure: { text: REFUSED } })
+
+    const line = screen.getByText(REFUSED)
+    expect(line.closest('[aria-live="polite"]')).not.toBeNull()
+    expect(screen.getByRole('textbox', { description: REFUSED })).toHaveProperty('value', 'Why?')
+    expect(screen.getByRole('button', { name: 'Branch', description: REFUSED })).toBe(branchButton())
+    expect(await seriousViolations(container)).toEqual([])
+  })
+
+  it('the next keystroke clears it', () => {
+    const onDraftChange = jest.fn()
+    renderMenu({ initialDraft: 'Why?', failure: { text: REFUSED }, onDraftChange })
+
+    typeFollowup('Why not?')
+
+    expect(screen.queryByText(REFUSED)).toBeNull()
+    expect(screen.getByRole('textbox').hasAttribute('aria-describedby')).toBe(false)
+    expect(onDraftChange).toHaveBeenLastCalledWith('Why not?')
+  })
+
+  it('a Branch press clears it, and a new failure shows again', () => {
+    const handlers = { onBranch: jest.fn(), onSuggest: jest.fn(), onDelete: jest.fn(), onDismiss: jest.fn() }
+    const first = { text: REFUSED }
+    const { rerender } = render(
+      <AssistantSelectionMenu selectedText="Quoted reply" {...handlers} initialDraft="Why?" failure={first} />,
+    )
+
+    fireEvent.click(branchButton(), { detail: 0 })
+    expect(handlers.onBranch).toHaveBeenCalledWith('Why?')
+    expect(screen.queryByText(REFUSED)).toBeNull()
+
+    rerender(
+      <AssistantSelectionMenu selectedText="Quoted reply" {...handlers} initialDraft="Why?" failure={{ text: REFUSED }} />,
+    )
+    expect(screen.getByText(REFUSED)).toBeTruthy()
   })
 })

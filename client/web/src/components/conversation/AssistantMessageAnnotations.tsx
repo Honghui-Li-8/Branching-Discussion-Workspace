@@ -16,10 +16,19 @@ import {
 import { NOT_ANNOTATABLE_SELECTOR } from '@recogito/text-annotator'
 import type { inferRouterInputs, inferRouterOutputs } from '@trpc/server'
 import type { AppRouter } from '@branching/shared'
-import type { ReactNode, Ref } from 'react'
+import type { ReactNode, Ref, RefObject } from 'react'
 import { useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import { trpc } from '../../trpc'
 import { AssistantSelectionMenu } from './AssistantSelectionMenu'
+import { describeBranchFailure } from './branchFailureReason'
+import {
+  attemptAfterFailure,
+  clearFollowupDraft,
+  readFollowupDraft,
+  resolveFollowupAttempt,
+  updateFollowupDraft,
+  type FollowupAttempt,
+} from './followupDrafts'
 import {
   buildBranchSelectionPayload,
   buildWholeReplyRange,
@@ -59,6 +68,11 @@ type AssistantMessageAnnotationWrapperProps = {
   conversationModel?: string
   readOnly?: boolean
   wholeReplyRef?: Ref<WholeReplySelectionHandle>
+  /**
+   * The reply's "Branch from this reply" control: where focus goes when a menu
+   * opened by a drag is dismissed, so it never lands on <body> (A11e).
+   */
+  fallbackFocusRef?: RefObject<HTMLElement | null>
   onBranchFollowupCreated?: (
     nodeId: string,
     branchFollowupBootstrap: {
@@ -128,6 +142,25 @@ const createIdempotencyKey = (): string => {
   }
 
   return `idem-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+}
+
+type BranchSelectionPayload = NonNullable<ReturnType<typeof buildBranchSelectionPayload>>
+
+/** Identifies a selection across menu opens, for key reuse and stored failures. */
+const selectionFingerprint = (selection: BranchSelectionPayload): string => JSON.stringify(selection)
+
+/**
+ * The attempt a branch press belongs to (A11e), stored with the draft: see
+ * `resolveFollowupAttempt` for when a retry reuses the idempotency key.
+ */
+const resolveBranchAttempt = (messageId: string, fingerprint: string, text: string): FollowupAttempt => {
+  const attempt = resolveFollowupAttempt(
+    readFollowupDraft(messageId).attempt,
+    { selectionFingerprint: fingerprint, text },
+    createIdempotencyKey,
+  )
+  updateFollowupDraft(messageId, { attempt })
+  return attempt
 }
 
 const getSelectedTextFromAnnotation = (annotation: TextAnnotation): string =>
@@ -435,6 +468,7 @@ type AssistantAnnotationPopupProps = {
   onBranchFollowupCreated?: AssistantMessageAnnotationWrapperProps['onBranchFollowupCreated']
   isBranchPending: boolean
   wholeReplyOpen: WholeReplyOpen | null
+  fallbackFocusRef?: RefObject<HTMLElement | null>
 }
 
 const AssistantAnnotationPopup = ({
@@ -446,6 +480,7 @@ const AssistantAnnotationPopup = ({
   onBranchFollowupCreated,
   isBranchPending,
   wholeReplyOpen,
+  fallbackFocusRef,
 }: AssistantAnnotationPopupProps) => {
   const annotator = useAnnotator<
     RecogitoTextAnnotator<TextAnnotation, W3CTextAnnotation> | undefined
@@ -498,6 +533,7 @@ const AssistantAnnotationPopup = ({
 
         const selectedText = getSelectedTextFromAnnotation(annotation)
         const annotationKind = getAnnotationKind(annotation)
+        const isWholeReplyMenu = wholeReplyOpen?.annotationId === annotation.id
         setPendingDismissAnnotation(annotation.id)
 
         // Dismiss — closes the popup without deleting the annotation.
@@ -586,6 +622,10 @@ const AssistantAnnotationPopup = ({
           )
         }
 
+        // A11e: the menu stays open until the server says yes. Nothing on the
+        // reply changes before that — no re-kind, no persisted mark, no close —
+        // so a refusal leaves the menu, the typed follow-up, focus on Branch and
+        // a reason, and nothing to roll back (closing it then leaves no highlight).
         const handleConfirmSelection = (inputText: string) => {
           if (!annotator || isBranchActionPending) {
             return
@@ -618,19 +658,22 @@ const AssistantAnnotationPopup = ({
               : nextBranchKind === 'suggestion-branch'
                 ? 'suggestion-branch'
                 : 'branch'
+          // One request identity per attempt: a retry from the same selection
+          // reuses the key, so a lost response is replayed, not duplicated; an
+          // edited retry after a may-have-written failure does not (review M3).
+          const attempt = resolveBranchAttempt(messageId, selectionFingerprint(selection), trimmedInputText)
           const branchInput: BranchAndSendFollowupInput = {
             messageId,
             sourceAnnotationId,
             annotationKind: branchActionKind,
-            idempotencyKey: createIdempotencyKey(),
+            idempotencyKey: attempt.key,
             selection,
             text: trimmedInputText,
             model: conversationModel,
           }
-          setAnnotationKind(annotator, annotation, branchActionKind)
+          updateFollowupDraft(messageId, { failure: null })
+          const wholeReply = isWholeReplyMenu
 
-          markAnnotationPersisted(annotation.id)
-          clearPendingDismissState()
           onBranchPendingStateChange(true)
           const branchRequestToken = branchRequestStarted()
           console.log('[assistant-selection] selected text', {
@@ -641,9 +684,21 @@ const AssistantAnnotationPopup = ({
             annotationId: annotation.id,
           })
 
-          annotator.cancelSelected()
           branchAndSendFollowupMutation.mutate(branchInput, {
             onSuccess: async (result) => {
+              // The follow-up was sent: only a successful branch discards the draft.
+              clearFollowupDraft(messageId)
+              // Read fresh from the store: the render's `annotation` may be stale,
+              // or gone if the menu was closed while the request was in flight.
+              const current = annotator.state.store.getAnnotation(annotation.id)
+              if (current) {
+                setAnnotationKind(annotator, current, branchActionKind)
+                markAnnotationPersisted(annotation.id)
+              }
+              if (annotator.state.selection.isSelected(annotation.id)) {
+                clearPendingDismissState()
+                annotator.cancelSelected()
+              }
               onBranchFollowupCreated?.(result.branchNodeId, {
                 turnId: result.turnId,
                 userFollowupMessageId: result.userFollowupMessageId,
@@ -656,13 +711,26 @@ const AssistantAnnotationPopup = ({
                 utils.nodesByWorkspace.invalidate(),
               ])
             },
-            onError: (error) => {
+            onError: async (error) => {
               branchRequestFailed(branchRequestToken)
               console.error('[assistant-selection] failed to branch and send follow-up', {
                 messageId,
                 annotationId: annotation.id,
                 error: error.message,
               })
+              const failure = describeBranchFailure(error, { wholeReply, keyRenewed: attempt.keyRenewed })
+              // Kept with the draft: shown now, and on reopen over this selection.
+              updateFollowupDraft(messageId, {
+                attempt: attemptAfterFailure(attempt, failure, trimmedInputText, createIdempotencyKey),
+                failure: { selectionFingerprint: attempt.selectionFingerprint, failure },
+              })
+              if (failure.mayHaveWritten) {
+                // The branch may exist: show what the server has (review M3).
+                await Promise.all([
+                  utils.messageAnnotationsByMessage.invalidate({ messageId }),
+                  utils.nodesByWorkspace.invalidate(),
+                ])
+              }
             },
             onSettled: () => {
               onBranchPendingStateChange(false)
@@ -737,7 +805,15 @@ const AssistantAnnotationPopup = ({
           )
         }
 
-        const isWholeReplyMenu = wholeReplyOpen?.annotationId === annotation.id
+        const storedDraft = readFollowupDraft(messageId)
+        const currentSelection = buildBranchSelectionPayload(annotation.target.selector)
+        // A stored failure belongs to the selection it came from (review M4).
+        const storedFailure =
+          storedDraft.failure &&
+          currentSelection &&
+          storedDraft.failure.selectionFingerprint === selectionFingerprint(currentSelection)
+            ? storedDraft.failure.failure
+            : null
 
         return (
           <AssistantSelectionMenu
@@ -749,6 +825,10 @@ const AssistantAnnotationPopup = ({
             isBranchActionPending={isBranchActionPending}
             focusInputOnOpen={isWholeReplyMenu}
             returnFocusTo={isWholeReplyMenu ? wholeReplyOpen.opener : null}
+            fallbackFocus={fallbackFocusRef?.current ?? null}
+            initialDraft={storedDraft.text}
+            onDraftChange={(text) => updateFollowupDraft(messageId, { text, failure: null })}
+            failure={storedFailure}
           />
         )
       }}
@@ -946,6 +1026,7 @@ export const AssistantMessageAnnotationWrapper = ({
   conversationModel = 'gpt-5',
   readOnly = false,
   wholeReplyRef,
+  fallbackFocusRef,
   onBranchFollowupCreated,
   children,
 }: AssistantMessageAnnotationWrapperProps) => {
@@ -1043,6 +1124,7 @@ export const AssistantMessageAnnotationWrapper = ({
           onBranchFollowupCreated={onBranchFollowupCreated}
           isBranchPending={isBranchPending}
           wholeReplyOpen={wholeReplyOpen}
+          fallbackFocusRef={fallbackFocusRef}
         />
       </TextAnnotator>
       <AssistantAnnotationHydration

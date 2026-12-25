@@ -900,24 +900,20 @@ test.describe('the follow-up menu fits a short list (A11d × A12a, 844 × 390)',
  * panel — the follow-up menu's Branch with it — is gone. Focus holds on a
  * target that survives the swap: the region bar's `h1` at narrow, the parent's
  * card at wide; the child's panel takes it once the refetch brings the child.
- * The refetch is held here so the gap lasts long enough to observe. Every
- * frame is sampled from the moment the parent's panel is gone, so a single
- * frame on `body` or under `[inert]` fails. The request's own busy state,
- * before that, is not 7a's: the busy Branch is natively `disabled` and drops
- * focus there (routed item 16, A11e's, built after R2; recorded in the A13
- * record).
+ * The branch request and the refetch are both held here so each window lasts
+ * long enough to observe. Every frame is sampled from the Branch key press, so
+ * a single frame on `body` or under `[inert]` fails — the request's own busy
+ * state included: A11e's close-on-success keeps the menu open while it is in
+ * flight, and the busy Branch is no longer natively `disabled` (item 16), so
+ * focus stays on it (review H2: this sampling moved here from the panel's exit).
  */
 const startLostFocusProbe = (page: Page) =>
   page.evaluate(() => {
     const probe = window as unknown as { __lostFocus: string[] }
     probe.__lostFocus = []
-    let parentPanelGone = false
     const sample = () => {
-      parentPanelGone ||= document.querySelector('[data-conversation-panel]') === null
       const active = document.activeElement
-      if (!parentPanelGone) {
-        // The parent's panel is still up: the request is in flight.
-      } else if (!active || active === document.body) probe.__lostFocus.push('body')
+      if (!active || active === document.body) probe.__lostFocus.push('body')
       else if (active.closest('[inert]')) probe.__lostFocus.push(`inert ${active.tagName.toLowerCase()}`)
       requestAnimationFrame(sample)
     }
@@ -939,6 +935,15 @@ test.describe('focus while a new branch opens (A13 stage 2, 7a; A12a R2-29)', ()
         if (backend.state.branched) await refetchHeld
         return nodes(input)
       }
+      const branch = backend.fixtures.branchAndSendFollowup
+      let releaseBranch!: () => void
+      const branchHeld = new Promise<void>((resolve) => (releaseBranch = resolve))
+      let branchRequested = false
+      backend.fixtures.branchAndSendFollowup = async (input) => {
+        branchRequested = true
+        await branchHeld
+        return branch(input)
+      }
       const { panel, state, openMenu } = await openRootForBranching(page, size, backend)
       const tree = page.getByRole('tree', TREE_LOCATOR)
 
@@ -951,7 +956,14 @@ test.describe('focus while a new branch opens (A13 stage 2, 7a; A12a R2-29)', ()
 
       await startLostFocusProbe(page)
       await page.keyboard.press('Enter')
-      await expect.poll(() => state.branchCalls, { message: 'branch requested' }).toBe(1)
+      await expect.poll(() => branchRequested, { message: 'branch requested' }).toBe(true)
+
+      // In flight (A11e): the menu stays open and the busy Branch keeps focus (item 16).
+      const busyBranch = page.getByRole('button', { name: 'Branch', exact: true })
+      await expect(busyBranch).toHaveAttribute('aria-busy', 'true')
+      await expect(busyBranch).toBeFocused()
+      releaseBranch()
+      await expect.poll(() => state.branchCalls, { message: 'branch answered' }).toBe(1)
 
       // The gap: the child is open, its node not yet in the tree, so no panel.
       await expect(page.getByRole('region', PANEL_LOCATOR)).toHaveCount(0)

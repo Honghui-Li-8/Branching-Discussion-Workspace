@@ -1,4 +1,5 @@
 import type { QueryClient } from '@tanstack/react-query'
+import { resetFollowupDrafts } from './components/conversation/followupDrafts'
 import { clearAuthenticatedUser } from './store/slices/authSlice'
 import {
   setActiveWorkspaceId,
@@ -50,4 +51,6 @@ export const clearClientSessionState = ({
   dispatch(setWorkspaces([]))
   dispatch(setActiveWorkspaceId(null))
   queryClient.clear()
+  // Typed follow-ups are the ended session's too (A11e review L).
+  resetFollowupDrafts()
 }

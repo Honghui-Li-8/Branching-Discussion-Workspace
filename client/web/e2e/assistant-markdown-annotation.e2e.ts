@@ -36,6 +36,23 @@ type MockBranchFollowupResult = {
   status: 'pending' | 'processing' | 'completed' | 'failed'
 }
 
+// A11e: what the next branchAndSendFollowup answers instead of a branch. An error is a
+// tRPC error body and creates nothing; 'rate-limited' is a 429, which the client's fetch
+// turns into Error('RATE_LIMITED'); 'lost' creates the branch, then drops the response
+// (route.abort() drops the whole batch, so callers assert the branch request was alone).
+type MockBranchFailure =
+  | { code: 'FORBIDDEN' | 'BAD_REQUEST' | 'PRECONDITION_FAILED' | 'CONFLICT' | 'INTERNAL_SERVER_ERROR'; httpStatus: number; message: string }
+  | 'rate-limited'
+  | 'lost'
+
+const JSON_RPC_ERROR_CODES: Record<Exclude<MockBranchFailure, string>['code'], number> = {
+  FORBIDDEN: -32003,
+  BAD_REQUEST: -32600,
+  PRECONDITION_FAILED: -32012,
+  CONFLICT: -32009,
+  INTERNAL_SERVER_ERROR: -32603,
+}
+
 type MockBackendState = {
   annotationsByMessageId: Map<string, PersistedAnnotation[]>
   branchResultByIdempotencyKey: Map<string, MockBranchFollowupResult>
@@ -45,6 +62,17 @@ type MockBackendState = {
   branchRequests: number
   // The follow-up `text` of every branchAndSendFollowup request, in order.
   branchTexts: string[]
+  // The idempotency key of every branchAndSendFollowup request, in order (A11e).
+  branchKeys: string[]
+  // Answers for the next branchAndSendFollowup requests, first in first out (A11e).
+  branchFailNext: MockBranchFailure[]
+  // The procedures of every batch that carried branchAndSendFollowup (review L4).
+  branchBatches: string[][]
+  // A11e review M3: like the server's one-active-annotation-per-selection index, a new
+  // key on a selection that already has a live annotation of that kind answers 409
+  // SELECTION_ALREADY_BRANCHED. Opt-in, so cases that branch one selection twice keep
+  // the mock's old behaviour.
+  refuseDuplicateSelection: boolean
   // While set, every branchAndSendFollowup response waits on it: the in-flight window.
   branchGate: Promise<void> | null
   // messageSuggestFromSelection requests so far, and a gate its responses wait on.
@@ -67,6 +95,10 @@ const createMockBackendState = (): MockBackendState => ({
   listRequests: 0,
   branchRequests: 0,
   branchTexts: [],
+  branchKeys: [],
+  branchFailNext: [],
+  branchBatches: [],
+  refuseDuplicateSelection: false,
   branchGate: null,
   suggestRequests: 0,
   suggestGate: null,
@@ -122,6 +154,10 @@ const installMockTrpcBackend = async (page: Page, state: MockBackendState) => {
 
     const isBatch = url.searchParams.get('batch') === '1'
     const rawInputs = parseRouteInputs(route, url, isBatch)
+    // A11e: set while answering a branch from the fail-next queue.
+    let dropResponse = false
+    let rateLimited = false
+    if (procedureNames.includes('branchAndSendFollowup')) state.branchBatches.push(procedureNames)
 
     const responses = procedureNames.map((procedureName, index) => {
       const rawInput = rawInputs[index]
@@ -151,10 +187,47 @@ const installMockTrpcBackend = async (page: Page, state: MockBackendState) => {
           }
         }>(rawInput)
         state.branchTexts.push(input.text)
+        state.branchKeys.push(input.idempotencyKey)
+
+        const failNext = state.branchFailNext.shift()
+        if (failNext === 'rate-limited') {
+          rateLimited = true
+          return { result: { data: null } }
+        }
+        if (failNext === 'lost') dropResponse = true
+        else if (failNext) {
+          return {
+            error: {
+              message: failNext.message,
+              code: JSON_RPC_ERROR_CODES[failNext.code],
+              data: { code: failNext.code, httpStatus: failNext.httpStatus, path: procedureName },
+            },
+          }
+        }
 
         const lookupKey = `${input.messageId}:${input.idempotencyKey}`
         const existing = state.branchResultByIdempotencyKey.get(lookupKey)
         if (existing) return { result: { data: existing } }
+
+        const kind = input.annotationKind === 'suggestion-branch' ? 'suggestion-branch' : 'branch'
+        const duplicate =
+          state.refuseDuplicateSelection &&
+          (state.annotationsByMessageId.get(input.messageId) ?? []).some(
+            (annotation) =>
+              !annotation.deletedAt &&
+              annotation.kind === kind &&
+              annotation.quote === input.selection.quote &&
+              JSON.stringify(annotation.selectorJson) === JSON.stringify(input.selection.selectorJson),
+          )
+        if (duplicate) {
+          return {
+            error: {
+              message: 'SELECTION_ALREADY_BRANCHED',
+              code: JSON_RPC_ERROR_CODES.CONFLICT,
+              data: { code: 'CONFLICT', httpStatus: 409, path: procedureName },
+            },
+          }
+        }
 
         const createdAt = new Date().toISOString()
         const annotation: PersistedAnnotation = {
@@ -241,6 +314,14 @@ const installMockTrpcBackend = async (page: Page, state: MockBackendState) => {
       await new Promise((resolve) => setTimeout(resolve, state.listDelayMs))
     }
 
+    if (dropResponse) {
+      await route.abort('connectionreset')
+      return
+    }
+    if (rateLimited) {
+      await route.fulfill({ status: 429, headers: { 'content-type': 'application/json' }, body: '{}' })
+      return
+    }
     await route.fulfill({
       status: 200,
       headers: { 'content-type': 'application/json' },
@@ -253,11 +334,13 @@ const installMockTrpcBackend = async (page: Page, state: MockBackendState) => {
 // Uses TreeWalker to locate the text node containing targetText inside the
 // markdown annotation fixture section — needed because react-markdown splits
 // content across multiple DOM nodes inside <li> / <p> elements.
-const getMarkdownTextSelectionCoords = async (page: Page, targetText: string) => {
-  const coords = await page.evaluate((target: string) => {
-    const scope = document.querySelector(
-      '[data-testid="markdown-annotation-section"] .model-markdown',
-    )
+const getMarkdownTextSelectionCoords = async (
+  page: Page,
+  targetText: string,
+  sectionTestId = 'markdown-annotation-section',
+) => {
+  const coords = await page.evaluate(({ target, section }: { target: string; section: string }) => {
+    const scope = document.querySelector(`[data-testid="${section}"] .model-markdown`)
     if (!scope) return null
 
     const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT)
@@ -294,7 +377,7 @@ const getMarkdownTextSelectionCoords = async (page: Page, targetText: string) =>
       endX: endRect.right - 1,
       endY: endRect.top + endRect.height / 2,
     }
-  }, targetText)
+  }, { target: targetText, section: sectionTestId })
 
   if (!coords) throw new Error(`Cannot locate text node for: "${targetText}"`)
   return coords
@@ -465,6 +548,9 @@ test.describe('whole-reply branch action', () => {
     expect(backendState.branchRequests).toBe(1)
   })
 
+  // A11e (review M1): rewritten for close-on-success. The menu no longer closes before
+  // the request, so it cannot be reopened mid-flight; the guard is the same — one
+  // request — met by the busy Branch in the menu that stays open.
   test('a second activation while the branch is in flight makes no second call', async ({
     page,
   }) => {
@@ -478,13 +564,20 @@ test.describe('whole-reply branch action', () => {
     await branchWithFollowup(page, 'First follow-up')
     await expect.poll(() => backendState.branchRequests).toBe(1)
 
-    await branchFromReplyButton(page).click()
+    // In flight: the menu stays open over its follow-up; Branch is busy (A13 item 16).
     await expect(getSelectionMenu(page)).toBeVisible()
-    await page.getByRole('textbox').fill('Second follow-up')
-    const pendingBranchButton = page.getByRole('button', { name: /^Branch(ing…)?$/ })
-    await expect(pendingBranchButton).toBeDisabled()
+    await expect(page.getByRole('textbox')).toHaveValue('First follow-up')
+    const pendingBranchButton = getMenuBranchButton(page)
+    await expect(pendingBranchButton).toHaveAttribute('aria-busy', 'true')
+    await expect(pendingBranchButton).toHaveAttribute('aria-disabled', 'true')
+    // Not natively disabled (focus would drop to <body>); Playwright reads aria-disabled
+    // as disabled, so the press is forced past its actionability check.
+    await expect(pendingBranchButton).not.toHaveAttribute('disabled')
+    await pendingBranchButton.click({ force: true })
+    expect(backendState.branchRequests).toBe(1)
 
     openGate()
+    await expect(getSelectionMenu(page)).toHaveCount(0)
     await expect.poll(() => persistedWholeReplyAnnotations().length).toBe(1)
     await expect(
       wholeReplySection(page).locator('.r6o-span-highlight-layer .r6o-annotation').first(),
@@ -568,6 +661,8 @@ test.describe('whole-reply branch action', () => {
     await expectOneWholeReplyBranch(page, 'Clicked follow-up')
   })
 
+  // A11e (review M1): rewritten for close-on-success — the menu stays open while the
+  // branch is in flight, Branch keeps focus, and the keyboard cannot send a second one.
   test('keyboard activation while a branch is pending makes no second call', async ({ page }) => {
     let openGate = () => {}
     backendState.branchGate = new Promise<void>((resolve) => {
@@ -576,21 +671,24 @@ test.describe('whole-reply branch action', () => {
 
     await openMenuAndTypeFromKeyboard(page, 'First follow-up')
     await page.keyboard.press('Tab')
+    const branch = getMenuBranchButton(page)
+    await expect(branch).toBeFocused()
     await page.keyboard.press('Enter')
     await expect.poll(() => backendState.branchRequests).toBe(1)
 
-    await openMenuAndTypeFromKeyboard(page, 'Second follow-up')
-    const pendingBranchButton = page.getByRole('button', { name: 'Branching…' })
-    await expect(pendingBranchButton).toBeDisabled()
-    // Disabled: Tab passes it by, and nothing the keyboard does from there branches.
-    await page.keyboard.press('Tab')
-    await expect(pendingBranchButton).not.toBeFocused()
+    // A13 item 16: the busy Branch keeps its name "Branch" and focus, says it is busy,
+    // and ignores Space and Enter.
+    await expect(getSelectionMenu(page)).toBeVisible()
+    await expect(branch).toHaveAttribute('aria-busy', 'true')
+    await expect(branch).toBeFocused()
     await page.keyboard.press('Space')
     await page.keyboard.press('Enter')
+    await expect(branch).toBeFocused()
     expect(backendState.branchRequests).toBe(1)
 
     openGate()
     await expect.poll(() => persistedWholeReplyAnnotations().length).toBe(1)
+    await expect(getSelectionMenu(page)).toHaveCount(0)
     expect(backendState.branchRequests).toBe(1)
   })
 
@@ -610,6 +708,421 @@ test.describe('whole-reply branch action', () => {
     await expect(getSelectionMenu(page)).toHaveCount(0)
     await expect(branchFromReplyButton(page)).toBeFocused()
     expect(backendState.branchRequests).toBe(0)
+  })
+})
+
+// A11e (owner d-06 items 2, 3): Escape closes the follow-up menu, and the typed
+// follow-up is kept per reply for the session — through ×, Escape and the
+// library's Tab-out close — and restored when the menu reopens on that reply.
+// Only a sent branch discards it.
+test.describe('follow-up draft is kept; Escape closes (A11e)', () => {
+  let backendState: MockBackendState
+  let pageErrors: Error[]
+
+  const wholeReplySection = (page: Page) => page.getByTestId('whole-reply-section')
+  const branchFromReplyButton = (page: Page) =>
+    wholeReplySection(page).getByRole('button', { name: 'Branch from this reply' })
+
+  const openFromReply = async (page: Page) => {
+    await branchFromReplyButton(page).click()
+    await expect(getSelectionMenu(page)).toBeVisible()
+  }
+
+  // A drag inside the whole-reply section: the menu opens without taking focus.
+  const dragSelectInWholeReply = async (page: Page, targetText: string) => {
+    const selectionMenu = getSelectionMenu(page)
+    await wholeReplySection(page).scrollIntoViewIfNeeded()
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const coords = await getMarkdownTextSelectionCoords(page, targetText, 'whole-reply-section')
+      await page.mouse.move(coords.startX, coords.startY)
+      await page.mouse.down()
+      await page.mouse.move(coords.endX, coords.endY)
+      await page.mouse.up()
+      try {
+        await expect(selectionMenu).toBeVisible({ timeout: 1500 })
+        return
+      } catch {
+        await page.mouse.click(4, 4)
+      }
+    }
+    throw new Error('Selection menu did not open after a drag in the whole-reply section.')
+  }
+
+  test.beforeEach(async ({ page }) => {
+    pageErrors = []
+    page.on('pageerror', (err) => pageErrors.push(err))
+    backendState = createMockBackendState()
+    await installMockTrpcBackend(page, backendState)
+    await page.goto('/e2e.html?fixture=markdown')
+    await expect(page.getByTestId('e2e-page-title')).toBeVisible()
+    await wholeReplySection(page).scrollIntoViewIfNeeded()
+  })
+
+  test.afterEach(() => {
+    expect(backendState.unhandledProcedures).toEqual([])
+    expect(pageErrors).toHaveLength(0)
+  })
+
+  test('Escape closes the menu, focus returns to the opener, and reopening restores the follow-up', async ({
+    page,
+  }) => {
+    await openFromReply(page)
+    await expect(page.getByRole('textbox')).toBeFocused()
+    await page.keyboard.type('Kept through Escape')
+
+    await page.keyboard.press('Escape')
+
+    await expect(getSelectionMenu(page)).toHaveCount(0)
+    await expect(branchFromReplyButton(page)).toBeFocused()
+
+    await openFromReply(page)
+    await expect(page.getByRole('textbox')).toHaveValue('Kept through Escape')
+    expect(backendState.branchRequests).toBe(0)
+  })
+
+  test('Escape closes a drag-opened menu while focus is still on the page (review M2)', async ({
+    page,
+  }) => {
+    await dragSelectInWholeReply(page, 'Second item')
+    expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true)
+
+    await page.keyboard.press('Escape')
+
+    await expect(getSelectionMenu(page)).toHaveCount(0)
+    // Not left on <body>: the reply's own branch control takes it.
+    await expect(branchFromReplyButton(page)).toBeFocused()
+  })
+
+  test('a draft typed after a drag comes back when the same reply is opened again', async ({
+    page,
+  }) => {
+    await dragSelectInWholeReply(page, 'Second item')
+    await page.getByRole('textbox').fill('Kept from a drag')
+    await page.keyboard.press('Escape')
+    await expect(getSelectionMenu(page)).toHaveCount(0)
+
+    await dragSelectInWholeReply(page, 'First item')
+    await expect(page.getByRole('textbox')).toHaveValue('Kept from a drag')
+  })
+
+  test('the close button keeps the follow-up too', async ({ page }) => {
+    await openFromReply(page)
+    await page.getByRole('textbox').fill('Kept through close')
+
+    await getSelectionMenu(page).click()
+    await expect(getSelectionMenu(page)).toHaveCount(0)
+
+    await openFromReply(page)
+    await expect(page.getByRole('textbox')).toHaveValue('Kept through close')
+  })
+
+  test('Tab out of the menu (the library closes it) keeps the follow-up too', async ({ page }) => {
+    await openFromReply(page)
+    await expect(page.getByRole('textbox')).toBeFocused()
+    await page.keyboard.type('Kept through Tab')
+    await page.keyboard.press('Tab')
+    await expect(getMenuBranchButton(page)).toBeFocused()
+
+    // Past Branch, the popup's end focus guard hands focus back and closes it.
+    for (let presses = 0; presses < 4 && (await getSelectionMenu(page).count()) > 0; presses += 1) {
+      await page.keyboard.press('Tab')
+    }
+    await expect(getSelectionMenu(page)).toHaveCount(0)
+
+    await openFromReply(page)
+    await expect(page.getByRole('textbox')).toHaveValue('Kept through Tab')
+  })
+
+  test('a sent branch discards the draft', async ({ page }) => {
+    await openFromReply(page)
+    await branchWithFollowup(page, 'Sent follow-up')
+    await expect.poll(() => backendState.branchRequests).toBe(1)
+    await expect(getSelectionMenu(page)).toHaveCount(0)
+
+    await openFromReply(page)
+    await expect(page.getByRole('textbox')).toHaveValue('')
+  })
+
+  test('drafts are per reply: another reply opens empty', async ({ page }) => {
+    await openFromReply(page)
+    await page.getByRole('textbox').fill('Only for the first reply')
+    await page.keyboard.press('Escape')
+    await expect(getSelectionMenu(page)).toHaveCount(0)
+
+    const tallSection = page.getByTestId('tall-reply-section')
+    await tallSection.scrollIntoViewIfNeeded()
+    await tallSection.getByRole('button', { name: 'Branch from this reply' }).click()
+    await expect(getSelectionMenu(page)).toBeVisible()
+    await expect(page.getByRole('textbox')).toHaveValue('')
+  })
+})
+
+// A11e (owner d-06 item 1): a refused or failed branch keeps the menu open over the
+// typed follow-up, says why in the menu's polite region, keeps focus on Branch, and
+// leaves no highlight once the menu is closed. A retry sends the same idempotency key,
+// so a lost response is replayed as one branch.
+test.describe('a refused branch keeps the menu, the text and a reason (A11e)', () => {
+  let backendState: MockBackendState
+  let pageErrors: Error[]
+
+  const wholeReplySection = (page: Page) => page.getByTestId('whole-reply-section')
+  const branchFromReplyButton = (page: Page) =>
+    wholeReplySection(page).getByRole('button', { name: 'Branch from this reply' })
+  const persistedWholeReplyAnnotations = () =>
+    backendState.annotationsByMessageId.get(WHOLE_REPLY_MESSAGE_ID) ?? []
+  const wholeReplyHighlights = (page: Page) =>
+    wholeReplySection(page).locator('.r6o-span-highlight-layer .r6o-annotation')
+
+  /** Keyboard only: open from the reply, type, Tab to Branch and press Enter. */
+  const branchFromKeyboard = async (page: Page, followupText: string) => {
+    await branchFromReplyButton(page).focus()
+    await page.keyboard.press('Enter')
+    await expect(getSelectionMenu(page)).toBeVisible()
+    await expect(page.getByRole('textbox')).toBeFocused()
+    await page.keyboard.type(followupText)
+    await page.keyboard.press('Tab')
+    await expect(getMenuBranchButton(page)).toBeFocused()
+    await page.keyboard.press('Enter')
+  }
+
+  /**
+   * The list request count once the page's hydration requests have all landed: the
+   * same on two reads 300 ms apart (review L). A snapshot taken earlier could count
+   * a late hydration request as a refetch, or miss one.
+   */
+  const settledListRequests = async () => {
+    let previous = -1
+    await expect
+      .poll(
+        () => {
+          const current = backendState.listRequests
+          const settled = current > 0 && current === previous
+          previous = current
+          return settled
+        },
+        { intervals: [300], timeout: 10_000 },
+      )
+      .toBe(true)
+    return backendState.listRequests
+  }
+
+  const expectRefusalShown = async (page: Page, followupText: string, reason: string) => {
+    const line = page.getByText(reason, { exact: true })
+    await expect(line).toBeVisible()
+    // Announced politely: inside the menu's polite region.
+    await expect(page.locator('[aria-live="polite"]').getByText(reason, { exact: true })).toHaveCount(1)
+    await expect(getSelectionMenu(page)).toBeVisible()
+    await expect(page.getByRole('textbox')).toHaveValue(followupText)
+    await expect(getMenuBranchButton(page)).toBeFocused()
+    await expect(getMenuBranchButton(page)).not.toHaveAttribute('aria-busy')
+    await expect(getMenuBranchButton(page)).toHaveAccessibleDescription(reason)
+  }
+
+  test.beforeEach(async ({ page }) => {
+    pageErrors = []
+    page.on('pageerror', (err) => pageErrors.push(err))
+    backendState = createMockBackendState()
+    await installMockTrpcBackend(page, backendState)
+    await page.goto('/e2e.html?fixture=markdown')
+    await expect(page.getByTestId('e2e-page-title')).toBeVisible()
+    await wholeReplySection(page).scrollIntoViewIfNeeded()
+  })
+
+  test.afterEach(() => {
+    expect(backendState.unhandledProcedures).toEqual([])
+    expect(pageErrors).toHaveLength(0)
+  })
+
+  const REFUSALS = [
+    {
+      label: '403 credits',
+      failure: { code: 'FORBIDDEN', httpStatus: 403, message: 'INSUFFICIENT_CREDITS' },
+      reason: "Couldn't branch. You've used your token allowance. Contact us to request more.",
+    },
+    {
+      label: '400 unsupported model',
+      failure: { code: 'BAD_REQUEST', httpStatus: 400, message: 'Unsupported model "gpt-5". Allowed models: placeholder' },
+      reason: "Couldn't branch. This conversation's model isn't available on this server.",
+    },
+    {
+      label: '412 missing key',
+      failure: { code: 'PRECONDITION_FAILED', httpStatus: 412, message: 'OPENAI_API_KEY is required for model "gpt-5".' },
+      reason: "Couldn't branch. This server isn't set up for this model yet.",
+    },
+    {
+      label: '409 reply already branched',
+      failure: { code: 'CONFLICT', httpStatus: 409, message: 'SELECTION_ALREADY_BRANCHED' },
+      reason: "Couldn't branch. This reply already has a branch.",
+    },
+  ] as const
+
+  for (const { label, failure, reason } of REFUSALS) {
+    test(`${label}: the menu, the follow-up and a reason stay, focus on Branch; closing leaves no highlight`, async ({
+      page,
+    }) => {
+      backendState.branchFailNext = [failure]
+      const listRequestsBefore = await settledListRequests()
+
+      await branchFromKeyboard(page, 'Refused follow-up')
+      await expect.poll(() => backendState.branchRequests).toBe(1)
+
+      await expectRefusalShown(page, 'Refused follow-up', reason)
+      expect(persistedWholeReplyAnnotations()).toHaveLength(0)
+      // A refusal writes nothing, so nothing is refetched (review M3).
+      expect(backendState.listRequests).toBe(listRequestsBefore)
+
+      // The next keystroke clears the reason.
+      await page.getByRole('textbox').press('End')
+      await page.keyboard.type('!')
+      await expect(page.getByText(reason, { exact: true })).toHaveCount(0)
+
+      await page.keyboard.press('Escape')
+      await expect(getSelectionMenu(page)).toHaveCount(0)
+      await expect(wholeReplyHighlights(page)).toHaveCount(0)
+      expect(backendState.branchRequests).toBe(1)
+    })
+  }
+
+  test('409 on a drag selection names the text, not the reply (review M5)', async ({ page }) => {
+    backendState.branchFailNext = [{ code: 'CONFLICT', httpStatus: 409, message: 'SELECTION_ALREADY_BRANCHED' }]
+    await selectMarkdownTextAndWaitForMenu(page, QUOTE)
+    await branchWithFollowup(page, 'Dragged follow-up')
+    await expect.poll(() => backendState.branchRequests).toBe(1)
+
+    const reason = "Couldn't branch. This text already has a branch. Select different text."
+    await expect(page.getByText(reason, { exact: true })).toBeVisible()
+    await expect(page.getByRole('textbox')).toHaveValue('Dragged follow-up')
+    // A mouse press on Branch never takes focus (its long-press guard prevents the
+    // default), so a mouse user stays in the follow-up box, ready to edit (review H2).
+    await expect(page.getByRole('textbox')).toBeFocused()
+  })
+
+  test('a lost response: Branch again sends the same key, and one branch exists', async ({ page }) => {
+    backendState.branchFailNext = ['lost']
+
+    await branchFromKeyboard(page, 'Lost follow-up')
+    await expect.poll(() => backendState.branchRequests).toBe(1)
+    // route.abort() drops the whole batch: the branch request travelled alone (review L4).
+    expect(backendState.branchBatches).toEqual([['branchAndSendFollowup']])
+    await expectRefusalShown(page, 'Lost follow-up', "Couldn't branch. Try again.")
+
+    await page.keyboard.press('Enter')
+    await expect.poll(() => backendState.branchRequests).toBe(2)
+    await expect(getSelectionMenu(page)).toHaveCount(0)
+
+    expect(backendState.branchKeys[1]).toBe(backendState.branchKeys[0])
+    expect(persistedWholeReplyAnnotations()).toHaveLength(1)
+    await expect(wholeReplyHighlights(page).first()).toBeVisible()
+  })
+
+  test('a lost response, then an edited retry: refused as a duplicate, the branch shown, the edit kept (review M3)', async ({
+    page,
+  }) => {
+    backendState.branchFailNext = ['lost']
+    backendState.refuseDuplicateSelection = true
+    const listRequestsBefore = await settledListRequests()
+
+    await branchFromKeyboard(page, 'First text')
+    await expect.poll(() => backendState.branchRequests).toBe(1)
+    await expectRefusalShown(page, 'First text', "Couldn't branch. Try again.")
+    // The server wrote the branch before the response was lost; the refetch finds it.
+    await expect.poll(() => backendState.listRequests).toBeGreaterThan(listRequestsBefore)
+    expect(persistedWholeReplyAnnotations()).toHaveLength(1)
+
+    // Edit the follow-up, then Branch again.
+    await page.keyboard.press('Shift+Tab')
+    await expect(page.getByRole('textbox')).toBeFocused()
+    await page.keyboard.press('End')
+    await page.keyboard.type(' (edited)')
+    await page.keyboard.press('Tab')
+    await expect(getMenuBranchButton(page)).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect.poll(() => backendState.branchRequests).toBe(2)
+
+    // A fresh key: not replayed as a success with the first text, but refused.
+    expect(backendState.branchKeys[1]).not.toBe(backendState.branchKeys[0])
+    expect(backendState.branchTexts).toEqual(['First text', 'First text (edited)'])
+    await expectRefusalShown(page, 'First text (edited)', "Couldn't branch. This reply already has a branch.")
+    expect(persistedWholeReplyAnnotations()).toHaveLength(1)
+
+    // Closed: the branch the server holds is the one highlighted.
+    await page.keyboard.press('Escape')
+    await expect(getSelectionMenu(page)).toHaveCount(0)
+    await expect(wholeReplyHighlights(page).first()).toBeVisible()
+  })
+
+  test('a server error refetches the reply (the branch may exist) and keeps the menu (review M3)', async ({ page }) => {
+    backendState.branchFailNext = [{ code: 'INTERNAL_SERVER_ERROR', httpStatus: 500, message: 'boom' }]
+    const listRequestsBefore = await settledListRequests()
+
+    await branchFromKeyboard(page, 'Server error follow-up')
+    await expect.poll(() => backendState.branchRequests).toBe(1)
+
+    await expectRefusalShown(page, 'Server error follow-up', "Couldn't branch. Try again.")
+    await expect.poll(() => backendState.listRequests).toBeGreaterThan(listRequestsBefore)
+  })
+
+  test('rate limited: says so, and a retry sends the same key', async ({ page }) => {
+    backendState.branchFailNext = ['rate-limited']
+
+    await branchFromKeyboard(page, 'Too fast')
+    await expect.poll(() => backendState.branchRequests).toBe(1)
+    await expectRefusalShown(page, 'Too fast', "Couldn't branch. Too many requests — please slow down. Try again.")
+
+    await page.keyboard.press('Enter')
+    await expect.poll(() => backendState.branchRequests).toBe(2)
+    await expect(getSelectionMenu(page)).toHaveCount(0)
+    expect(backendState.branchKeys[1]).toBe(backendState.branchKeys[0])
+    expect(persistedWholeReplyAnnotations()).toHaveLength(1)
+  })
+
+  test('an unknown conflict: the retry sends a fresh key, once (review M6)', async ({ page }) => {
+    const unknownConflict = { code: 'CONFLICT', httpStatus: 409, message: 'Idempotency record exists without a branch node link.' } as const
+    backendState.branchFailNext = [unknownConflict, unknownConflict]
+
+    await branchFromKeyboard(page, 'Conflicted')
+    await expect.poll(() => backendState.branchRequests).toBe(1)
+    await expectRefusalShown(page, 'Conflicted', "Couldn't branch. Try again.")
+
+    await page.keyboard.press('Enter')
+    await expect.poll(() => backendState.branchRequests).toBe(2)
+    // The one renewal is spent: the line no longer says "Try again." (review L), but
+    // Branch still works and keeps the renewed key.
+    await expect(page.getByText("Couldn't branch.", { exact: true })).toBeVisible()
+    await page.keyboard.press('Enter')
+    await expect.poll(() => backendState.branchRequests).toBe(3)
+    await expect(getSelectionMenu(page)).toHaveCount(0)
+
+    const [first, second, third] = backendState.branchKeys
+    expect(second).not.toBe(first)
+    expect(third).toBe(second)
+  })
+
+  test('a stored failure shows again only over the selection it came from (review M4)', async ({ page }) => {
+    const reason = "Couldn't branch. This reply already has a branch."
+    backendState.branchFailNext = [{ code: 'CONFLICT', httpStatus: 409, message: 'SELECTION_ALREADY_BRANCHED' }]
+
+    await branchFromKeyboard(page, 'Kept with its failure')
+    await expect(page.getByText(reason, { exact: true })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(getSelectionMenu(page)).toHaveCount(0)
+
+    // Another selection on the same reply: the text comes back, the failure does not.
+    const coords = await getMarkdownTextSelectionCoords(page, 'Second item', 'whole-reply-section')
+    await page.mouse.move(coords.startX, coords.startY)
+    await page.mouse.down()
+    await page.mouse.move(coords.endX, coords.endY)
+    await page.mouse.up()
+    await expect(getSelectionMenu(page)).toBeVisible()
+    await expect(page.getByRole('textbox')).toHaveValue('Kept with its failure')
+    await expect(page.getByText(reason, { exact: true })).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect(getSelectionMenu(page)).toHaveCount(0)
+
+    // The same selection (the whole reply) again: its failure is shown with the text.
+    await branchFromReplyButton(page).click()
+    await expect(page.getByRole('textbox')).toHaveValue('Kept with its failure')
+    await expect(page.getByText(reason, { exact: true })).toBeVisible()
   })
 })
 

@@ -66,6 +66,8 @@ export const AssistantConversationMessage = ({
 }: AssistantConversationMessageProps) => {
   const citations = getRenderableCitations(message)
   const wholeReplyRef = useRef<WholeReplySelectionHandle>(null)
+  // Focus target when a drag-opened follow-up menu is dismissed (A11e).
+  const branchFromReplyRef = useRef<HTMLButtonElement>(null)
   const excerptId = useId()
   // Same gate as the annotation layer: inherited replies are read-only, and streaming or
   // optimistic replies have no persisted id to branch from.
@@ -104,6 +106,7 @@ export const AssistantConversationMessage = ({
               conversationModel={conversationModel}
               readOnly={readOnly}
               wholeReplyRef={wholeReplyRef}
+              fallbackFocusRef={branchFromReplyRef}
               onBranchFollowupCreated={onBranchFollowupCreated}
             >
               <ModelMarkdown content={message.content} />
@@ -114,6 +117,7 @@ export const AssistantConversationMessage = ({
         {canBranchFromReply ? (
           <div className="mt-1 flex justify-start">
             <Button
+              ref={branchFromReplyRef}
               type="button"
               variant="ghost"
               size="sm"
