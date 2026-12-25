@@ -188,9 +188,14 @@ export const AppSidebar = () => {
             state. The expanded footer is hidden while collapsed, and an open
             menu hides the page from assistive tech except explicit aria-live
             regions (and a menu cannot own one), so the announcement lives here.
-            The footer and the account menu show the same message visually. */}
+            The footer and the account menu show the same message visually.
+            LR-1 (A-T3e §6): only the sign-out failure is assertive; a failed
+            rename or delete leaves the workspace as it was, so it is polite. */}
         <p aria-live="assertive" className="sr-only">
-          {authError && !isAuthBootstrapPending ? authError : (workspaceActionError ?? '')}
+          {authError && !isAuthBootstrapPending ? authError : ''}
+        </p>
+        <p aria-live="polite" className="sr-only">
+          {authError && !isAuthBootstrapPending ? '' : (workspaceActionError ?? '')}
         </p>
         {/* Collapsed strip — desktop only. Rendered only while collapsed so the
             expand control is the one recovery path and is observable as such. */}

@@ -106,11 +106,19 @@ const rowName = (workspace: { title: string }) => new RegExp(`^${workspace.title
 
 const sidebar = () => screen.getByRole('navigation', { name: 'Workspace navigation' })
 /** The expanded account row is named after the user it shows (WCAG 2.5.3). */
-/** The sidebar's live region: announces failures whichever sidebar state is showing. */
-const announcer = () => sidebar().querySelector('[aria-live="assertive"]')
+/** The sidebar's polite live region: announces rename/delete failures whichever sidebar state is showing (LR-1). */
+const announcer = () => sidebar().querySelector('[aria-live="polite"]')
 /** The visible copy of a sidebar message (the live region repeats it for assistive tech). */
 const footerMessage = (text: RegExp) =>
   within(sidebar()).queryAllByText(text).find((el) => !el.hasAttribute('aria-live'))
+/** The sidebar's live regions whose text matches: an explicit `aria-live`, or a live role. */
+const liveRegionsWith = (text: RegExp) =>
+  Array.from(sidebar().querySelectorAll<HTMLElement>('[aria-live], [role="alert"], [role="status"], [role="log"]')).filter(
+    (region) => text.test(region.textContent ?? ''),
+  )
+/** A region's politeness: its `aria-live`, else its role's implicit value (alert is assertive). */
+const politenessOf = (region: HTMLElement) =>
+  region.getAttribute('aria-live') ?? (region.getAttribute('role') === 'alert' ? 'assertive' : 'polite')
 const accountRow = () => within(sidebar()).getByRole('button', { name: `${TEST_USER.displayName}, account menu` })
 
 /**
@@ -408,6 +416,68 @@ describe('signed-in shell layout (A10)', () => {
     await rename('Renamed')
     await waitFor(() => expect(footerMessage(/couldn’t/i)).toBeUndefined())
     expect(announcer()?.textContent).toBe('')
+  })
+
+  // LR-1 (A13 record; review L6): A-T3e §6 keeps assertive for blocking errors.
+  // A failed rename or delete leaves the workspace as it was, and a failed
+  // Outline load leaves the canvas, so each is announced politely.
+  describe('LR-1: non-blocking failures are announced politely (A-T3e §6)', () => {
+    const failingActions = () =>
+      trpcFetch({
+        workspacesList: () => WORKSPACES,
+        workspaceUpdate: () => {
+          throw new Error('Failed to fetch')
+        },
+        workspaceDelete: () => {
+          throw new Error('Failed to fetch')
+        },
+      })
+    const openActions = async () => {
+      fireEvent.keyDown(await within(sidebar()).findByRole('button', { name: `Actions for ${WORKSPACES[0].title}` }), {
+        key: 'Enter',
+      })
+      return screen.findByRole('menu')
+    }
+
+    it('a failed rename', async () => {
+      renderWithProviders(<WorkspaceLayout />, { authStatus: 'authenticated', fetchImpl: failingActions() })
+      fireEvent.click(within(await openActions()).getByRole('menuitem', { name: /rename/i }))
+      const input = await within(sidebar()).findByRole('textbox', { name: 'Workspace name' })
+      fireEvent.change(input, { target: { value: 'Renamed' } })
+      fireEvent.keyDown(input, { key: 'Enter' })
+      fireEvent.blur(input)
+
+      await waitFor(() => expect(liveRegionsWith(/couldn’t rename/i)).not.toHaveLength(0))
+      expect(liveRegionsWith(/couldn’t rename/i).map(politenessOf)).toEqual(['polite'])
+    })
+
+    it('a failed delete', async () => {
+      renderWithProviders(<WorkspaceLayout />, { authStatus: 'authenticated', fetchImpl: failingActions() })
+      fireEvent.click(within(await openActions()).getByRole('menuitem', { name: /delete/i }))
+      fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Delete' }))
+
+      await waitFor(() => expect(liveRegionsWith(/couldn’t delete/i)).not.toHaveLength(0))
+      expect(liveRegionsWith(/couldn’t delete/i).map(politenessOf)).toEqual(['polite'])
+    })
+
+    it('a failed Outline load', async () => {
+      renderWithProviders(<WorkspaceLayout />, {
+        authStatus: 'authenticated',
+        fetchImpl: trpcFetch({
+          workspacesList: () => WORKSPACES,
+          nodesByWorkspace: () => {
+            throw new Error('Connection reset')
+          },
+        }),
+      })
+      await within(sidebar()).findByRole('button', { name: rowName(WORKSPACES[0]) })
+      const outlineTab = within(sidebar()).getByRole('tab', { name: 'Outline' })
+      fireEvent.mouseDown(outlineTab, { button: 0 })
+      fireEvent.click(outlineTab)
+
+      await waitFor(() => expect(liveRegionsWith(/could not load the outline/i)).not.toHaveLength(0))
+      expect(liveRegionsWith(/could not load the outline/i).map(politenessOf)).toEqual(['polite'])
+    })
   })
 
   it('rename ended from the keyboard returns focus to the renamed row (A12c, R-04)', async () => {
