@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import type { MouseEvent, RefObject } from 'react'
+import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent, RefObject } from 'react'
 import { ICONS } from '../../lib/icons'
 import { boxHeight, visibleBox } from '../../lib/visibleBox'
 import { useRaiseAnnotatorPopup } from './annotatorPopupLayer'
@@ -522,6 +522,29 @@ export const AssistantSelectionMenu = ({
     dismissAndRestoreFocus()
   }
 
+  // A13f (gate 6): Left/Right (wrapping) and Home/End walk the suggestions, as
+  // in a toolbar. Each one stays a Tab stop too: the menu's Tab order is
+  // A11e's keyboard model, pinned in a11y-reflow (review M2).
+  const handleSuggestionKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+    const chips = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button'))
+    const current = chips.indexOf(event.target as HTMLButtonElement)
+    if (current < 0 || chips.length === 0) return
+    const next =
+      event.key === 'ArrowRight'
+        ? (current + 1) % chips.length
+        : event.key === 'ArrowLeft'
+          ? (current - 1 + chips.length) % chips.length
+          : event.key === 'Home'
+            ? 0
+            : event.key === 'End'
+              ? chips.length - 1
+              : null
+    if (next === null) return
+    event.preventDefault()
+    chips[next]!.focus()
+  }
+
   const handleSuggestionClick = (suggestion: string) => {
     if (inputText.trim()) {
       setSuggestionConflictError(SUGGESTION_CONFLICT)
@@ -543,10 +566,19 @@ export const AssistantSelectionMenu = ({
   // is above its height and nothing changes. A scroll inside it stops at its
   // ends (`overscroll-contain`, A12a review L2): it does not chain to the list
   // or panel behind it, which would move the reply the popup is placed over.
+  //
+  // A13f (gate 6): a named, non-modal dialog — focus is not trapped (the
+  // library's focus manager is `modal={false}`, and Tab out closes it, A11e).
+  // It is not portalled to <body>: the annotator's popup places it, and the
+  // width (`cqi` against the list), the height cap (the panel's visible box)
+  // and the clip as the reply scrolls away all come from rendering inside the
+  // conversation. `asPortal` would lose all three; see the A13f report.
   return (
     <div
       data-followup-menu=""
       ref={menuRef}
+      role="dialog"
+      aria-label="Follow-up on the selection"
       className="relative w-[calc(100cqi-1.25rem)] min-w-0 max-w-prose overflow-x-hidden overflow-y-auto overscroll-contain rounded-lg border border-border-strong bg-bg-default shadow-overlay"
       style={fitHeight === null ? undefined : { maxHeight: `${fitHeight}px` }}
     >
@@ -588,7 +620,12 @@ export const AssistantSelectionMenu = ({
         </p> */}
 
         {/* 3. Suggestions row — horizontal scroll, narrower than input */}
-        <div className="sugg-row mx-1 mb-2 flex gap-1.5 overflow-x-auto rounded-md px-2 py-1.5" style={{ scrollbarWidth: 'thin', scrollbarColor: 'var(--color-border-strong) transparent' }}>
+        <div
+          role="group"
+          aria-label="Suggested follow-ups"
+          onKeyDown={handleSuggestionKeyDown}
+          className="sugg-row mx-1 mb-2 flex gap-1.5 overflow-x-auto rounded-md px-2 py-1.5"
+          style={{ scrollbarWidth: 'thin', scrollbarColor: 'var(--color-border-strong) transparent' }}>
           {BRANCH_SUGGESTIONS.map((suggestion) => (
             // A11d (P5.1): chips size relative to the row (at most 40% of it),
             // at least a 24px target, truncating with an ellipsis.
