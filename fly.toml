@@ -2,10 +2,14 @@
 #
 # Non-secret configuration only. Every credential (DATABASE_URL, SUPABASE_URL,
 # SUPABASE_SERVICE_ROLE_KEY, CORS_ORIGIN, OPENAI_API_KEY) is set as Fly app configuration at
-# provisioning time and never appears here. CORS_ORIGIN is deliberately absent: the exact Vercel
+# provisioning time and never appears here. So is AUTH_ALLOWED_EMAILS when the sign-in allowlist
+# is used: not a credential, but it is reviewers' email addresses, which do not belong in a public
+# repository. CORS_ORIGIN is deliberately absent: the exact Vercel
 # origin does not exist until the owner provisions it, and no code change is needed for hosted CORS
 # -- isAllowedCorsOrigin in server/src/index.ts switches to an exact allowlist as soon as
-# CORS_ORIGIN is non-empty and never widens to a credentials-enabled wildcard.
+# CORS_ORIGIN is non-empty and never widens to a credentials-enabled wildcard. Until it is set the
+# server refuses to start (assertCorsOriginConfigured in server/src/auth/constants.ts), so a
+# hosted API never falls back to the loopback development origins.
 #
 # The image is authored by A-T1 (repo-root Dockerfile), not by this ticket. Its published contract:
 #   ENTRYPOINT []   CMD ["node", "--import", "tsx", "src/index.ts"]

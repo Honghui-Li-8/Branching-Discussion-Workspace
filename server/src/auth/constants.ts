@@ -76,6 +76,33 @@ export const assertHostedAuthCredentialsPresent = (): void => {
   }
 }
 
+// The exact browser origins allowed to call this API with credentials, parsed once so the startup
+// guard below and the CORS middleware in index.ts agree on what "configured" means: a value of only
+// commas or whitespace counts as unset.
+export const getConfiguredCorsOrigins = (): string[] =>
+  (process.env.CORS_ORIGIN ?? '')
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean)
+
+// Without CORS_ORIGIN the CORS middleware falls back to admitting loopback :51xx origins with
+// credentials. That fallback is for local development only; hosted session cookies are
+// SameSite=None, so a host must name its exact client origin instead of inheriting it.
+export const assertCorsOriginConfigured = (): void => {
+  if (isDevelopmentAppEnv()) {
+    return
+  }
+
+  if (getConfiguredCorsOrigins().length === 0) {
+    throw new Error(
+      'Refusing to start: CORS_ORIGIN must be set outside APP_ENV=development; ' +
+        'without it the API would accept credentialed requests from local development origins. ' +
+        'Set it in the host configuration to the exact client origin(s), comma-separated, ' +
+        'or set APP_ENV=development for local work.',
+    )
+  }
+}
+
 // AUTH_BACKDOOR_TOKEN is no longer read as a credential. Outside development the startup guard
 // above rejects it outright; inside development it would otherwise be ignored in silence, leaving
 // a developer with a working-looking config and a bare 401.

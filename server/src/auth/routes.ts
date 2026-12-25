@@ -21,6 +21,7 @@ import {
   getOrCreateUserFromVerifiedIdentity,
   verifyThirdPartyToken,
 } from './provider.js'
+import { getSignInAllowlist, isSignInAllowed } from './signInAllowlist.js'
 import type { LoginRequestBody, SessionUser } from './types.js'
 import { createLogger } from '../logging/logger.js'
 
@@ -85,6 +86,16 @@ export const handleLogin = async (req: Request, res: Response): Promise<void> =>
     } else {
       const provider = normalizeProvider(body.provider)
       const verifiedIdentity = await verifyThirdPartyToken(token, provider)
+      // Checked before any user row exists, so a refused identity leaves nothing behind.
+      if (!isSignInAllowed(verifiedIdentity, getSignInAllowlist())) {
+        logger.warn('[auth] Sign-in refused: identity is not on the allowlist.', {
+          auth_mode: 'third_party',
+        })
+        res.status(403).json({
+          error: 'This copy of Trellis is invite-only, and this account is not on the list.',
+        })
+        return
+      }
       user = await getOrCreateUserFromVerifiedIdentity(verifiedIdentity)
     }
   } catch (error) {

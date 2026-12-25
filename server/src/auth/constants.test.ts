@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals'
 import {
+  assertCorsOriginConfigured,
   assertHostedAuthCredentialsPresent,
   assertSafeHostedAuthConfig,
   evaluateLocalAuthPolicy,
@@ -182,6 +183,51 @@ describe('assertHostedAuthCredentialsPresent', () => {
     process.env.APP_ENV = 'review'
     expect(() => assertHostedAuthCredentialsPresent()).toThrow(/host secret storage/)
     expect(() => assertHostedAuthCredentialsPresent()).toThrow(/set APP_ENV=development/)
+  })
+})
+
+describe('assertCorsOriginConfigured', () => {
+  afterEach(() => {
+    delete process.env.APP_ENV
+    delete process.env.CORS_ORIGIN
+  })
+
+  test('throws naming CORS_ORIGIN when it is unset outside development', () => {
+    process.env.APP_ENV = 'review'
+    expect(() => assertCorsOriginConfigured()).toThrow(/CORS_ORIGIN/)
+  })
+
+  test('throws when CORS_ORIGIN is blank or holds only separators outside development', () => {
+    process.env.APP_ENV = 'review'
+    process.env.CORS_ORIGIN = ''
+    expect(() => assertCorsOriginConfigured()).toThrow(/CORS_ORIGIN/)
+
+    process.env.CORS_ORIGIN = ' , '
+    expect(() => assertCorsOriginConfigured()).toThrow(/CORS_ORIGIN/)
+  })
+
+  test('throws when APP_ENV is unset and CORS_ORIGIN is unset (fail closed)', () => {
+    expect(() => assertCorsOriginConfigured()).toThrow(/CORS_ORIGIN/)
+  })
+
+  test('does not throw when CORS_ORIGIN is set outside development', () => {
+    process.env.APP_ENV = 'review'
+    process.env.CORS_ORIGIN = 'https://review.example.com'
+    expect(() => assertCorsOriginConfigured()).not.toThrow()
+  })
+
+  test('does not throw in APP_ENV=development, where the loopback fallback applies', () => {
+    process.env.APP_ENV = 'development'
+    expect(() => assertCorsOriginConfigured()).not.toThrow()
+
+    process.env.CORS_ORIGIN = ''
+    expect(() => assertCorsOriginConfigured()).not.toThrow()
+  })
+
+  test('does not echo configured values into the failure message', () => {
+    process.env.APP_ENV = 'test-sentinel-app-env'
+    expect(() => assertCorsOriginConfigured()).toThrow(/CORS_ORIGIN/)
+    expect(() => assertCorsOriginConfigured()).not.toThrow(/test-sentinel-app-env/)
   })
 })
 
