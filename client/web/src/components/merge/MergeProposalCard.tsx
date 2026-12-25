@@ -55,11 +55,12 @@ const useHoverNone = () => useSyncExternalStore(subscribeHoverNone, readHoverNon
  * A11b: the merge proposal in the branch's thread (spec "Proposal states,
  * action priority and status locations"). Pending, it is a labelled group
  * the panel focuses when a proposal is ready, led by "Approve and bring back",
- * whose consequence is its tooltip and description (q-a); Edit and Reject
- * open labelled forms in place. Every action's state comes from
- * `deriveProposalCard`. Outcomes that outlive the card (a revision, an
- * approval, a conflict) go to the panel through `useMergeReview` and
- * `onNodeIsMerged`. In inherited history it is content only (S19).
+ * whose consequence is its tooltip and description (q-a); Edit and Request
+ * revision (internally `reject`) open labelled forms in place. Every
+ * action's state comes from `deriveProposalCard`. Outcomes that outlive the
+ * card (a revision, an approval, a conflict) go to the panel through
+ * `useMergeReview` and `onNodeIsMerged`. In inherited history it is content
+ * only (S19).
  */
 export const MergeProposalCard = ({
   message,
@@ -374,7 +375,7 @@ export const MergeProposalCard = ({
     )
   } else {
     const parent = review.parentTitle ? `"${review.parentTitle}"` : 'the parent'
-    const consequence = `Approving adds this conclusion to ${parent} and makes this branch read-only.`
+    const consequence = `Approving adds this conclusion to ${parent}. This branch then takes no new messages; you can still branch from its replies.`
     const approveAria = mergeControlAria(card.approve, reasonId)
     const approve = (
       <Button
@@ -437,7 +438,7 @@ export const MergeProposalCard = ({
             {...mergeControlAria(card.reject, reasonId)}
             onClick={card.reject.state === 'enabled' ? () => switchMode('rejecting', 'field') : undefined}
           >
-            Reject
+            Request revision
           </Button>
         </div>
       </>

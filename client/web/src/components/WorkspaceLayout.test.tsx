@@ -264,6 +264,8 @@ describe('signed-in shell layout (A10)', () => {
     fireEvent.keyDown(trigger, { key: 'Enter' })
     const menu = await screen.findByRole('menu')
     expect(within(menu).getByRole('menuitem', { name: /rename/i })).toBeTruthy()
+    // FA-02: no permanently disabled Duplicate — a dead control is hidden, not shown.
+    expect(within(menu).queryByRole('menuitem', { name: /duplicate/i })).toBeNull()
     // A13 stage 2: the open menu itself is scanned (it portals into the body).
     expect(await seriousViolations(container)).toHaveLength(0)
     fireEvent.click(within(menu).getByRole('menuitem', { name: /delete/i }))
@@ -303,6 +305,8 @@ describe('signed-in shell layout (A10)', () => {
     const menu = await screen.findByRole('menu')
     expect(within(menu).getByRole('menuitem', { name: /rename/i })).toBeTruthy()
     expect(within(menu).getByRole('menuitem', { name: /delete/i })).toBeTruthy()
+    // FA-02: the context menu matches the overflow menu — no dead Duplicate.
+    expect(within(menu).queryByRole('menuitem', { name: /duplicate/i })).toBeNull()
     // A13 stage 2 (Surface row 8): scanned while open.
     expect(await seriousViolations(container)).toHaveLength(0)
   })

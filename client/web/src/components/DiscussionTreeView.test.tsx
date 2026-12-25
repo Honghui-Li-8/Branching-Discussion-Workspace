@@ -1055,8 +1055,8 @@ describe('discussion tree seam (A11a)', () => {
       await findCard('Wide child 1')
       openFromTree('Wide child 1')
       // The open node is folded away while its conversation stays open.
-      fireEvent.click(within(card('Wide child 1')).getByRole('button', { name: 'Options for Wide child 1' }))
-      fireEvent.click(within(card('Wide child 1')).getByRole('menuitem', { name: 'Fold' }))
+      openOptions('Wide child 1')
+      fireEvent.click(within(optionsMenu('Wide child 1')).getByRole('menuitem', { name: 'Fold' }))
       await waitFor(() => expect(within(treeRegion()).queryByRole('treeitem', { name: 'Wide child 1' })).toBeNull())
 
       closeFromPanel(store)

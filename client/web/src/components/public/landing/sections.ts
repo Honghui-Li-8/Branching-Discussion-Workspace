@@ -47,7 +47,8 @@ export const LANDING_BLOCKS = [
     anchorId: undefined,
     eyebrow: 'Examples',
     title: 'Use cases',
-    subtitle: 'Seed workspaces, available as starting examples after sign-in.',
+    subtitle:
+      'Starting examples. After sign-in, a sample workspace is in your sidebar; all examples are under New workspace › Start from example.',
     tone: 'subtle',
   },
   {
