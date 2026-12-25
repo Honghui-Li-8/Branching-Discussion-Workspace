@@ -850,11 +850,14 @@ test.describe('responsive sweep — tree menus across a resize (A12c review M1)'
     const menu = TREE_MENUS.find((candidate) => candidate.row === 'S9')!
     const tree = await openTreeForMenus(page, { width: 390, height: 500 })
     const open = await openTreeMenu(page, tree, menu, RESIZE_CARD.S9)
-    await expect(menu.shown(open)).toBeFocused()
+    // A13f: a pointer-opened Radix menu focuses the menu itself, a keyboard-opened one its first item.
+    const focusInside = () => open.evaluate((el) => el.contains(document.activeElement))
+    await expect.poll(focusInside, { message: 'focus moved into the menu on open' }).toBe(true)
     await atSize(page, { width: 390, height: 844 })
     // Long enough for a resize observer and a re-render to have closed it.
     await page.waitForTimeout(300)
-    await expect(menu.shown(open), 'still open, its item still focused').toBeFocused()
+    await expect(menu.shown(open), 'still open').toBeVisible()
+    expect(await focusInside(), 'focus still inside the menu').toBe(true)
     await expectOverlayInViewport(open, '"N+" menu after the viewport grew', page.locator(CANVAS))
   })
 })
