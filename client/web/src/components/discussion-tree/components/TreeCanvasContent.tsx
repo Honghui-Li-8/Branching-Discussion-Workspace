@@ -53,7 +53,8 @@ export const TreeCanvasContent = ({
       {isLoading && !layout ? (
         <p className="m-0 p-6 text-body text-text-muted">Loading workspace tree...</p>
       ) : error && !layout ? (
-        <p className="m-0 p-6 text-body text-error-default">Failed to load workspace tree: {error.message}</p>
+        // CR-1: an opaque background, so a grid line never crosses the error text (4.27:1 on it).
+        <p className="m-0 bg-bg-default p-6 text-body text-error-default">Failed to load workspace tree: {error.message}</p>
       ) : !layout ? (
         <p className="m-0 p-6 text-body text-text-muted">No nodes in this workspace yet.</p>
       ) : (

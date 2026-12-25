@@ -10,12 +10,16 @@
  * role, name, text, aria state and store-visible outcome only; every state
  * also runs the ADR-0004 axe scan at the serious/critical threshold.
  */
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 
 import { DiscussionTreeView } from './DiscussionTreeView'
 import { renderWithProviders } from '../testing/renderWithProviders'
 import { trpcFetch } from '../testing/trpcFetch'
 import { seriousViolations } from '../testing/axe'
+import { BARS, colourClasses, pairRatio, parseTheme } from '../testing/contrast'
 import { tabStops } from '../testing/tabStops'
 import { installMatchMedia, type MatchMediaControl } from '../testing/matchMedia'
 import { useLayoutMode } from './shell/useLayoutMode'
@@ -152,6 +156,33 @@ const treeRegion = () => {
   if (!section) throw new Error('the tree view is not rendered')
   return section
 }
+/** The app's colour tokens, resolved to hex (as `ui/contrast.test.ts` reads them). */
+const theme = parseTheme(
+  readFileSync(join(__dirname, '../index.css'), 'utf8'),
+  readFileSync(require.resolve('tailwindcss/theme.css'), 'utf8'),
+)
+
+/**
+ * The theme colours painted behind `element`: the nearest ancestor-or-self
+ * with an opaque background colour class, plus every `var(--color-*)` a
+ * background image between them paints (the canvas's grid lines), which a
+ * glyph can sit on wherever the text lands.
+ */
+const surfacesBehind = (element: HTMLElement): string[] => {
+  const images: string[] = []
+  for (let node: HTMLElement | null = element; node; node = node.parentElement) {
+    const style = node.getAttribute('style') ?? ''
+    if (style.includes('background-image')) {
+      images.push(...[...style.matchAll(/var\(--color-([a-z0-9-]+)\)/g)].map((m) => m[1]))
+    }
+    const backgrounds = colourClasses(node.getAttribute('class') ?? '', theme)
+      .filter((c) => c.kind === 'bg' && c.variant === '' && !c.token.includes('/'))
+      .map((c) => c.token)
+    if (backgrounds.length > 0) return [...new Set([...backgrounds, ...images])]
+  }
+  return [...new Set(['bg-default', ...images])]
+}
+
 /** Every rendered card: each is a treeitem named by its title. */
 const cards = () => within(treeRegion()).queryAllByRole('treeitem')
 /** The card whose title is `title`. */
@@ -247,6 +278,33 @@ describe('discussion tree seam (A11a)', () => {
     expect(await within(await screen.findByRole('region', { name: 'Discussion tree view' })).findByText(/failed to load workspace tree/i)).toBeTruthy()
     expect(cards()).toHaveLength(0)
     expect(await seriousViolations(container)).toHaveLength(0)
+  })
+
+  // CR-1 (A13 record; review L5): the line was 4.83:1 on the canvas but 4.27:1
+  // where a 1 px grid line crosses a glyph. Token arithmetic, as the ui/ ledger
+  // does it: the text colour against every theme colour painted behind it.
+  it('failed load: the failure line clears 4.5:1 on everything the canvas paints behind it, grid lines included (CR-1)', async () => {
+    renderTree(
+      [],
+      trpcFetch({
+        workspacesList: () => [WORKSPACE],
+        nodesByWorkspace: () => {
+          throw new Error('Connection reset')
+        },
+      }),
+    )
+
+    const line = await within(await screen.findByRole('region', { name: 'Discussion tree view' })).findByText(
+      /failed to load workspace tree/i,
+    )
+    const [text] = colourClasses(line.getAttribute('class') ?? '', theme).filter((c) => c.kind === 'text')
+    expect(text?.token).toBe('error-default')
+    const behind = surfacesBehind(line)
+    expect(behind.length).toBeGreaterThan(0)
+    const below = behind
+      .map((surface) => ({ surface, ratio: Math.round(pairRatio(theme, text.token, surface) * 100) / 100 }))
+      .filter(({ surface }) => pairRatio(theme, text.token, surface) < BARS.text)
+    expect(below).toEqual([])
   })
 
   it('populated: one card per visible node of the intro-shaped workspace', async () => {
