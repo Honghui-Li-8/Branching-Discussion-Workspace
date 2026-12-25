@@ -33,6 +33,7 @@ describe('auth provider', () => {
         user: {
           id: 'uid-1',
           email: 'a@b.com',
+          email_confirmed_at: '2026-12-24T00:00:00Z',
           user_metadata: {
             full_name: 'A B',
           },
@@ -45,6 +46,7 @@ describe('auth provider', () => {
       provider: 'supabase',
       externalUserId: 'uid-1',
       email: 'a@b.com',
+      emailVerified: true,
       displayName: 'A B',
     })
     expect(mockGetUser).toHaveBeenCalledWith('valid-token')

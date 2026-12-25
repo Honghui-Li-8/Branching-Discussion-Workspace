@@ -42,6 +42,9 @@ export const verifyThirdPartyToken = async (
     provider: 'supabase',
     externalUserId: user.id,
     email: user.email ?? null,
+    // Google sign-ins arrive confirmed. An email/password sign-up with confirmation turned off
+    // does not, and must not be able to claim an allowlisted address.
+    emailVerified: Boolean(user.email && user.email_confirmed_at),
     displayName:
       typeof user.user_metadata?.full_name === 'string'
         ? user.user_metadata.full_name

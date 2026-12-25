@@ -11,10 +11,14 @@ import { createAppRouterContext } from './trpcContext.js'
 import { registerConversationStreamRoutes } from './chat/stream/routes.js'
 import { createLogger, getServerLogLevel } from './logging/logger.js'
 import {
+  assertCorsOriginConfigured,
+  assertHostedAuthCredentialsPresent,
   assertSafeHostedAuthConfig,
+  getConfiguredCorsOrigins,
   isLoopbackOrigin,
   warnOnRetiredDevAuthAlias,
 } from './auth/constants.js'
+import { SIGN_IN_ALLOWLIST_ENV, assertSignInAllowlistValid } from './auth/signInAllowlist.js'
 import { loadEnvFiles } from './env.js'
 
 // First statement in the module body: everything below reads process.env, including the
@@ -26,11 +30,27 @@ const app = express()
 const PORT = Number(process.env.PORT) || 3001
 const logger = createLogger('server')
 
+// One place in the codebase decides whether this server may serve traffic. Order matters: a host
+// that wrongly carries dev-auth configuration is rejected for that reason rather than for a
+// missing Supabase key. The thrown error names the offending or missing variables and never
+// prints their values.
+let allowedSignInCount: number | null = null
 try {
   assertSafeHostedAuthConfig()
+  assertHostedAuthCredentialsPresent()
+  assertCorsOriginConfigured()
+  allowedSignInCount = assertSignInAllowlistValid()
 } catch (error) {
-  logger.error('Refusing to start: unsafe development-auth configuration detected.', { error })
+  logger.error('Refusing to start: auth configuration rejected.', { error })
   process.exit(1)
+}
+
+// The count, never the addresses: the operator can see the gate is on without the log holding
+// reviewers' emails.
+if (allowedSignInCount === null) {
+  logger.info(`Sign-in allowlist off (${SIGN_IN_ALLOWLIST_ENV} not set): any verified identity may sign in.`)
+} else {
+  logger.info(`Sign-in allowlist on: ${allowedSignInCount} email address(es) may sign in.`)
 }
 
 warnOnRetiredDevAuthAlias((message) => {
@@ -97,12 +117,7 @@ export const streamLimiter: RequestHandler = rateLimit({
 
 const DEV_ORIGIN_PORT_PATTERN = /:51\d{2}$/
 
-const configuredAllowedOrigins = new Set(
-  (process.env.CORS_ORIGIN ?? '')
-    .split(',')
-    .map((origin) => origin.trim())
-    .filter(Boolean),
-)
+const configuredAllowedOrigins = new Set(getConfiguredCorsOrigins())
 
 // Share one definition of "loopback" with the local-auth gate. Without this, the client could
 // pass its own hostname check on 127.0.0.1, render the local sign-in button, and then have the
