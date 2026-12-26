@@ -1646,7 +1646,11 @@ test.describe('follow-up draft is kept; Escape closes (A11e)', () => {
     await expect.poll(() => backendState.branchRequests).toBe(1)
     await expect(getSelectionMenu(page)).toHaveCount(0)
 
-    await openFromReply(page)
+    // FA-17: the whole reply now has a branch, so its button says so instead of
+    // opening; part of the reply still opens the menu, with no draft in it.
+    await expect(branchFromReplyButton(page)).toHaveAttribute('aria-disabled', 'true')
+    await expect(wholeReplySection(page).getByText('This reply already has a branch.')).toBeAttached()
+    await dragSelectInWholeReply(page, 'Second item')
     await expect(page.getByRole('textbox')).toHaveValue('')
   })
 

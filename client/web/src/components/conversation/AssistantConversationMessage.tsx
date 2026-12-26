@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { TreeMessage } from '../../types/tree'
 import type { BranchFollowupBootstrap } from '../discussion-tree/hooks/useDiscussionTreeUiState'
 import {
@@ -10,6 +10,7 @@ import {
   type WholeReplySelectionHandle,
 } from './AssistantMessageAnnotations'
 import { isPersistedMessageId } from './assistantAnnotationLogic'
+import { REPLY_ALREADY_BRANCHED } from './branchFailureReason'
 import { ModelMarkdown } from './ModelMarkdown'
 import { DEBUG_RAW_MARKDOWN } from '../../devFlags'
 import { Button } from '../ui/button'
@@ -69,6 +70,13 @@ export const AssistantConversationMessage = ({
   // Focus target when a drag-opened follow-up menu is dismissed (A11e).
   const branchFromReplyRef = useRef<HTMLButtonElement>(null)
   const excerptId = useId()
+  const alreadyBranchedId = useId()
+  // FA-17: a reply with a branch from the whole of it cannot be branched from
+  // as a whole again (the server refuses it). The button stays, so the reply's
+  // control and its focus target do not move, but it is unavailable and says
+  // why up front, instead of failing after a follow-up is typed. Branching from
+  // part of the reply still works, merged branches included (owner D7).
+  const [isWholeReplyBranched, setIsWholeReplyBranched] = useState(false)
   // Same gate as the annotation layer: inherited replies are read-only, and streaming or
   // optimistic replies have no persisted id to branch from.
   const canBranchFromReply =
@@ -107,6 +115,7 @@ export const AssistantConversationMessage = ({
               readOnly={readOnly}
               wholeReplyRef={wholeReplyRef}
               fallbackFocusRef={branchFromReplyRef}
+              onWholeReplyBranchedChange={setIsWholeReplyBranched}
               onBranchFollowupCreated={onBranchFollowupCreated}
             >
               <ModelMarkdown content={message.content} />
@@ -115,19 +124,36 @@ export const AssistantConversationMessage = ({
         </div>
 
         {canBranchFromReply ? (
-          <div className="mt-1 flex justify-start">
+          <div className="mt-1 flex flex-wrap items-center justify-start gap-x-2">
             <Button
               ref={branchFromReplyRef}
               type="button"
               variant="ghost"
               size="sm"
-              className={cn('text-text-secondary focus-visible:ring-focus', REVEAL_ON_REPLY_HOVER_OR_FOCUS)}
-              aria-describedby={excerptId}
-              onClick={(event) => wholeReplyRef.current?.selectWholeReply(event.currentTarget)}
+              className={cn(
+                'text-text-secondary focus-visible:ring-focus',
+                REVEAL_ON_REPLY_HOVER_OR_FOCUS,
+                isWholeReplyBranched && 'cursor-default hover:bg-transparent active:bg-transparent',
+              )}
+              aria-disabled={isWholeReplyBranched || undefined}
+              aria-describedby={isWholeReplyBranched ? `${alreadyBranchedId} ${excerptId}` : excerptId}
+              onClick={
+                isWholeReplyBranched
+                  ? undefined
+                  : (event) => wholeReplyRef.current?.selectWholeReply(event.currentTarget)
+              }
             >
               <ICONS.branch className="h-4 w-4" aria-hidden="true" />
               Branch from this reply
             </Button>
+            {isWholeReplyBranched ? (
+              <span
+                id={alreadyBranchedId}
+                className={cn('text-caption text-text-muted', REVEAL_ON_REPLY_HOVER_OR_FOCUS)}
+              >
+                {REPLY_ALREADY_BRANCHED}
+              </span>
+            ) : null}
             {/* Hidden, but read as the button's description: which reply it branches from. */}
             <span id={excerptId} hidden>
               {`Reply: ${replyExcerpt(message.content)}`}

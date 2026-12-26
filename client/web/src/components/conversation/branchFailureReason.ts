@@ -41,6 +41,13 @@ type BranchFailureContext = {
 
 const SELECTION_ALREADY_BRANCHED = 'SELECTION_ALREADY_BRANCHED'
 
+/**
+ * The reason a reply cannot be branched from as a whole again: said after a
+ * refused attempt, and (FA-17) up front beside a "Branch from this reply" that
+ * would be refused. Owner copy (placeholder).
+ */
+export const REPLY_ALREADY_BRANCHED = 'This reply already has a branch.'
+
 const failure = (
   reason: string | null,
   { retryable, mayHaveWritten = false, renewKey = false }: { retryable: boolean; mayHaveWritten?: boolean; renewKey?: boolean },
@@ -73,8 +80,7 @@ export const describeBranchFailure = (
     case 'CONFLICT':
       if (error.message === SELECTION_ALREADY_BRANCHED) {
         return wholeReply
-          ? // owner copy (placeholder)
-            failure('This reply already has a branch.', { retryable: false })
+          ? failure(REPLY_ALREADY_BRANCHED, { retryable: false })
           : failure('This text already has a branch. Select different text.', { retryable: false })
       }
       // A second unknown conflict after the fresh key: retrying cannot help, so
