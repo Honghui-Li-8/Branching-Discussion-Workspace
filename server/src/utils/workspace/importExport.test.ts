@@ -161,7 +161,7 @@ describe('workspace import/export utilities', () => {
       },
     ])
 
-    queryMock.mockResolvedValue({
+    queryMock.mockResolvedValueOnce({
       rows: [
         {
           id: SOURCE_ROOT_MESSAGE_ID,
@@ -181,6 +181,8 @@ describe('workspace import/export utilities', () => {
         },
       ],
     } as never)
+    // No highlights in this workspace.
+    queryMock.mockResolvedValueOnce({ rows: [] } as never)
 
     const exported = await exportWorkspaceToJsonFile(SOURCE_WORKSPACE_ID, filePath)
 

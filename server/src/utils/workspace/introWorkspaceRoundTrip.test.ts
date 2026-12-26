@@ -64,12 +64,27 @@ type StoredMessage = {
   role: WorkspaceExportPayload['messages'][number]['role']
   content: string
   created_at: string
+  metadata: Record<string, unknown>
+}
+
+type StoredAnnotation = {
+  id: string
+  message_id: string
+  leads_to_node_id: string | null
+  kind: string
+  quote: string
+  start_offset: number | null
+  end_offset: number | null
+  selector_json: unknown
+  created_by_user_id: string
+  idempotency_key: string
 }
 
 type FakeStore = {
   workspaceById: Map<string, StoredWorkspace>
   nodeById: Map<string, StoredNode>
   messageById: Map<string, StoredMessage>
+  annotationById: Map<string, StoredAnnotation>
   users: Set<string>
 }
 
@@ -89,6 +104,21 @@ const SEED_CASES: ReadonlyArray<[label: string, jsonPath: string, exportFileName
   ['guided example', GUIDED_EXAMPLE_JSON_PATH, 'guided-example.exported.json'],
 ]
 
+/** Swaps every id in `text` that `ids` knows for its counterpart. */
+const swapIds = (text: string, ids: Record<string, string>): string =>
+  Object.entries(ids).reduce((out, [from, to]) => out.split(from).join(to), text)
+
+/** A message's metadata with every id string swapped through `ids`. */
+const swapMetadataIds = (
+  metadata: Record<string, unknown> | undefined,
+  ids: Record<string, string>,
+): Record<string, unknown> | undefined =>
+  metadata === undefined
+    ? undefined
+    : Object.fromEntries(
+        Object.entries(metadata).map(([key, value]) => [key, typeof value === 'string' && ids[value] ? ids[value] : value]),
+      )
+
 const makeUuid = (index: number): string =>
   `00000000-0000-4000-8000-${index.toString(16).padStart(12, '0')}`
 
@@ -106,6 +136,13 @@ const canonicalizePayload = (payload: WorkspaceExportPayload): WorkspaceExportPa
   messages: [...payload.messages].sort((left, right) =>
     left.sourceMessageId.localeCompare(right.sourceMessageId),
   ),
+  ...(payload.annotations
+    ? {
+        annotations: [...payload.annotations].sort((left, right) =>
+          left.sourceAnnotationId.localeCompare(right.sourceAnnotationId),
+        ),
+      }
+    : {}),
 })
 
 const setupFakeDatabase = (
@@ -121,6 +158,7 @@ const setupFakeDatabase = (
     workspaceById: new Map<string, StoredWorkspace>(),
     nodeById: new Map<string, StoredNode>(),
     messageById: new Map<string, StoredMessage>(),
+    annotationById: new Map<string, StoredAnnotation>(),
     users,
   }
 
@@ -252,11 +290,12 @@ const setupFakeDatabase = (
       return { rows: [{ id }] } as never
     }
 
-    if (compactSql.startsWith('INSERT INTO messages (node_id, author_user_id, role, content, created_at)')) {
-      const [nodeId, authorUserId, role, content, createdAt] = (params ?? []) as [
+    if (compactSql.startsWith('INSERT INTO messages (node_id, author_user_id, role, content, created_at, metadata)')) {
+      const [nodeId, authorUserId, role, content, createdAt, metadataJson] = (params ?? []) as [
         string,
         string,
         StoredMessage['role'],
+        string,
         string,
         string,
       ]
@@ -269,8 +308,30 @@ const setupFakeDatabase = (
         role,
         content,
         created_at: createdAt,
+        metadata: JSON.parse(metadataJson) as Record<string, unknown>,
       })
       return { rows: [{ id }] } as never
+    }
+
+    if (compactSql.startsWith('INSERT INTO message_annotations ( id, message_id, leads_to_node_id')) {
+      const [id, messageId, leadsToNodeId, kind, quote, startOffset, endOffset, selectorJson, createdBy, key] =
+        (params ?? []) as [string, string, string | null, string, string, number | null, number | null, string, string, string]
+      if (!store.messageById.has(messageId)) {
+        throw new Error(`Annotation message ${messageId} not found in fake DB`)
+      }
+      store.annotationById.set(id, {
+        id,
+        message_id: messageId,
+        leads_to_node_id: leadsToNodeId,
+        kind,
+        quote,
+        start_offset: startOffset,
+        end_offset: endOffset,
+        selector_json: JSON.parse(selectorJson),
+        created_by_user_id: createdBy,
+        idempotency_key: key,
+      })
+      return { rows: [] } as never
     }
 
     if (
@@ -348,6 +409,18 @@ const setupFakeDatabase = (
   )
 
   queryMock.mockImplementation(async (sql: string, params?: unknown[]) => {
+    if (sql.includes('FROM message_annotations a')) {
+      const workspaceId = (params?.[0] as string) ?? ''
+      const rows = [...store.annotationById.values()]
+        .filter((annotation) => {
+          const message = store.messageById.get(annotation.message_id)
+          return message !== undefined && store.nodeById.get(message.node_id)?.workspace_id === workspaceId
+        })
+        .sort((left, right) => left.id.localeCompare(right.id))
+        .map(({ idempotency_key: _key, ...annotation }) => annotation)
+      return { rows } as never
+    }
+
     if (sql.includes('FROM messages m') && sql.includes('JOIN nodes n')) {
       const workspaceId = (params?.[0] as string) ?? ''
       const rows = [...store.messageById.values()]
@@ -363,6 +436,7 @@ const setupFakeDatabase = (
           role: message.role,
           content: message.content,
           created_at: message.created_at,
+          metadata: message.metadata,
         }))
       return { rows } as never
     }
@@ -398,6 +472,12 @@ const remapExportedPayloadToSourceIds = (
 ): WorkspaceExportPayload => {
   const persistedToSourceNodeId = invertMap(imported.sourceToPersistedNodeId)
   const persistedToSourceMessageId = invertMap(imported.sourceToPersistedMessageId)
+  const persistedToSourceAnnotationId = invertMap(imported.sourceToPersistedAnnotationId)
+  const persistedToSource = {
+    ...persistedToSourceNodeId,
+    ...persistedToSourceMessageId,
+    ...persistedToSourceAnnotationId,
+  }
 
   return {
     formatVersion: exportedPayload.formatVersion,
@@ -413,11 +493,24 @@ const remapExportedPayloadToSourceIds = (
       sourceParentNodeId: persistedToSourceNodeId[node.sourceParentNodeId],
       workspaceSourceId: sourcePayload.workspace.sourceWorkspaceId,
     })),
-    messages: exportedPayload.messages.map((message) => ({
+    messages: exportedPayload.messages.map(({ metadata, ...message }) => ({
       ...message,
       sourceMessageId: persistedToSourceMessageId[message.sourceMessageId],
       nodeSourceId: persistedToSourceNodeId[message.nodeSourceId],
+      content: swapIds(message.content, persistedToSource),
+      ...(metadata ? { metadata: swapMetadataIds(metadata, persistedToSource) } : {}),
     })),
+    ...(exportedPayload.annotations
+      ? {
+          annotations: exportedPayload.annotations.map((annotation) => ({
+            ...annotation,
+            sourceAnnotationId: persistedToSourceAnnotationId[annotation.sourceAnnotationId],
+            messageSourceId: persistedToSourceMessageId[annotation.messageSourceId],
+            leadsToNodeSourceId:
+              annotation.leadsToNodeSourceId === null ? null : persistedToSourceNodeId[annotation.leadsToNodeSourceId],
+          })),
+        }
+      : {}),
   }
 }
 
@@ -474,7 +567,14 @@ describe.each(SEED_CASES)('%s import/export round-trip', (label, jsonPath, expor
       expect(persistedMessage).toBeDefined()
       expect(persistedMessage?.node_id).toBe(imported.sourceToPersistedNodeId[sourceMessage.nodeSourceId])
       expect(persistedMessage?.role).toBe(sourceMessage.role)
-      expect(persistedMessage?.content).toBe(sourceMessage.content)
+      const sourceToPersisted = {
+        ...imported.sourceToPersistedNodeId,
+        ...imported.sourceToPersistedMessageId,
+        ...imported.sourceToPersistedAnnotationId,
+      }
+      // Structural messages name ids (FA-01): stored with the persisted ones.
+      expect(persistedMessage?.content).toBe(swapIds(sourceMessage.content, sourceToPersisted))
+      expect(persistedMessage?.metadata).toEqual(swapMetadataIds(sourceMessage.metadata, sourceToPersisted) ?? {})
       expect(persistedMessage?.created_at).toBe(sourceMessage.createdAt)
       expect(persistedMessage?.author_user_id).toBe(sourceMessage.authorUserId)
     }

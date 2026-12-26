@@ -41,7 +41,7 @@ const IN_CREATE_MENU = 'After sign-in: under New workspace › Start from exampl
 const USE_CASES = [
   {
     title: 'Project Decision',
-    text: 'The question "Should I build this project now?" explored as personal value against team value, with branches for productivity gain, a weekly decision habit and time saved per planning cycle. Several branches were approved and merged back.',
+    text: 'The question "Should we open the beta before billing is built?" split into three branches: whether billing can wait, the support load, and which teams go first. The billing branch was concluded, approved and merged back into the main question.',
     where:
       'After sign-in: a sample workspace is in your sidebar, and more are under New workspace › Start from example.',
   },

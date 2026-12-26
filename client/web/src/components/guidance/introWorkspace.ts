@@ -16,4 +16,4 @@
 // deleted, a "Project Decision" copy can take it — and the server's login
 // lookup then treats that copy as the intro too, so the two rules agree.
 
-export const INTRO_WORKSPACE_TITLE = 'Project Decision (dummy example)'
+export const INTRO_WORKSPACE_TITLE = 'Project Decision: Open the Beta Before Billing?'

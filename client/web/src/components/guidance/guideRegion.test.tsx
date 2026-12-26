@@ -117,7 +117,7 @@ const openWhenSelected = async (
 }
 
 /** The intro workspace's main topic in the tree. */
-const INTRO_ROOT = /Should I build this project now/
+const INTRO_ROOT = /Should we open the beta before billing is built/
 
 /** A backend holding only the login-seeded intro workspace: the offer's one home (R1 item 3). */
 const introBackend = () => createGuidanceBackend({ workspaces: [INTRO_WORKSPACE], nodes: [introWorkspaceRoot()] })

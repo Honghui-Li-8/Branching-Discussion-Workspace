@@ -40,7 +40,7 @@ jest.mock('../db/index.js', () => ({
   insertCreditTransaction: jest.fn(async () => undefined),
   seedIntroWorkspace: jest.fn(async () => ({
     id: '10000000-0000-4000-8000-000000000001',
-    title: 'Project Decision (dummy example)',
+    title: 'Project Decision: Open the Beta Before Billing?',
     summary: 'Intro workspace root summary',
     authorUserId: '00000000-0000-4000-8000-000000000001',
     rootNodeId: '20000000-0000-4000-8000-000000000001',
