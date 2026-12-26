@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, test } from '@jest/globals'
+import { EXAMPLE_WORKSPACES } from '../useCreateWorkspaceActions'
 import { INTRO_WORKSPACE_TITLE } from './introWorkspace'
 
 // The client recognises the login-seeded intro workspace by title; the title
@@ -13,5 +14,13 @@ describe('the intro workspace title (A09)', () => {
     const seed = JSON.parse(readFileSync(SEED_PATH, 'utf8')) as { workspace: { title: string } }
 
     expect(INTRO_WORKSPACE_TITLE).toBe(seed.workspace.title)
+  })
+
+  // m8 (d): the landing and the create menu name this example "Project
+  // Decision"; the sample in the sidebar must read as that same example.
+  test('begins with the example name the landing and the create menu use', () => {
+    const example = EXAMPLE_WORKSPACES.find((item) => item.key === 'project-decision')!
+
+    expect(INTRO_WORKSPACE_TITLE.startsWith(`${example.title}: `)).toBe(true)
   })
 })
