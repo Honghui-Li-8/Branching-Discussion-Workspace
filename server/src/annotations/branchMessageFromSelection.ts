@@ -284,6 +284,8 @@ export const branchMessageFromSelectionInTransaction = async ({
         parentNodeId: source.parentNodeId,
         type: branchMeta.type,
         title: branchMeta.title,
+        // VP-07: a branch is created to be explored; "open" (no chip) is the root's resting state.
+        status: 'exploring',
         summary: branchMeta.summary,
       })
       if (!branchNode) {
@@ -382,6 +384,7 @@ export const branchMessageFromSelectionInTransaction = async ({
       parentNodeId: source.parentNodeId,
       type: branchMeta.type,
       title: branchMeta.title,
+      status: 'exploring',
       summary: branchMeta.summary,
     })
     if (!branchNode) {

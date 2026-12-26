@@ -14,6 +14,7 @@ import { DiscussionTreeShell } from './discussion-tree/components/DiscussionTree
 import { TreeCanvasFrame } from './discussion-tree/components/TreeCanvasFrame'
 import { TreeCanvasScrollArea } from './discussion-tree/components/TreeCanvasScrollArea'
 import { TreeZoomControls } from './discussion-tree/components/TreeZoomControls'
+import { TreeStatusKey } from './discussion-tree/components/TreeStatusKey'
 import { fitTarget, zoomInFrom, zoomOutFrom } from './tree/treeZoom'
 import { BranchRequestContext, type BranchRequestSignals } from './discussion-tree/branchRequestContext'
 import { Button } from './ui/button'
@@ -132,6 +133,8 @@ const WorkspaceTreeCanvas = ({ activeWorkspace }: WorkspaceTreeCanvasProps) => {
   // where it was; Fit scrolls to what it framed. Either way the scroll is set
   // once the new size is laid out, so it is the canvas's real scroll range.
   const [zoom, setZoom] = useState(1)
+  // FA-10: the statuses on screen, so the key can add the rarer ones it explains.
+  const presentStatuses = useMemo(() => new Set(layout?.nodes.map((node) => node.status)), [layout])
   const pendingScrollRef = useRef<((area: HTMLDivElement) => void) | null>(null)
   const stepZoom = (next: number) => {
     const area = scrollAreaRef.current
@@ -263,12 +266,18 @@ const WorkspaceTreeCanvas = ({ activeWorkspace }: WorkspaceTreeCanvasProps) => {
           overlay={
             <>
               {layout ? (
-                <TreeZoomControls
-                  zoom={zoom}
-                  onZoomIn={() => stepZoom(zoomInFrom(zoom))}
-                  onZoomOut={() => stepZoom(zoomOutFrom(zoom))}
-                  onFit={fitToView}
-                />
+                <div
+                  className="absolute bottom-3 left-3 flex flex-col items-center gap-2"
+                  style={{ zIndex: zIndex.inlineControls }}
+                >
+                  <TreeStatusKey present={presentStatuses} />
+                  <TreeZoomControls
+                    zoom={zoom}
+                    onZoomIn={() => stepZoom(zoomInFrom(zoom))}
+                    onZoomOut={() => stepZoom(zoomOutFrom(zoom))}
+                    onFit={fitToView}
+                  />
+                </div>
               ) : null}
               {/* Recenter (A11a): in the tree region but outside the tree, so it is its own tab
                   stop after the tree's. Absent, not disabled, while nothing is open: there is no

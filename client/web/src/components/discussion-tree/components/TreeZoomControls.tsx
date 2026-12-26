@@ -1,6 +1,5 @@
 import { Button } from '../../ui/button'
 import { ICONS } from '../../../lib/icons'
-import { zIndex } from '../../../theme/zIndex'
 import { canZoomIn, canZoomOut, zoomPercentLabel } from '../../tree/treeZoom'
 
 type TreeZoomControlsProps = {
@@ -11,8 +10,8 @@ type TreeZoomControlsProps = {
 }
 
 /**
- * FA-05: zoom in, the current level, zoom out, and fit — a narrow column in
- * the canvas's bottom-left corner. Recenter keeps the bottom-right (VP-08: it
+ * FA-05: zoom in, the current level, zoom out, and fit — a narrow column the
+ * tree view pins, under the status key, to the canvas's bottom-left corner. Recenter keeps the bottom-right (VP-08: it
  * already sits against the newest card's Open). The column sits about in the
  * canvas's left padding at 100%, the emptiest edge of a tree that grows
  * rightwards, and stays clear of Recenter in the narrowest docked tree strip.
@@ -29,8 +28,7 @@ export const TreeZoomControls = ({ zoom, onZoomIn, onZoomOut, onFit }: TreeZoomC
   <div
     role="group"
     aria-label="Tree zoom"
-    className="absolute bottom-3 left-3 flex flex-col items-center gap-0.5 rounded-md border border-border-strong bg-bg-default p-0.5"
-    style={{ zIndex: zIndex.inlineControls }}
+    className="flex flex-col items-center gap-0.5 rounded-md border border-border-strong bg-bg-default p-0.5"
   >
     <Button
       type="button"

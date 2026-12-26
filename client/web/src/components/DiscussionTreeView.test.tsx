@@ -1719,6 +1719,46 @@ describe('discussion tree seam (A11a)', () => {
     })
   })
 
+  describe('status key (FA-10)', () => {
+    const keyButton = () => within(treeRegion()).getByRole('button', { name: 'Status key' })
+    const keyTerms = () =>
+      within(screen.getByRole('dialog', { name: 'Status key' }))
+        .getAllByRole('term')
+        .map((term) => term.textContent)
+
+    it('a named button outside the tree opens a key to every chip, and Escape returns to it', async () => {
+      const { container } = renderTree(POPULATED)
+      await findCard('Intro root')
+      const button = keyButton()
+      expect(within(treeRegion()).getByRole('tree', { name: 'Discussion tree' }).contains(button)).toBe(false)
+      expect(tabStops(document.body)).toContain(button)
+      expect(screen.queryByRole('dialog', { name: 'Status key' })).toBeNull()
+
+      fireEvent.click(button)
+
+      // The four chips of the branch loop, and the bare card. Deferred and Closed
+      // topics start folded away, so no visible card carries those chips.
+      expect(keyTerms()).toEqual(['Exploring', 'Needs Approval', 'Approved', 'Merged', 'No chip'])
+      expect(await seriousViolations(container)).toHaveLength(0)
+
+      fireEvent.keyDown(screen.getByRole('dialog', { name: 'Status key' }), { key: 'Escape' })
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Status key' })).toBeNull())
+      await waitFor(() => expect(document.activeElement).toBe(button))
+    })
+
+    it('explains a rarer chip once a card on screen carries it', async () => {
+      renderTree(FOLDED)
+      await findCard('Folded root')
+      fireEvent.keyDown(within(card('Folded root')).getByRole('button', { name: '2 folded nodes' }), { key: 'Enter' })
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Unfold Closed child' }))
+      await findCard('Closed child')
+
+      fireEvent.click(keyButton())
+
+      expect(keyTerms()).toEqual(['Exploring', 'Needs Approval', 'Approved', 'Merged', 'Closed', 'No chip'])
+    })
+  })
+
   describe('narrow: one region at a time (A12a)', () => {
     // The shell mirrors the layout mode into the store; this seam has no shell,
     // so each case writes it. jsdom does not apply `inert`, and role queries

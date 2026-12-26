@@ -37,6 +37,7 @@ import {
   ZoomIn,
   ZoomOut,
   Scan,
+  Info,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -81,6 +82,8 @@ export const ICONS = {
   zoomIn: ZoomIn,
   zoomOut: ZoomOut,
   fit: Scan,
+  // FA-10 — opens the tree's status key: what each card chip means.
+  info: Info,
 } satisfies Record<string, LucideIcon>;
 
 /**
