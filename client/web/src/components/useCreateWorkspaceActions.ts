@@ -37,7 +37,7 @@ export const EXAMPLE_WORKSPACES: ReadonlyArray<{
   {
     key: 'project-decision',
     title: 'Project Decision',
-    description: 'Should I build this project now?',
+    description: 'Should we open the beta before billing is built?',
   },
   {
     key: 'database-selection',

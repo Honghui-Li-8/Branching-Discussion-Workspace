@@ -43,6 +43,7 @@ const createdResult = (id: string): CreateWorkspaceFromRestoredDataResult => ({
   workspace: workspaceRecord(id),
   sourceToPersistedNodeId: {},
   sourceToPersistedMessageId: {},
+  sourceToPersistedAnnotationId: {},
 })
 
 type Deferred<T> = { promise: Promise<T>; resolve: (value: T) => void }
@@ -77,11 +78,12 @@ describe('nextExampleTitle', () => {
   })
 
   test('escapes regex characters in the base, so the intro title counts as 1', () => {
-    const base = 'Project Decision (dummy example)'
+    const base = 'Project Decision: Open the Beta Before Billing?'
 
-    expect(nextExampleTitle(base, [base])).toBe('Project Decision (dummy example) (2)')
-    expect(nextExampleTitle(base, [base, `${base} (2)`])).toBe('Project Decision (dummy example) (3)')
-    expect(nextExampleTitle(base, ['Project Decision dummy example (4)'])).toBe(base)
+    expect(nextExampleTitle(base, [base])).toBe('Project Decision: Open the Beta Before Billing? (2)')
+    expect(nextExampleTitle(base, [base, `${base} (2)`])).toBe('Project Decision: Open the Beta Before Billing? (3)')
+    // An unescaped `?` would make the final "g" optional and count this one.
+    expect(nextExampleTitle(base, ['Project Decision: Open the Beta Before Billin (4)'])).toBe(base)
   })
 })
 
