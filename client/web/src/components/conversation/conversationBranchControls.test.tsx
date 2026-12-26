@@ -26,7 +26,7 @@
  */
 import { createRef, type ReactNode, type Ref } from 'react'
 import { STRUCTURAL_MESSAGE_TYPES } from '@branching/shared'
-import { cleanup, fireEvent, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
 
 import { ConversationMessageList } from './ConversationMessageList'
 import { BranchProvenanceBar } from './BranchProvenanceBar'
@@ -39,20 +39,30 @@ jest.setTimeout(30_000)
 afterEach(() => {
   cleanup()
   mockSelectWholeReply.mockClear()
+  mockWholeReplyBranchedIds.clear()
 })
 
 const mockSelectWholeReply = jest.fn()
+/** FA-17: replies the stub annotation layer reports as already branched from as a whole. */
+const mockWholeReplyBranchedIds = new Set<string>()
 jest.mock('./AssistantMessageAnnotations', () => {
-  const { useImperativeHandle } = jest.requireActual<typeof import('react')>('react')
+  const { useEffect, useImperativeHandle } = jest.requireActual<typeof import('react')>('react')
   return {
     AssistantMessageAnnotationWrapper: ({
       children,
+      messageId,
       wholeReplyRef,
+      onWholeReplyBranchedChange,
     }: {
       children: ReactNode
+      messageId: string
       wholeReplyRef?: Ref<{ selectWholeReply: () => void }>
+      onWholeReplyBranchedChange?: (branched: boolean) => void
     }) => {
       useImperativeHandle(wholeReplyRef, () => ({ selectWholeReply: mockSelectWholeReply }))
+      useEffect(() => {
+        onWholeReplyBranchedChange?.(mockWholeReplyBranchedIds.has(messageId))
+      }, [messageId, onWholeReplyBranchedChange])
       return <>{children}</>
     },
   }
@@ -194,6 +204,30 @@ describe('"Branch from this reply"', () => {
     fireEvent.click(screen.getByRole('button', { name: BRANCH_FROM_REPLY }))
 
     expect(mockSelectWholeReply).toHaveBeenCalledTimes(1)
+  })
+
+  test('on a reply already branched from as a whole: unavailable, says why up front, still focusable (FA-17)', async () => {
+    mockWholeReplyBranchedIds.add(OWN_REPLY_A.id)
+    const { container } = renderMessages({ messages: [OWN_REPLY_A, OWN_REPLY_B] })
+
+    const [branched, other] = branchButtons()
+    expect(branched.getAttribute('aria-disabled')).toBe('true')
+    expect(branched.hasAttribute('disabled')).toBe(false)
+    // The reason is on screen beside it, and read as its description, before anything is typed.
+    const reason = screen.getByText('This reply already has a branch.')
+    expect(branched.getAttribute('aria-describedby')?.split(' ')).toContain(reason.id)
+    act(() => branched.focus())
+    expect(document.activeElement).toBe(branched)
+
+    fireEvent.click(branched)
+    fireEvent.keyDown(branched, { key: 'Enter' })
+    expect(mockSelectWholeReply).not.toHaveBeenCalled()
+
+    // Another reply is unaffected.
+    expect(other.getAttribute('aria-disabled')).toBeNull()
+    fireEvent.click(other)
+    expect(mockSelectWholeReply).toHaveBeenCalledTimes(1)
+    expect(await seriousViolations(container)).toEqual([])
   })
 
   test('is keyboard-operable: in the Tab order, focusable, and Enter activates it', () => {

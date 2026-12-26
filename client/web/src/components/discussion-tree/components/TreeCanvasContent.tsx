@@ -22,6 +22,8 @@ type TreeCanvasContentProps = {
   onFoldedMenuOpenChange: (nodeId: string, nextOpen: boolean) => void
   onFoldNode: (nodeId: string) => void
   onOpenFoldedNode: (foldedNodeId: string) => void
+  /** FA-05: the canvas's scale, 1 = 100%. */
+  zoom?: number
 }
 
 /**
@@ -44,11 +46,15 @@ export const TreeCanvasContent = ({
   onFoldedMenuOpenChange,
   onFoldNode,
   onOpenFoldedNode,
+  zoom = 1,
 }: TreeCanvasContentProps) => {
   return (
+    // FA-05: the box takes the scaled size, so the scroll range matches what is
+    // drawn; the scene inside keeps the layout's own size and is scaled from its
+    // top-left corner. Cards, edges and spacing scale together.
     <div
       className="relative"
-      style={layout ? { width: `${layout.width}px`, height: `${layout.height}px` } : undefined}
+      style={layout ? { width: `${layout.width * zoom}px`, height: `${layout.height * zoom}px` } : undefined}
     >
       {isLoading && !layout ? (
         <p className="m-0 p-6 text-body text-text-muted">Loading workspace tree...</p>
@@ -58,21 +64,31 @@ export const TreeCanvasContent = ({
       ) : !layout ? (
         <p className="m-0 p-6 text-body text-text-muted">No nodes in this workspace yet.</p>
       ) : (
-        <TreeCanvasScene
-          layout={layout}
-          conversationNodeId={conversationNodeId}
-          branchPendingParentId={branchPendingParentId}
-          tabStopNodeId={tabStopNodeId}
-          expandedFoldMenuNodeId={expandedFoldMenuNodeId}
-          expandedCardOptionsNodeId={expandedCardOptionsNodeId}
-          onOpenConversation={onOpenConversation}
-          onFocusNode={onFocusNode}
-          onRequestScroll={onRequestScroll}
-          onCardOptionsOpenChange={onCardOptionsOpenChange}
-          onFoldedMenuOpenChange={onFoldedMenuOpenChange}
-          onFoldNode={onFoldNode}
-          onOpenFoldedNode={onOpenFoldedNode}
-        />
+        <div
+          data-testid="tree-zoom-layer"
+          className="absolute left-0 top-0 origin-top-left"
+          style={{
+            width: `${layout.width}px`,
+            height: `${layout.height}px`,
+            transform: zoom === 1 ? undefined : `scale(${zoom})`,
+          }}
+        >
+          <TreeCanvasScene
+            layout={layout}
+            conversationNodeId={conversationNodeId}
+            branchPendingParentId={branchPendingParentId}
+            tabStopNodeId={tabStopNodeId}
+            expandedFoldMenuNodeId={expandedFoldMenuNodeId}
+            expandedCardOptionsNodeId={expandedCardOptionsNodeId}
+            onOpenConversation={onOpenConversation}
+            onFocusNode={onFocusNode}
+            onRequestScroll={onRequestScroll}
+            onCardOptionsOpenChange={onCardOptionsOpenChange}
+            onFoldedMenuOpenChange={onFoldedMenuOpenChange}
+            onFoldNode={onFoldNode}
+            onOpenFoldedNode={onOpenFoldedNode}
+          />
+        </div>
       )}
     </div>
   )

@@ -39,6 +39,7 @@ import {
   buildBranchSelectionPayload,
   buildWholeReplyRange,
   canSubmitBranchRequest,
+  hasWholeReplyBranch,
 } from './assistantBranchRequest'
 import {
   ASSISTANT_ANNOTATION_KIND_PREFIX,
@@ -87,6 +88,11 @@ type AssistantMessageAnnotationWrapperProps = {
    * opened by a drag is dismissed, so it never lands on <body> (A11e).
    */
   fallbackFocusRef?: RefObject<HTMLElement | null>
+  /**
+   * FA-17: told whether the reply already has a branch from the whole of it,
+   * so "Branch from this reply" can say so before anything is typed.
+   */
+  onWholeReplyBranchedChange?: (branched: boolean) => void
   onBranchFollowupCreated?: (
     nodeId: string,
     branchFollowupBootstrap: {
@@ -109,6 +115,8 @@ const buildAnnotationSource = (messageId: string) => `assistant-message:${messag
 type RouterOutputs = inferRouterOutputs<AppRouter>
 type RouterInputs = inferRouterInputs<AppRouter>
 type BackendMessageAnnotation = RouterOutputs['messageAnnotationsByMessage'][number]
+/** A stable empty list, so a reply with no saved annotations does not re-run the check each render. */
+const NO_ANNOTATIONS: readonly BackendMessageAnnotation[] = []
 type BranchAndSendFollowupInput = RouterInputs['branchAndSendFollowup']
 
 const mapBackendAnnotationToW3C = (
@@ -400,6 +408,9 @@ const buildWholeReplySelector = (
 type AssistantWholeReplySelectorProps = {
   handleRef: Ref<WholeReplySelectionHandle>
   onWholeReplyOpen: (open: MenuOpener) => void
+  /** The reply's saved annotations, from the server. */
+  savedAnnotations: readonly BackendMessageAnnotation[]
+  onWholeReplyBranchedChange?: (branched: boolean) => void
 }
 
 // Rendered outside <TextAnnotator> so it adds nothing to the annotated text. It opens the same
@@ -407,10 +418,22 @@ type AssistantWholeReplySelectorProps = {
 const AssistantWholeReplySelector = ({
   handleRef,
   onWholeReplyOpen,
+  savedAnnotations,
+  onWholeReplyBranchedChange,
 }: AssistantWholeReplySelectorProps) => {
   const annotator = useAnnotator<
     RecogitoTextAnnotator<TextAnnotation, W3CTextAnnotation> | undefined
   >()
+
+  // FA-17: the whole-reply range is measured the way "Branch from this reply"
+  // measures it, from the rendered text, and compared with the saved branches.
+  useEffect(() => {
+    if (!annotator || !onWholeReplyBranchedChange) {
+      return
+    }
+    const wholeReply = buildWholeReplySelector(annotator.element)
+    onWholeReplyBranchedChange(wholeReply !== null && hasWholeReplyBranch(savedAnnotations, wholeReply))
+  }, [annotator, savedAnnotations, onWholeReplyBranchedChange])
 
   useImperativeHandle(
     handleRef,
@@ -1199,6 +1222,7 @@ export const AssistantMessageAnnotationWrapper = ({
   readOnly = false,
   wholeReplyRef,
   fallbackFocusRef,
+  onWholeReplyBranchedChange,
   onBranchFollowupCreated,
   children,
 }: AssistantMessageAnnotationWrapperProps) => {
@@ -1301,6 +1325,8 @@ export const AssistantMessageAnnotationWrapper = ({
         <AssistantWholeReplySelector
           handleRef={wholeReplyRef}
           onWholeReplyOpen={setMenuOpener}
+          savedAnnotations={messageAnnotationsQuery.data ?? NO_ANNOTATIONS}
+          onWholeReplyBranchedChange={onWholeReplyBranchedChange}
         />
       ) : null}
     </Annotorious>

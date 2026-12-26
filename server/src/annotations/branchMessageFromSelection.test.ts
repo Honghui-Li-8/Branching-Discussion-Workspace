@@ -41,6 +41,10 @@ const createMockClient = (): {
   return { queryMock, releaseMock }
 }
 
+/** The status the branch node was inserted with (`createNodeParams`' sixth value). */
+const nodeInsertStatus = (queryMock: QueryMock): unknown =>
+  queryMock.mock.calls.find(([sql]) => sql.includes('INSERT INTO nodes'))?.[1]?.[5]
+
 const buildInput = () => ({
   messageId: 'm1',
   selection: {
@@ -135,6 +139,8 @@ describe('branchMessageFromSelectionInTransaction', () => {
     expect(queryMock).toHaveBeenNthCalledWith(1, 'BEGIN')
     expect(queryMock).toHaveBeenLastCalledWith('COMMIT')
     expect(releaseMock).toHaveBeenCalledTimes(1)
+    // VP-07: a new branch is being explored, so its card shows the Exploring chip from the start.
+    expect(nodeInsertStatus(queryMock)).toBe('exploring')
   })
 
   test('replays idempotent request without creating a new node', async () => {
@@ -324,6 +330,7 @@ describe('branchMessageFromSelectionInTransaction', () => {
 
     expect(queryMock).toHaveBeenLastCalledWith('COMMIT')
     expect(releaseMock).toHaveBeenCalledTimes(1)
+    expect(nodeInsertStatus(queryMock)).toBe('exploring')
   })
 
   test('converts suggestion even when request selection payload differs from stored annotation', async () => {

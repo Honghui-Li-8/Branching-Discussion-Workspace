@@ -1638,6 +1638,127 @@ describe('discussion tree seam (A11a)', () => {
     })
   })
 
+  describe('zoom (FA-05)', () => {
+    const zoomGroup = () => within(treeRegion()).getByRole('group', { name: 'Tree zoom' })
+    const zoomButton = (name: string) => within(zoomGroup()).getByRole('button', { name })
+    const zoomLevel = () => within(zoomGroup()).getByRole('status').textContent
+    const zoomLayer = () => within(treeRegion()).getByTestId('tree-zoom-layer')
+    const scrollArea = () =>
+      screen.getByRole('region', { name: 'Discussion tree view' }).querySelector<HTMLElement>('.overflow-auto')!
+    const sizeCanvas = (width: number, height: number) => {
+      Object.defineProperty(scrollArea(), 'clientWidth', { value: width, configurable: true })
+      Object.defineProperty(scrollArea(), 'clientHeight', { value: height, configurable: true })
+    }
+
+    it('labelled controls outside the tree step the canvas scale, and say the level', async () => {
+      const { container } = renderTree(POPULATED)
+      await findCard('Intro root')
+      const tree = within(treeRegion()).getByRole('tree', { name: 'Discussion tree' })
+
+      expect(zoomLevel()).toBe('100%')
+      expect(zoomLayer().style.transform).toBe('')
+      for (const name of ['Zoom out', 'Zoom in', 'Fit tree to view']) {
+        const button = zoomButton(name)
+        // Its own tab stops, not part of the tree's one.
+        expect(tree.contains(button)).toBe(false)
+        expect(tabStops(document.body)).toContain(button)
+      }
+
+      fireEvent.click(zoomButton('Zoom out'))
+      expect(zoomLevel()).toBe('80%')
+      expect(zoomLayer().style.transform).toBe('scale(0.8)')
+      // The scrolled box takes the scaled size, so the scroll range matches what is drawn.
+      const box = zoomLayer().parentElement!
+      expect(parseFloat(box.style.width)).toBeCloseTo(parseFloat(zoomLayer().style.width) * 0.8)
+
+      fireEvent.click(zoomButton('Zoom in'))
+      expect(zoomLevel()).toBe('100%')
+      expect(await seriousViolations(container)).toHaveLength(0)
+    })
+
+    it('at the last step the button stays focused and says it is unavailable', async () => {
+      renderTree(POPULATED)
+      await findCard('Intro root')
+      const zoomOut = zoomButton('Zoom out')
+      act(() => zoomOut.focus())
+
+      for (let press = 0; press < 10; press += 1) fireEvent.click(zoomOut)
+
+      expect(zoomLevel()).toBe('40%')
+      expect(zoomOut.getAttribute('aria-disabled')).toBe('true')
+      expect(document.activeElement).toBe(zoomOut)
+      expect(zoomButton('Zoom in').getAttribute('aria-disabled')).toBeNull()
+    })
+
+    it('Fit scales a tree wider than the canvas down until all of it shows', async () => {
+      renderTree(POPULATED)
+      await findCard('Intro root')
+      const layoutWidth = parseFloat(zoomLayer().style.width)
+      const layoutHeight = parseFloat(zoomLayer().style.height)
+      // Narrower than the intro-shaped tree's four columns.
+      sizeCanvas(700, 3000)
+
+      fireEvent.click(zoomButton('Fit tree to view'))
+
+      const fitted = parseFloat(zoomLayer().style.transform.replace(/[^\d.]/g, ''))
+      expect(fitted).toBeLessThan(1)
+      expect(layoutWidth * fitted).toBeLessThanOrEqual(700)
+      expect(layoutHeight * fitted).toBeLessThanOrEqual(3000)
+      expect(zoomLevel()).toBe(`${Math.round(fitted * 100)}%`)
+    })
+
+    it('Fit leaves a tree that already fits at 100%', async () => {
+      renderTree(POPULATED)
+      await findCard('Intro root')
+      fireEvent.click(zoomButton('Zoom out'))
+      sizeCanvas(5000, 5000)
+
+      fireEvent.click(zoomButton('Fit tree to view'))
+
+      expect(zoomLevel()).toBe('100%')
+    })
+  })
+
+  describe('status key (FA-10)', () => {
+    const keyButton = () => within(treeRegion()).getByRole('button', { name: 'Status key' })
+    const keyTerms = () =>
+      within(screen.getByRole('dialog', { name: 'Status key' }))
+        .getAllByRole('term')
+        .map((term) => term.textContent)
+
+    it('a named button outside the tree opens a key to every chip, and Escape returns to it', async () => {
+      const { container } = renderTree(POPULATED)
+      await findCard('Intro root')
+      const button = keyButton()
+      expect(within(treeRegion()).getByRole('tree', { name: 'Discussion tree' }).contains(button)).toBe(false)
+      expect(tabStops(document.body)).toContain(button)
+      expect(screen.queryByRole('dialog', { name: 'Status key' })).toBeNull()
+
+      fireEvent.click(button)
+
+      // The four chips of the branch loop, and the bare card. Deferred and Closed
+      // topics start folded away, so no visible card carries those chips.
+      expect(keyTerms()).toEqual(['Exploring', 'Needs Approval', 'Approved', 'Merged', 'No chip'])
+      expect(await seriousViolations(container)).toHaveLength(0)
+
+      fireEvent.keyDown(screen.getByRole('dialog', { name: 'Status key' }), { key: 'Escape' })
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Status key' })).toBeNull())
+      await waitFor(() => expect(document.activeElement).toBe(button))
+    })
+
+    it('explains a rarer chip once a card on screen carries it', async () => {
+      renderTree(FOLDED)
+      await findCard('Folded root')
+      fireEvent.keyDown(within(card('Folded root')).getByRole('button', { name: '2 folded nodes' }), { key: 'Enter' })
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Unfold Closed child' }))
+      await findCard('Closed child')
+
+      fireEvent.click(keyButton())
+
+      expect(keyTerms()).toEqual(['Exploring', 'Needs Approval', 'Approved', 'Merged', 'Closed', 'No chip'])
+    })
+  })
+
   describe('narrow: one region at a time (A12a)', () => {
     // The shell mirrors the layout mode into the store; this seam has no shell,
     // so each case writes it. jsdom does not apply `inert`, and role queries

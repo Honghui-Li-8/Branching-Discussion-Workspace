@@ -34,6 +34,10 @@ import {
   Trash2,
   Menu,
   X,
+  ZoomIn,
+  ZoomOut,
+  Scan,
+  Info,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -73,6 +77,13 @@ export const ICONS = {
   // this is a dismissal.
   menu: Menu,
   close: X,
+  // FA-05 — the tree canvas's zoom controls. `fit` frames the whole tree: Scan's
+  // corner brackets, not Maximize, which the panels already use for full screen.
+  zoomIn: ZoomIn,
+  zoomOut: ZoomOut,
+  fit: Scan,
+  // FA-10 — opens the tree's status key: what each card chip means.
+  info: Info,
 } satisfies Record<string, LucideIcon>;
 
 /**

@@ -3,6 +3,7 @@ import {
   buildBranchSelectionPayload,
   buildWholeReplyRange,
   canSubmitBranchRequest,
+  hasWholeReplyBranch,
 } from './assistantBranchRequest'
 
 describe('assistantBranchRequest', () => {
@@ -121,6 +122,28 @@ describe('assistantBranchRequest', () => {
       expect(buildWholeReplyRange('')).toBeNull()
       expect(buildWholeReplyRange('  \n ')).toBeNull()
       expect(buildWholeReplyRange('— … !? **')).toBeNull()
+    })
+  })
+
+  describe('hasWholeReplyBranch (FA-17)', () => {
+    const wholeReply = { start: 0, end: 42 }
+    const saved = (kind: string, start: number, end: number) => ({
+      kind,
+      selectorJson: { selector: [{ start, end }] },
+    })
+
+    test('a saved branch over exactly the whole reply', () => {
+      expect(hasWholeReplyBranch([saved('branch', 0, 42)], wholeReply)).toBe(true)
+    })
+
+    test('a branch from part of the reply, a suggestion, or nothing saved does not count', () => {
+      expect(hasWholeReplyBranch([saved('branch', 0, 20)], wholeReply)).toBe(false)
+      expect(hasWholeReplyBranch([saved('suggestion', 0, 42)], wholeReply)).toBe(false)
+      expect(hasWholeReplyBranch([saved('suggestion-branch', 0, 42)], wholeReply)).toBe(false)
+      expect(hasWholeReplyBranch([], wholeReply)).toBe(false)
+      expect(hasWholeReplyBranch([{ ...saved('branch', 0, 42), deletedAt: '2026-12-26T00:00:00Z' }], wholeReply)).toBe(
+        false,
+      )
     })
   })
 })
