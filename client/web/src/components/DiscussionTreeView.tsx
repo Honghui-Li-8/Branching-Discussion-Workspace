@@ -1,4 +1,4 @@
-import { useEffectEvent, useLayoutEffect, useMemo, useRef, type Ref } from 'react'
+import { useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react'
 import { NodeConversationPanel } from './NodeConversationPanel'
 import { NoActiveWorkspace } from './NoActiveWorkspace'
 import { useAppDispatch, useAppSelector } from '../store/hooks'
@@ -13,6 +13,8 @@ import { TreeCanvasContent } from './discussion-tree/components/TreeCanvasConten
 import { DiscussionTreeShell } from './discussion-tree/components/DiscussionTreeShell'
 import { TreeCanvasFrame } from './discussion-tree/components/TreeCanvasFrame'
 import { TreeCanvasScrollArea } from './discussion-tree/components/TreeCanvasScrollArea'
+import { TreeZoomControls } from './discussion-tree/components/TreeZoomControls'
+import { fitTarget, zoomInFrom, zoomOutFrom } from './tree/treeZoom'
 import { BranchRequestContext, type BranchRequestSignals } from './discussion-tree/branchRequestContext'
 import { Button } from './ui/button'
 import { ICONS, NAV_CHEVRON_ICONS } from '../lib/icons'
@@ -126,6 +128,40 @@ const WorkspaceTreeCanvas = ({ activeWorkspace }: WorkspaceTreeCanvasProps) => {
     isNarrow && Boolean(ui.conversationNodeId) && !isTreeLoading && !conversationNode && !isAwaitedBranchChild
   const unavailableBackRef = useRef<HTMLButtonElement | null>(null)
 
+  // FA-05: the canvas's zoom. A step keeps the point at the middle of the view
+  // where it was; Fit scrolls to what it framed. Either way the scroll is set
+  // once the new size is laid out, so it is the canvas's real scroll range.
+  const [zoom, setZoom] = useState(1)
+  const pendingScrollRef = useRef<((area: HTMLDivElement) => void) | null>(null)
+  const stepZoom = (next: number) => {
+    const area = scrollAreaRef.current
+    if (area && area.scrollWidth > 0 && area.scrollHeight > 0) {
+      const centreX = (area.scrollLeft + area.clientWidth / 2) / area.scrollWidth
+      const centreY = (area.scrollTop + area.clientHeight / 2) / area.scrollHeight
+      pendingScrollRef.current = (laidOut) => {
+        laidOut.scrollLeft = centreX * laidOut.scrollWidth - laidOut.clientWidth / 2
+        laidOut.scrollTop = centreY * laidOut.scrollHeight - laidOut.clientHeight / 2
+      }
+    }
+    setZoom(next)
+  }
+  const fitToView = () => {
+    const area = scrollAreaRef.current
+    if (!area || !layout) return
+    const target = fitTarget(layout, { width: area.clientWidth, height: area.clientHeight }, ui.conversationNodeId)
+    if (!target) return
+    pendingScrollRef.current = (laidOut) => {
+      laidOut.scrollLeft = target.scrollLeft
+      laidOut.scrollTop = target.scrollTop
+    }
+    setZoom(target.zoom)
+  }
+  useLayoutEffect(() => {
+    const apply = pendingScrollRef.current
+    pendingScrollRef.current = null
+    if (apply && scrollAreaRef.current) apply(scrollAreaRef.current)
+  }, [zoom])
+
   const findCard = (nodeId: string | null | undefined) =>
     nodeId
       ? Array.from(scrollAreaRef.current?.querySelectorAll<HTMLElement>('[role="treeitem"]') ?? []).find(
@@ -225,23 +261,33 @@ const WorkspaceTreeCanvas = ({ activeWorkspace }: WorkspaceTreeCanvasProps) => {
           hidden={treeRegion.hidden}
           label="Discussion tree view"
           overlay={
-            // Recenter (A11a): in the tree region but outside the tree, so it is its own tab
-            // stop after the tree's. Absent, not disabled, while nothing is open: there is no
-            // card for it to return to, and a control that can never act is only noise.
-            ui.conversationNodeId ? (
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                className="absolute bottom-3 right-3"
-                style={{ zIndex: zIndex.inlineControls }}
-                aria-label="Recenter on open node"
-                onClick={follow.recenter}
-              >
-                <ICONS.navigate className="h-4 w-4 shrink-0" aria-hidden="true" />
-                Recenter
-              </Button>
-            ) : null
+            <>
+              {layout ? (
+                <TreeZoomControls
+                  zoom={zoom}
+                  onZoomIn={() => stepZoom(zoomInFrom(zoom))}
+                  onZoomOut={() => stepZoom(zoomOutFrom(zoom))}
+                  onFit={fitToView}
+                />
+              ) : null}
+              {/* Recenter (A11a): in the tree region but outside the tree, so it is its own tab
+                  stop after the tree's. Absent, not disabled, while nothing is open: there is no
+                  card for it to return to, and a control that can never act is only noise. */}
+              {ui.conversationNodeId ? (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  className="absolute bottom-3 right-3"
+                  style={{ zIndex: zIndex.inlineControls }}
+                  aria-label="Recenter on open node"
+                  onClick={follow.recenter}
+                >
+                  <ICONS.navigate className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  Recenter
+                </Button>
+              ) : null}
+            </>
           }
         >
           <TreeCanvasContent
@@ -263,6 +309,7 @@ const WorkspaceTreeCanvas = ({ activeWorkspace }: WorkspaceTreeCanvasProps) => {
               ui.unfoldNode(foldedNodeId)
               ui.clearMenus()
             }}
+            zoom={zoom}
           />
         </TreeCanvasScrollArea>
 
