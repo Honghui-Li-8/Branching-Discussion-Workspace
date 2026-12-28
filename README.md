@@ -2,25 +2,15 @@
 
 Trellis (a branching discussion workspace) is a full-stack MVP for structured reasoning. Instead of forcing every subtopic into one linear chat thread, it lets you branch a focused child discussion from a specific span of assistant output and keep the branch origin attached to the data model.
 
-<p align="center">
-  <img src=".github/readme/hero-workspace.png" width="900"
-    alt="The Trellis workspace. Left, a sidebar of workspaces with &quot;Project Decision: Open the Beta Before Billing?&quot; selected. Centre, its topic tree: the root question &quot;Should we open the beta before billing is built?&quot; with three branches, one marked Merged and two marked Exploring. Right, the root topic's conversation: an assistant reply with three highlighted phrases, each the origin of a branch, followed by a purple card holding the conclusion merged back from the billing branch.">
-</p>
+New here? See a [short tour of the app](TOUR.md).
 
-## Status
+# Status
 
-<!-- PROPOSED WORDING (owner to confirm or replace before merge); it replaces
-     "Paused development since moved to work on a Claude skill & toolkit, ..." -->
-Early beta, built solo. The branching engine and the product face (landing page, sign-in, signed-in shell, guided first-run example) are complete and run locally; nothing is deployed. Active development has moved to agent tooling for managing this kind of work, so changes here are infrequent.
+Paused development since moved to work on a Claude skill & toolkit, also part of project idea here for managing agent work.
 
-## How it works
+## Preview
 
-| 1. Branch | 2. Explore and approve | 3. Resume |
-|:--|:--|:--|
-| <img src=".github/readme/step-1-branch.png" width="280" alt="An assistant reply with three highlighted phrases; each highlight is a selection that started its own branch. Below it, the action &quot;Branch from this reply&quot;."> | <img src=".github/readme/step-2-approve.png" width="280" alt="Inside the branch &quot;Can billing wait until after the beta?&quot;: a divider naming the quoted text it branched from, two follow-up exchanges, and a badge reading &quot;Merged — conclusion approved&quot;."> | <img src=".github/readme/step-3-resume.png" width="280" alt="Back in the parent conversation: a purple card labelled &quot;Merged from: Can billing wait until after the beta?&quot; holding the approved conclusion, followed by the next question in the main thread."> |
-| Select part of an assistant reply and start a side conversation from it. The parent thread is untouched. | Work in the branch as long as it helps, then ask for a conclusion, edit or revise it, and approve it. | The approved conclusion lands in the parent conversation, labelled with the branch it came from. |
-
-The screenshots come from the seeded example workspace and are regenerated with `client/web/scripts/capture-readme-visuals.mjs`. [`ARCHITECTURE_DIAGRAM.md`](ARCHITECTURE_DIAGRAM.md) covers the runtime flow, and the seed data under [Example workspace](#example-workspace) reproduces the demo locally.
+Screenshots and a demo clip are pending the MVP 1.5A visual pass (shadcn/ui integration, design tokens, first-run flow - see [Where this is going](#where-this-is-going)). The current UI is functional but not the intended visual direction yet. Until then, `ARCHITECTURE_DIAGRAM.md` covers the runtime flow, and the seed data under [Example workspace](#example-workspace) reproduces a full demo locally.
 
 ## Why branching?
 
