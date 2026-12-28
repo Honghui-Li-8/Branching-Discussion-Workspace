@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globa
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { parseBranchEventMetadata, parseMergeEventMetadata } from '@branching/shared'
 import { getClient, query } from '../../db/client.js'
 import { listNodesByWorkspace } from '../../db/queries/node.js'
 import { getWorkspaceById } from '../../db/queries/workspace.js'
@@ -598,5 +599,107 @@ describe.each(SEED_CASES)('%s import/export round-trip', (label, jsonPath, expor
     expect(canonicalizePayload(remappedToSourcePayload)).toEqual(canonicalizePayload(sourcePayload))
 
     await rm(tempDir, { recursive: true, force: true })
+  })
+})
+
+/** What the schema's cascades do when a node's subtree goes (`deleteNodeForAuthor`). */
+const deleteNodeSubtree = (store: FakeStore, nodeId: string): void => {
+  for (const node of [...store.nodeById.values()]) {
+    if (node.parent_node_id === nodeId && node.id !== nodeId) deleteNodeSubtree(store, node.id)
+  }
+  for (const message of [...store.messageById.values()]) {
+    if (message.node_id === nodeId) deleteStoredMessage(store, message.id)
+  }
+  for (const annotation of store.annotationById.values()) {
+    if (annotation.leads_to_node_id === nodeId) annotation.leads_to_node_id = null
+  }
+  store.nodeById.delete(nodeId)
+}
+
+/** Deleting a message takes its highlights with it. */
+const deleteStoredMessage = (store: FakeStore, messageId: string): void => {
+  for (const annotation of [...store.annotationById.values()]) {
+    if (annotation.message_id === messageId) store.annotationById.delete(annotation.id)
+  }
+  store.messageById.delete(messageId)
+}
+
+describe('export after a record named by a structural message is deleted', () => {
+  const structuralMessage = (store: FakeStore, eventType: string): StoredMessage =>
+    [...store.messageById.values()].find((message) => message.metadata.eventType === eventType)!
+
+  /** Exports the workspace, then imports the written file as a second workspace in the same store. */
+  const exportAndImport = async (workspaceId: string, targetAuthorUserId: string) => {
+    const tempDir = await mkdtemp(join(tmpdir(), 'workspace-deleted-reference-'))
+    try {
+      const outputPath = join(tempDir, 'workspace.json')
+      const exported = await exportWorkspaceToJsonFile(workspaceId, outputPath)
+      const restored = await restoreWorkspaceFromJsonFile(outputPath)
+      const copy = await createWorkspaceFromRestoredData({ restoredData: restored, targetAuthorUserId })
+      return { exported, copy }
+    } finally {
+      await rm(tempDir, { recursive: true, force: true })
+    }
+  }
+
+  beforeEach(() => {
+    jest.clearAllMocks()
+  })
+
+  test('a deleted merged branch leaves its merge event exportable and importable', async () => {
+    const { sourcePayload, imported, store } = await runSeedImport(INTRO_WORKSPACE_JSON_PATH)
+    const mergeEvent = structuralMessage(store, 'merge_event')
+    const branchId = mergeEvent.metadata.sourceNodeId as string
+    deleteNodeSubtree(store, branchId)
+
+    const { exported, copy } = await exportAndImport(imported.workspace.id, sourcePayload.workspace.authorUserId)
+
+    expect(exported.missingReferences).toEqual({ nodes: [branchId], messages: [] })
+    const copiedEvent = store.messageById.get(copy.sourceToPersistedMessageId[mergeEvent.id])!
+    expect(parseMergeEventMetadata(copiedEvent.metadata)).toMatchObject({
+      sourceBranchTitle: mergeEvent.metadata.sourceBranchTitle,
+      conclusion: mergeEvent.metadata.conclusion,
+    })
+    // Still names a branch that is gone, but not the original workspace's id for it.
+    expect(copiedEvent.metadata.sourceNodeId).not.toBe(branchId)
+    expect(store.nodeById.has(copiedEvent.metadata.sourceNodeId as string)).toBe(false)
+    // The copy dangles as the original did, so it has to export too.
+    const again = await exportAndImport(copy.workspace.id, sourcePayload.workspace.authorUserId)
+    expect(again.exported.messages).toHaveLength(exported.messages.length)
+  })
+
+  test('a deleted source message leaves the events that name it exportable and importable', async () => {
+    const { sourcePayload, imported, store } = await runSeedImport(INTRO_WORKSPACE_JSON_PATH)
+    const mergeEvent = structuralMessage(store, 'merge_event')
+    const originId = mergeEvent.metadata.sourceBranchOriginMessageId as string
+    const branchEvent = [...store.messageById.values()].find(
+      (message) => message.metadata.eventType === 'branch_event' && message.metadata.sourceMessageId === originId,
+    )!
+    deleteStoredMessage(store, originId)
+
+    const { exported, copy } = await exportAndImport(imported.workspace.id, sourcePayload.workspace.authorUserId)
+
+    expect(exported.missingReferences).toEqual({ nodes: [], messages: [originId] })
+    const copiedMerge = store.messageById.get(copy.sourceToPersistedMessageId[mergeEvent.id])!
+    const copiedBranch = store.messageById.get(copy.sourceToPersistedMessageId[branchEvent.id])!
+    expect(parseMergeEventMetadata(copiedMerge.metadata)).not.toBeNull()
+    expect(parseBranchEventMetadata(copiedBranch.metadata)).not.toBeNull()
+    // One deleted message is still one message in the copy, in the content as well.
+    expect(copiedBranch.metadata.sourceMessageId).toBe(copiedMerge.metadata.sourceBranchOriginMessageId)
+    expect(copiedMerge.content).toContain(copiedMerge.metadata.sourceBranchOriginMessageId)
+    expect(copiedMerge.content).not.toContain(originId)
+  })
+
+  test('an unknown reference the export did not record is still rejected', async () => {
+    const payload = await restoreWorkspaceFromJsonFile(INTRO_WORKSPACE_JSON_PATH)
+    const mergeEvent = payload.messages.find((message) => message.metadata?.eventType === 'merge_event')!
+    mergeEvent.metadata!.sourceNodeId = makeUuid(0xdead)
+
+    await expect(
+      createWorkspaceFromRestoredData({
+        restoredData: payload,
+        targetAuthorUserId: payload.workspace.authorUserId,
+      }),
+    ).rejects.toThrow('metadata.sourceNodeId references an unknown node')
   })
 })

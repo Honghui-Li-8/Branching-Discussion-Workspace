@@ -97,6 +97,14 @@ const workspaceExportSchema = z.object({
   nodes: z.array(workspaceExportNodeSchema),
   messages: z.array(workspaceExportMessageSchema),
   annotations: z.array(workspaceExportAnnotationSchema).optional(),
+  /**
+   * Deleted records that surviving structural messages still name: a merge
+   * event outlives its branch, and either event outlives its source message.
+   * Listed so the import can tell them from a broken reference.
+   */
+  missingReferences: z
+    .object({ nodes: z.array(z.uuid()), messages: z.array(z.uuid()) })
+    .optional(),
 })
 
 type ExportMessageRow = {
@@ -246,8 +254,10 @@ const validateWorkspaceExportPayload = (payload: WorkspaceExportPayload): Worksp
     }
   }
 
-  // Every id a structural message names must exist in the payload, so the
-  // import can remap it (`remapStructuralMetadata`).
+  // Every id a structural message names must exist in the payload, or be listed
+  // as deleted, so the import can remap it (`remapStructuralMessage`).
+  const missingNodeIds = new Set(payload.missingReferences?.nodes)
+  const missingMessageIds = new Set(payload.missingReferences?.messages)
   for (const message of payload.messages) {
     if (!message.metadata) continue
     for (const [key, kind] of Object.entries(METADATA_ID_KINDS)) {
@@ -255,7 +265,11 @@ const validateWorkspaceExportPayload = (payload: WorkspaceExportPayload): Worksp
       if (value === undefined) continue
       const known =
         typeof value === 'string' &&
-        (kind === 'node' ? nodeById.has(value) : kind === 'message' ? messageIdSet.has(value) : annotationIdSet.has(value))
+        (kind === 'node'
+          ? nodeById.has(value) || missingNodeIds.has(value)
+          : kind === 'message'
+            ? messageIdSet.has(value) || missingMessageIds.has(value)
+            : annotationIdSet.has(value))
       if (!known) {
         throw new Error(`Message ${message.sourceMessageId} metadata.${key} references an unknown ${kind}.`)
       }
@@ -278,6 +292,8 @@ type IdMaps = {
   node: Record<string, string>
   message: Record<string, string>
   annotation: Record<string, string>
+  /** Deleted records (`missingReferences`), each with a fresh id that names nothing. */
+  missing: Record<string, string>
 }
 
 /**
@@ -298,7 +314,7 @@ const remapStructuralMessage = (
   for (const [key, kind] of Object.entries(METADATA_ID_KINDS)) {
     const sourceId = metadata[key]
     if (typeof sourceId !== 'string') continue
-    const persistedId = ids[kind][sourceId]
+    const persistedId = ids[kind][sourceId] ?? ids.missing[sourceId]
     if (!persistedId) {
       throw new Error(
         `Message ${message.sourceMessageId} metadata.${key} names a ${kind} that is not imported yet.`,
@@ -374,6 +390,25 @@ const exportableMetadata = (metadata: object, exportedAnnotationIds: ReadonlySet
     : rest
 }
 
+/** The nodes and messages that exported structural messages name but the workspace no longer has. */
+const findMissingReferences = (
+  messages: WorkspaceExportPayload['messages'],
+  nodeIds: ReadonlySet<string>,
+): NonNullable<WorkspaceExportPayload['missingReferences']> => {
+  const messageIds = new Set(messages.map((message) => message.sourceMessageId))
+  const missingNodes = new Set<string>()
+  const missingMessages = new Set<string>()
+  for (const { metadata } of messages) {
+    for (const [key, kind] of Object.entries(METADATA_ID_KINDS)) {
+      const id = metadata?.[key]
+      if (typeof id !== 'string') continue
+      if (kind === 'node' && !nodeIds.has(id)) missingNodes.add(id)
+      if (kind === 'message' && !messageIds.has(id)) missingMessages.add(id)
+    }
+  }
+  return { nodes: [...missingNodes], messages: [...missingMessages] }
+}
+
 export const exportWorkspaceToJsonFile = async (
   workspaceId: string,
   filePath: string,
@@ -391,6 +426,21 @@ export const exportWorkspaceToJsonFile = async (
   const messages = await listMessagesByWorkspace(workspaceId)
   const annotations = await listAnnotationsByWorkspace(workspaceId)
   const exportedAnnotationIds = new Set(annotations.map((annotation) => annotation.id))
+
+  const exportedMessages = messages.map((message) => ({
+    sourceMessageId: message.id,
+    nodeSourceId: message.node_id,
+    authorUserId: message.author_user_id,
+    role: message.role,
+    content: message.content,
+    createdAt: message.created_at,
+    // Only structural metadata travels (branch, proposal, merge): the rest
+    // (citations, retrieval) names ids of a conversation that is not re-run.
+    ...(isStructuralMessageMetadata(message.metadata)
+      ? { metadata: exportableMetadata(message.metadata, exportedAnnotationIds) }
+      : {}),
+  }))
+  const missingReferences = findMissingReferences(exportedMessages, new Set(nodes.map((node) => node.id)))
 
   const payload = parseWorkspaceExportPayload({
     formatVersion: 'workspace-export.v1',
@@ -419,19 +469,7 @@ export const exportWorkspaceToJsonFile = async (
       createdAt: node.createdAt,
       updatedAt: node.updatedAt,
     })),
-    messages: messages.map((message) => ({
-      sourceMessageId: message.id,
-      nodeSourceId: message.node_id,
-      authorUserId: message.author_user_id,
-      role: message.role,
-      content: message.content,
-      createdAt: message.created_at,
-      // Only structural metadata travels (branch, proposal, merge): the rest
-      // (citations, retrieval) names ids of a conversation that is not re-run.
-      ...(isStructuralMessageMetadata(message.metadata)
-        ? { metadata: exportableMetadata(message.metadata, exportedAnnotationIds) }
-        : {}),
-    })),
+    messages: exportedMessages,
     ...(annotations.length > 0
       ? {
           annotations: annotations.map((annotation) => ({
@@ -447,6 +485,7 @@ export const exportWorkspaceToJsonFile = async (
           })),
         }
       : {}),
+    ...(missingReferences.nodes.length > 0 || missingReferences.messages.length > 0 ? { missingReferences } : {}),
   })
 
   await mkdir(dirname(filePath), { recursive: true })
@@ -699,6 +738,14 @@ export const createWorkspaceFromRestoredData = async (
       annotations.map((annotation) => [annotation.sourceAnnotationId, randomUUID()]),
     )
 
+    // An event naming a deleted record names one in the copy too: a fresh id,
+    // so it can never point into the workspace it was exported from.
+    const missingIds: Record<string, string> = Object.fromEntries(
+      [...(restoredData.missingReferences?.nodes ?? []), ...(restoredData.missingReferences?.messages ?? [])].map(
+        (id) => [id, randomUUID()],
+      ),
+    )
+
     const sourceToPersistedMessageId: Record<string, string> = {}
     for (const message of sortedMessages) {
       const nodeId = sourceToPersistedNodeId[message.nodeSourceId]
@@ -710,6 +757,7 @@ export const createWorkspaceFromRestoredData = async (
         node: sourceToPersistedNodeId,
         message: sourceToPersistedMessageId,
         annotation: sourceToPersistedAnnotationId,
+        missing: missingIds,
       })
       const insertedMessage = await client.query<IdRow>(
         `
