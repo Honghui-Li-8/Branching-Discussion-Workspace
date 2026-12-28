@@ -1,0 +1,330 @@
+{
+  "formatVersion": "workspace-export.v1",
+  "exportedAt": "2026-12-23T10:05:00.000Z",
+  "workspace": {
+    "sourceWorkspaceId": "b19b6d04-7fe3-415f-845a-1336aa16fee0",
+    "title": "Food Waste Talk",
+    "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+    "rootNodeSourceId": "78ea3127-7e81-454a-8643-8ef047921a1b",
+    "createdAt": "2026-12-23T10:00:00.000Z",
+    "updatedAt": "2026-12-23T10:04:01.000Z"
+  },
+  "nodes": [
+    {
+      "sourceNodeId": "78ea3127-7e81-454a-8643-8ef047921a1b",
+      "sourceParentNodeId": "78ea3127-7e81-454a-8643-8ef047921a1b",
+      "workspaceSourceId": "b19b6d04-7fe3-415f-845a-1336aa16fee0",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "depth": 0,
+      "type": "decision",
+      "title": "How should I structure a 20-minute talk on food waste?",
+      "status": "exploring",
+      "confidence": "medium",
+      "summary": "A short talk for a mixed audience, with one clear takeaway.",
+      "conclusion": null,
+      "rationale": null,
+      "createdAt": "2026-12-23T10:00:00.000Z",
+      "updatedAt": "2026-12-23T10:04:01.000Z"
+    },
+    {
+      "sourceNodeId": "b699c4fc-ed30-4e44-a1f7-bf00d8cb8ac0",
+      "sourceParentNodeId": "78ea3127-7e81-454a-8643-8ef047921a1b",
+      "workspaceSourceId": "b19b6d04-7fe3-415f-845a-1336aa16fee0",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "depth": 1,
+      "type": "decision",
+      "title": "Is a live demo worth it?",
+      "status": "merged",
+      "confidence": "high",
+      "summary": "Whether a demo earns its share of 20 minutes.",
+      "conclusion": "Drop the live demo, because setup takes too much of a 20-minute talk. Use one before-and-after photo of the same vegetables instead, and give the saved time to the closing action and questions.",
+      "rationale": null,
+      "createdAt": "2026-12-23T10:01:00.000Z",
+      "updatedAt": "2026-12-23T10:01:06.000Z"
+    },
+    {
+      "sourceNodeId": "560abd6d-a288-4cac-8d1b-95bd21dda599",
+      "sourceParentNodeId": "78ea3127-7e81-454a-8643-8ef047921a1b",
+      "workspaceSourceId": "b19b6d04-7fe3-415f-845a-1336aa16fee0",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "depth": 1,
+      "type": "decision",
+      "title": "What is the opening story?",
+      "status": "exploring",
+      "confidence": "medium",
+      "summary": "Finding a first minute that everyone recognizes.",
+      "conclusion": null,
+      "rationale": null,
+      "createdAt": "2026-12-23T10:02:00.000Z",
+      "updatedAt": "2026-12-23T10:02:04.000Z"
+    },
+    {
+      "sourceNodeId": "38e40a26-b127-495f-b222-b6b5723a7e4e",
+      "sourceParentNodeId": "78ea3127-7e81-454a-8643-8ef047921a1b",
+      "workspaceSourceId": "b19b6d04-7fe3-415f-845a-1336aa16fee0",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "depth": 1,
+      "type": "decision",
+      "title": "Which figures should I keep?",
+      "status": "exploring",
+      "confidence": "medium",
+      "summary": "Choosing the few numbers people will remember.",
+      "conclusion": null,
+      "rationale": null,
+      "createdAt": "2026-12-23T10:03:00.000Z",
+      "updatedAt": "2026-12-23T10:03:02.000Z"
+    }
+  ],
+  "messages": [
+    {
+      "sourceMessageId": "2991ecd0-4c37-4ba9-8ab8-1a89286c9a2d",
+      "nodeSourceId": "78ea3127-7e81-454a-8643-8ef047921a1b",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "How should I structure a 20-minute talk on food waste for a mixed audience?",
+      "createdAt": "2026-12-23T10:00:01.000Z"
+    },
+    {
+      "sourceMessageId": "dfb8d57c-b310-49b4-8d14-e74f3f738e5b",
+      "nodeSourceId": "78ea3127-7e81-454a-8643-8ef047921a1b",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "assistant",
+      "content": "Use four parts: open with a relatable story, explain the problem with two or three figures, show a solution with a short live demo, and close with one thing everyone can try this week. Keep a few minutes at the end for questions.",
+      "createdAt": "2026-12-23T10:00:02.000Z"
+    },
+    {
+      "sourceMessageId": "c4af6930-3261-4a47-8da1-fc31077bfa7c",
+      "nodeSourceId": "b699c4fc-ed30-4e44-a1f7-bf00d8cb8ac0",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "a short live demo",
+      "createdAt": "2026-12-23T10:01:00.000Z",
+      "metadata": {
+        "eventType": "branch_event",
+        "sourceNodeId": "78ea3127-7e81-454a-8643-8ef047921a1b",
+        "sourceMessageId": "dfb8d57c-b310-49b4-8d14-e74f3f738e5b",
+        "sourceAnnotationId": "8518991d-a969-4e22-9599-f153ceeea346",
+        "sourceContext": "a short live demo",
+        "branchNodeId": "b699c4fc-ed30-4e44-a1f7-bf00d8cb8ac0"
+      }
+    },
+    {
+      "sourceMessageId": "d5a50fb2-4b7f-457b-aa11-db2331f328e9",
+      "nodeSourceId": "b699c4fc-ed30-4e44-a1f7-bf00d8cb8ac0",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "I was going to show how to store vegetables so they last longer. Is a live demo worth the time?",
+      "createdAt": "2026-12-23T10:01:01.000Z"
+    },
+    {
+      "sourceMessageId": "71e8e108-5702-4045-b5c2-2320fdc03912",
+      "nodeSourceId": "b699c4fc-ed30-4e44-a1f7-bf00d8cb8ac0",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "assistant",
+      "content": "It would be memorable, but count everything around it: setting up, making sure the back row can see, and clearing away. That could take five minutes or more, a quarter of your talk.",
+      "createdAt": "2026-12-23T10:01:02.000Z"
+    },
+    {
+      "sourceMessageId": "d51cca21-6e3d-4c2d-be30-5d7c988cfd01",
+      "nodeSourceId": "b699c4fc-ed30-4e44-a1f7-bf00d8cb8ac0",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "Is there a quicker way to make the same point?",
+      "createdAt": "2026-12-23T10:01:03.000Z"
+    },
+    {
+      "sourceMessageId": "6f3faafa-d699-4a02-b1df-8273038e0686",
+      "nodeSourceId": "b699c4fc-ed30-4e44-a1f7-bf00d8cb8ac0",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "assistant",
+      "content": "Yes. Show one photo of the same vegetables stored badly and stored well, side by side. People see the difference in seconds, and nothing can go wrong on stage.",
+      "createdAt": "2026-12-23T10:01:04.000Z"
+    },
+    {
+      "sourceMessageId": "3abac433-d739-4326-9a1b-566698eb7798",
+      "nodeSourceId": "b699c4fc-ed30-4e44-a1f7-bf00d8cb8ac0",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "assistant",
+      "content": "Drop the live demo, because setup takes too much of a 20-minute talk. Use one before-and-after photo of the same vegetables instead, and give the saved time to the closing action and questions.",
+      "createdAt": "2026-12-23T10:01:05.000Z",
+      "metadata": {
+        "eventType": "merge_proposal",
+        "proposalId": "01e9a5c8-7acf-4112-9525-9860324678ae",
+        "proposedConclusion": "Drop the live demo, because setup takes too much of a 20-minute talk. Use one before-and-after photo of the same vegetables instead, and give the saved time to the closing action and questions.",
+        "mergeStatus": "approved",
+        "revisionRound": 1
+      }
+    },
+    {
+      "sourceMessageId": "4dcc82c0-609f-4b97-b18b-1ec5e249f2c9",
+      "nodeSourceId": "78ea3127-7e81-454a-8643-8ef047921a1b",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "Merged from \"Is a live demo worth it?\" (branched from message dfb8d57c-b310-49b4-8d14-e74f3f738e5b): Drop the live demo, because setup takes too much of a 20-minute talk. Use one before-and-after photo of the same vegetables instead, and give the saved time to the closing action and questions.",
+      "createdAt": "2026-12-23T10:01:06.000Z",
+      "metadata": {
+        "eventType": "merge_event",
+        "sourceNodeId": "b699c4fc-ed30-4e44-a1f7-bf00d8cb8ac0",
+        "sourceBranchTitle": "Is a live demo worth it?",
+        "sourceBranchOriginMessageId": "dfb8d57c-b310-49b4-8d14-e74f3f738e5b",
+        "conclusion": "Drop the live demo, because setup takes too much of a 20-minute talk. Use one before-and-after photo of the same vegetables instead, and give the saved time to the closing action and questions.",
+        "mergedAt": "2026-12-23T10:01:06.000Z"
+      }
+    },
+    {
+      "sourceMessageId": "3014618d-c1ef-4a02-953f-3e4faa5794ae",
+      "nodeSourceId": "560abd6d-a288-4cac-8d1b-95bd21dda599",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "open with a relatable story",
+      "createdAt": "2026-12-23T10:02:00.000Z",
+      "metadata": {
+        "eventType": "branch_event",
+        "sourceNodeId": "78ea3127-7e81-454a-8643-8ef047921a1b",
+        "sourceMessageId": "dfb8d57c-b310-49b4-8d14-e74f3f738e5b",
+        "sourceAnnotationId": "5de14769-d57f-4462-babf-2cf27090e9d3",
+        "sourceContext": "open with a relatable story",
+        "branchNodeId": "560abd6d-a288-4cac-8d1b-95bd21dda599"
+      }
+    },
+    {
+      "sourceMessageId": "af2d9d84-97d7-4cd8-82cd-7b1e6d4a70d7",
+      "nodeSourceId": "560abd6d-a288-4cac-8d1b-95bd21dda599",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "What kind of story works for people with very different backgrounds?",
+      "createdAt": "2026-12-23T10:02:01.000Z"
+    },
+    {
+      "sourceMessageId": "c9435efb-0a0a-4722-805b-7a798e454d01",
+      "nodeSourceId": "560abd6d-a288-4cac-8d1b-95bd21dda599",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "assistant",
+      "content": "Something small that almost everyone has done, such as finding a forgotten bag of salad at the back of the fridge. Tell it about yourself, so nobody feels blamed.",
+      "createdAt": "2026-12-23T10:02:02.000Z"
+    },
+    {
+      "sourceMessageId": "8f7718c3-a1b5-4e4a-b208-28e740b2b142",
+      "nodeSourceId": "560abd6d-a288-4cac-8d1b-95bd21dda599",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "How long should it be?",
+      "createdAt": "2026-12-23T10:02:03.000Z"
+    },
+    {
+      "sourceMessageId": "6a25d791-6199-4dcb-8373-853dff493bf4",
+      "nodeSourceId": "560abd6d-a288-4cac-8d1b-95bd21dda599",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "assistant",
+      "content": "About a minute. End on the question the talk will answer, such as \"Why does this keep happening when none of us want it to?\"",
+      "createdAt": "2026-12-23T10:02:04.000Z"
+    },
+    {
+      "sourceMessageId": "9d16b658-0362-436f-a97c-e09477fc0412",
+      "nodeSourceId": "38e40a26-b127-495f-b222-b6b5723a7e4e",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "two or three figures",
+      "createdAt": "2026-12-23T10:03:00.000Z",
+      "metadata": {
+        "eventType": "branch_event",
+        "sourceNodeId": "78ea3127-7e81-454a-8643-8ef047921a1b",
+        "sourceMessageId": "dfb8d57c-b310-49b4-8d14-e74f3f738e5b",
+        "sourceAnnotationId": "671f1ebf-765d-48d1-b970-64b4e4144657",
+        "sourceContext": "two or three figures",
+        "branchNodeId": "38e40a26-b127-495f-b222-b6b5723a7e4e"
+      }
+    },
+    {
+      "sourceMessageId": "a703f198-1a1d-4eea-8695-5f6f9b23fefa",
+      "nodeSourceId": "38e40a26-b127-495f-b222-b6b5723a7e4e",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "I have a full page of statistics. How do I choose?",
+      "createdAt": "2026-12-23T10:03:01.000Z"
+    },
+    {
+      "sourceMessageId": "970a69fd-c703-404a-9de1-7649d82f9fa9",
+      "nodeSourceId": "38e40a26-b127-495f-b222-b6b5723a7e4e",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "assistant",
+      "content": "Keep a figure only if it does one of three jobs: shows the size of the problem, shows how much happens at home, or shows what one change can save. Check each against its original source, note the year and place it covers, and put it in everyday terms.",
+      "createdAt": "2026-12-23T10:03:02.000Z"
+    },
+    {
+      "sourceMessageId": "8c0603bc-0cb9-46a0-9e35-001867009c5a",
+      "nodeSourceId": "78ea3127-7e81-454a-8643-8ef047921a1b",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "The demo is out. What does the plan look like now, and what is left?",
+      "createdAt": "2026-12-23T10:04:00.000Z"
+    },
+    {
+      "sourceMessageId": "b5e2ee32-3512-4824-9b2f-21a6d498c00a",
+      "nodeSourceId": "78ea3127-7e81-454a-8643-8ef047921a1b",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "assistant",
+      "content": "The plan is now: opening story, two or three figures, the before-and-after photo, one thing to try this week, then questions. Two choices are left, each in its own branch: which story to open with, and which figures to keep. Settle the story first, since the figures should follow from it.",
+      "createdAt": "2026-12-23T10:04:01.000Z"
+    }
+  ],
+  "annotations": [
+    {
+      "sourceAnnotationId": "8518991d-a969-4e22-9599-f153ceeea346",
+      "messageSourceId": "dfb8d57c-b310-49b4-8d14-e74f3f738e5b",
+      "leadsToNodeSourceId": "b699c4fc-ed30-4e44-a1f7-bf00d8cb8ac0",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "kind": "branch",
+      "quote": "a short live demo",
+      "startOffset": 113,
+      "endOffset": 130,
+      "selectorJson": {
+        "selector": [
+          {
+            "quote": "a short live demo",
+            "start": 113,
+            "end": 130
+          }
+        ]
+      }
+    },
+    {
+      "sourceAnnotationId": "5de14769-d57f-4462-babf-2cf27090e9d3",
+      "messageSourceId": "dfb8d57c-b310-49b4-8d14-e74f3f738e5b",
+      "leadsToNodeSourceId": "560abd6d-a288-4cac-8d1b-95bd21dda599",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "kind": "branch",
+      "quote": "open with a relatable story",
+      "startOffset": 16,
+      "endOffset": 43,
+      "selectorJson": {
+        "selector": [
+          {
+            "quote": "open with a relatable story",
+            "start": 16,
+            "end": 43
+          }
+        ]
+      }
+    },
+    {
+      "sourceAnnotationId": "671f1ebf-765d-48d1-b970-64b4e4144657",
+      "messageSourceId": "dfb8d57c-b310-49b4-8d14-e74f3f738e5b",
+      "leadsToNodeSourceId": "38e40a26-b127-495f-b222-b6b5723a7e4e",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "kind": "branch",
+      "quote": "two or three figures",
+      "startOffset": 70,
+      "endOffset": 90,
+      "selectorJson": {
+        "selector": [
+          {
+            "quote": "two or three figures",
+            "start": 70,
+            "end": 90
+          }
+        ]
+      }
+    }
+  ]
+}

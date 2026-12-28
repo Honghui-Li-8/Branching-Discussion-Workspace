@@ -1,0 +1,330 @@
+{
+  "formatVersion": "workspace-export.v1",
+  "exportedAt": "2026-12-22T10:05:00.000Z",
+  "workspace": {
+    "sourceWorkspaceId": "0dc6fc4b-ec77-4f28-a5d4-081b17b852e0",
+    "title": "Four-Day Week Evidence",
+    "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+    "rootNodeSourceId": "9fe44df6-2741-449e-a795-3a7f3f1b705b",
+    "createdAt": "2026-12-22T10:00:00.000Z",
+    "updatedAt": "2026-12-22T10:04:01.000Z"
+  },
+  "nodes": [
+    {
+      "sourceNodeId": "9fe44df6-2741-449e-a795-3a7f3f1b705b",
+      "sourceParentNodeId": "9fe44df6-2741-449e-a795-3a7f3f1b705b",
+      "workspaceSourceId": "0dc6fc4b-ec77-4f28-a5d4-081b17b852e0",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "depth": 0,
+      "type": "decision",
+      "title": "Does a four-day week keep productivity steady?",
+      "status": "exploring",
+      "confidence": "medium",
+      "summary": "What the evidence supports, and where it is thin.",
+      "conclusion": null,
+      "rationale": null,
+      "createdAt": "2026-12-22T10:00:00.000Z",
+      "updatedAt": "2026-12-22T10:04:01.000Z"
+    },
+    {
+      "sourceNodeId": "07e5ff82-8123-4c51-96c6-3ce4c4c3529d",
+      "sourceParentNodeId": "9fe44df6-2741-449e-a795-3a7f3f1b705b",
+      "workspaceSourceId": "0dc6fc4b-ec77-4f28-a5d4-081b17b852e0",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "depth": 1,
+      "type": "decision",
+      "title": "Do volunteer trials skew results?",
+      "status": "merged",
+      "confidence": "high",
+      "summary": "How far results from volunteer companies can be generalized.",
+      "conclusion": "Volunteer trials show that a four-day week can work for companies that are willing to try it. They do not show that it works for a typical company, so the answer should say \"can\", not \"does\".",
+      "rationale": null,
+      "createdAt": "2026-12-22T10:01:00.000Z",
+      "updatedAt": "2026-12-22T10:01:06.000Z"
+    },
+    {
+      "sourceNodeId": "6a9ef97f-6512-41fc-ba73-9331aae8a7c0",
+      "sourceParentNodeId": "9fe44df6-2741-449e-a795-3a7f3f1b705b",
+      "workspaceSourceId": "0dc6fc4b-ec77-4f28-a5d4-081b17b852e0",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "depth": 1,
+      "type": "decision",
+      "title": "How is productivity measured?",
+      "status": "exploring",
+      "confidence": "medium",
+      "summary": "Which measures can be compared between studies.",
+      "conclusion": null,
+      "rationale": null,
+      "createdAt": "2026-12-22T10:02:00.000Z",
+      "updatedAt": "2026-12-22T10:02:04.000Z"
+    },
+    {
+      "sourceNodeId": "5399558f-655d-4c36-ae97-89cb1e3fbebe",
+      "sourceParentNodeId": "9fe44df6-2741-449e-a795-3a7f3f1b705b",
+      "workspaceSourceId": "0dc6fc4b-ec77-4f28-a5d4-081b17b852e0",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "depth": 1,
+      "type": "decision",
+      "title": "Does it suit shift work?",
+      "status": "exploring",
+      "confidence": "medium",
+      "summary": "Whether the idea carries over to roles that need constant cover.",
+      "conclusion": null,
+      "rationale": null,
+      "createdAt": "2026-12-22T10:03:00.000Z",
+      "updatedAt": "2026-12-22T10:03:02.000Z"
+    }
+  ],
+  "messages": [
+    {
+      "sourceMessageId": "ea04fdec-bffa-47c0-a30a-173789a3df98",
+      "nodeSourceId": "9fe44df6-2741-449e-a795-3a7f3f1b705b",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "Does a four-day week keep productivity steady?",
+      "createdAt": "2026-12-22T10:00:01.000Z"
+    },
+    {
+      "sourceMessageId": "133d289f-3f0f-430f-b14c-9016035eca43",
+      "nodeSourceId": "9fe44df6-2741-449e-a795-3a7f3f1b705b",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "assistant",
+      "content": "The published results are mostly encouraging, so the short answer is yes. There are three reasons to be careful: many trials relied on companies that volunteered, productivity is measured differently from one study to the next, and the results are less clear for shift-based work.",
+      "createdAt": "2026-12-22T10:00:02.000Z"
+    },
+    {
+      "sourceMessageId": "05495675-e6b6-487a-a35e-76222607945e",
+      "nodeSourceId": "07e5ff82-8123-4c51-96c6-3ce4c4c3529d",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "many trials relied on companies that volunteered",
+      "createdAt": "2026-12-22T10:01:00.000Z",
+      "metadata": {
+        "eventType": "branch_event",
+        "sourceNodeId": "9fe44df6-2741-449e-a795-3a7f3f1b705b",
+        "sourceMessageId": "133d289f-3f0f-430f-b14c-9016035eca43",
+        "sourceAnnotationId": "9e95e96b-3cc3-4aa5-bb3b-3b8b3ad1e7c2",
+        "sourceContext": "many trials relied on companies that volunteered",
+        "branchNodeId": "07e5ff82-8123-4c51-96c6-3ce4c4c3529d"
+      }
+    },
+    {
+      "sourceMessageId": "9276c8d6-676a-4bbd-9ea7-85d2dd3a6da9",
+      "nodeSourceId": "07e5ff82-8123-4c51-96c6-3ce4c4c3529d",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "Why does it matter that the companies volunteered?",
+      "createdAt": "2026-12-22T10:01:01.000Z"
+    },
+    {
+      "sourceMessageId": "b3f5a38c-d242-42a8-8f6d-4edc0ace1d02",
+      "nodeSourceId": "07e5ff82-8123-4c51-96c6-3ce4c4c3529d",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "assistant",
+      "content": "Companies that sign up usually already believe it can work, and often have flexible work and supportive managers. That makes success more likely than it would be at a company picked at random.",
+      "createdAt": "2026-12-22T10:01:02.000Z"
+    },
+    {
+      "sourceMessageId": "72818cb1-690f-4d5f-9340-e08c80c49c69",
+      "nodeSourceId": "07e5ff82-8123-4c51-96c6-3ce4c4c3529d",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "So should we ignore those trials?",
+      "createdAt": "2026-12-22T10:01:03.000Z"
+    },
+    {
+      "sourceMessageId": "eeba891b-7f24-4a16-b0d6-276c5aa0957d",
+      "nodeSourceId": "07e5ff82-8123-4c51-96c6-3ce4c4c3529d",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "assistant",
+      "content": "No. They are good evidence that a four-day week can work under the right conditions. They just cannot tell you how often it would work elsewhere. A comparison group of similar companies that kept five days would make the case stronger.",
+      "createdAt": "2026-12-22T10:01:04.000Z"
+    },
+    {
+      "sourceMessageId": "ea13047e-eef8-4095-9a92-bf1c2535c91f",
+      "nodeSourceId": "07e5ff82-8123-4c51-96c6-3ce4c4c3529d",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "assistant",
+      "content": "Volunteer trials show that a four-day week can work for companies that are willing to try it. They do not show that it works for a typical company, so the answer should say \"can\", not \"does\".",
+      "createdAt": "2026-12-22T10:01:05.000Z",
+      "metadata": {
+        "eventType": "merge_proposal",
+        "proposalId": "dc7c70ab-6d5e-42bf-bef4-71f1ac26d43b",
+        "proposedConclusion": "Volunteer trials show that a four-day week can work for companies that are willing to try it. They do not show that it works for a typical company, so the answer should say \"can\", not \"does\".",
+        "mergeStatus": "approved",
+        "revisionRound": 1
+      }
+    },
+    {
+      "sourceMessageId": "62965d72-eb72-401a-bea8-c3b85aacede7",
+      "nodeSourceId": "9fe44df6-2741-449e-a795-3a7f3f1b705b",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "Merged from \"Do volunteer trials skew results?\" (branched from message 133d289f-3f0f-430f-b14c-9016035eca43): Volunteer trials show that a four-day week can work for companies that are willing to try it. They do not show that it works for a typical company, so the answer should say \"can\", not \"does\".",
+      "createdAt": "2026-12-22T10:01:06.000Z",
+      "metadata": {
+        "eventType": "merge_event",
+        "sourceNodeId": "07e5ff82-8123-4c51-96c6-3ce4c4c3529d",
+        "sourceBranchTitle": "Do volunteer trials skew results?",
+        "sourceBranchOriginMessageId": "133d289f-3f0f-430f-b14c-9016035eca43",
+        "conclusion": "Volunteer trials show that a four-day week can work for companies that are willing to try it. They do not show that it works for a typical company, so the answer should say \"can\", not \"does\".",
+        "mergedAt": "2026-12-22T10:01:06.000Z"
+      }
+    },
+    {
+      "sourceMessageId": "a7fb4867-164f-4a5b-8e9b-f8e943e0bf6d",
+      "nodeSourceId": "6a9ef97f-6512-41fc-ba73-9331aae8a7c0",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "productivity is measured differently",
+      "createdAt": "2026-12-22T10:02:00.000Z",
+      "metadata": {
+        "eventType": "branch_event",
+        "sourceNodeId": "9fe44df6-2741-449e-a795-3a7f3f1b705b",
+        "sourceMessageId": "133d289f-3f0f-430f-b14c-9016035eca43",
+        "sourceAnnotationId": "68ad98e1-034b-4252-9581-b6e29e3a9dfa",
+        "sourceContext": "productivity is measured differently",
+        "branchNodeId": "6a9ef97f-6512-41fc-ba73-9331aae8a7c0"
+      }
+    },
+    {
+      "sourceMessageId": "3455c120-11dc-4163-b18d-4534d1d7c6be",
+      "nodeSourceId": "6a9ef97f-6512-41fc-ba73-9331aae8a7c0",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "What do studies usually count as productivity?",
+      "createdAt": "2026-12-22T10:02:01.000Z"
+    },
+    {
+      "sourceMessageId": "e27ad023-11d8-4699-97f3-bb680c492456",
+      "nodeSourceId": "6a9ef97f-6512-41fc-ba73-9331aae8a7c0",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "assistant",
+      "content": "It varies. Some use revenue, some use output per hour, and others ask staff or managers how productive they feel. Those can move in different directions, so two studies may both report \"steady\" and mean different things.",
+      "createdAt": "2026-12-22T10:02:02.000Z"
+    },
+    {
+      "sourceMessageId": "00a91679-e0a7-4f7d-ace4-3eec345fcea4",
+      "nodeSourceId": "6a9ef97f-6512-41fc-ba73-9331aae8a7c0",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "Which should we trust most?",
+      "createdAt": "2026-12-22T10:02:03.000Z"
+    },
+    {
+      "sourceMessageId": "6a4c31c8-74d3-4be8-a8cc-b5a6703e3144",
+      "nodeSourceId": "6a9ef97f-6512-41fc-ba73-9331aae8a7c0",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "assistant",
+      "content": "Output measures that were chosen before the trial began and tracked the same way throughout. Survey answers are useful for wellbeing, but weaker as proof of output.",
+      "createdAt": "2026-12-22T10:02:04.000Z"
+    },
+    {
+      "sourceMessageId": "d9dddbb1-d27f-4f4c-910e-840484ded1af",
+      "nodeSourceId": "5399558f-655d-4c36-ae97-89cb1e3fbebe",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "less clear for shift-based work",
+      "createdAt": "2026-12-22T10:03:00.000Z",
+      "metadata": {
+        "eventType": "branch_event",
+        "sourceNodeId": "9fe44df6-2741-449e-a795-3a7f3f1b705b",
+        "sourceMessageId": "133d289f-3f0f-430f-b14c-9016035eca43",
+        "sourceAnnotationId": "7ebab0a4-9c0f-4d3c-9c9f-aeb7f9c6766a",
+        "sourceContext": "less clear for shift-based work",
+        "branchNodeId": "5399558f-655d-4c36-ae97-89cb1e3fbebe"
+      }
+    },
+    {
+      "sourceMessageId": "8107cdab-a33b-4949-bd67-7ef67354ab15",
+      "nodeSourceId": "5399558f-655d-4c36-ae97-89cb1e3fbebe",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "Why would shift work be different?",
+      "createdAt": "2026-12-22T10:03:01.000Z"
+    },
+    {
+      "sourceMessageId": "e7b8532d-9a29-44c0-a7d7-bf5ec3ce1a6e",
+      "nodeSourceId": "5399558f-655d-4c36-ae97-89cb1e3fbebe",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "assistant",
+      "content": "Office teams can often save time by cutting meetings and interruptions. A ward, shop or production line needs people present for set hours, so shorter weeks usually mean more staff or redesigned schedules. There, ask what the extra cover would cost as well as whether output holds.",
+      "createdAt": "2026-12-22T10:03:02.000Z"
+    },
+    {
+      "sourceMessageId": "466fb673-5b9b-48c0-97cc-9904a52128d0",
+      "nodeSourceId": "9fe44df6-2741-449e-a795-3a7f3f1b705b",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "How should we word the answer now, and what is left to check?",
+      "createdAt": "2026-12-22T10:04:00.000Z"
+    },
+    {
+      "sourceMessageId": "a5910a1c-e52e-4aac-a3f5-1d90b30688e2",
+      "nodeSourceId": "9fe44df6-2741-449e-a795-3a7f3f1b705b",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "assistant",
+      "content": "Change \"yes\" to this: a four-day week can keep productivity steady at companies that choose it, but the evidence does not show that for a typical company. Two checks are left, each in its own branch: which productivity measures can be compared, and whether any of this applies to shift work.",
+      "createdAt": "2026-12-22T10:04:01.000Z"
+    }
+  ],
+  "annotations": [
+    {
+      "sourceAnnotationId": "9e95e96b-3cc3-4aa5-bb3b-3b8b3ad1e7c2",
+      "messageSourceId": "133d289f-3f0f-430f-b14c-9016035eca43",
+      "leadsToNodeSourceId": "07e5ff82-8123-4c51-96c6-3ce4c4c3529d",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "kind": "branch",
+      "quote": "many trials relied on companies that volunteered",
+      "startOffset": 113,
+      "endOffset": 161,
+      "selectorJson": {
+        "selector": [
+          {
+            "quote": "many trials relied on companies that volunteered",
+            "start": 113,
+            "end": 161
+          }
+        ]
+      }
+    },
+    {
+      "sourceAnnotationId": "68ad98e1-034b-4252-9581-b6e29e3a9dfa",
+      "messageSourceId": "133d289f-3f0f-430f-b14c-9016035eca43",
+      "leadsToNodeSourceId": "6a9ef97f-6512-41fc-ba73-9331aae8a7c0",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "kind": "branch",
+      "quote": "productivity is measured differently",
+      "startOffset": 163,
+      "endOffset": 199,
+      "selectorJson": {
+        "selector": [
+          {
+            "quote": "productivity is measured differently",
+            "start": 163,
+            "end": 199
+          }
+        ]
+      }
+    },
+    {
+      "sourceAnnotationId": "7ebab0a4-9c0f-4d3c-9c9f-aeb7f9c6766a",
+      "messageSourceId": "133d289f-3f0f-430f-b14c-9016035eca43",
+      "leadsToNodeSourceId": "5399558f-655d-4c36-ae97-89cb1e3fbebe",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "kind": "branch",
+      "quote": "less clear for shift-based work",
+      "startOffset": 248,
+      "endOffset": 279,
+      "selectorJson": {
+        "selector": [
+          {
+            "quote": "less clear for shift-based work",
+            "start": 248,
+            "end": 279
+          }
+        ]
+      }
+    }
+  ]
+}
