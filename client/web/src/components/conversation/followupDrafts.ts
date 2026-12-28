@@ -99,9 +99,9 @@ export const clearFollowupDraft = (messageId: string): void => {
  * A11e final review H1: saved suggestions a branch may have turned into the
  * branch's annotation (a failure that may have written), by annotation id, with
  * the number of the latest such failure. Module memory, like the drafts, so a
- * menu closing or the reply's wrapper unmounting keeps it. Only the refetch
- * started after the latest failure clears it (`confirmBranchSource`): never a
- * keystroke, a press or a later refusal.
+ * menu closing or the reply's wrapper unmounting keeps it. Only a load of the
+ * annotations started after the latest failure clears it (`confirmBranchSource`):
+ * never a keystroke, a press or a later refusal.
  */
 const unconfirmedBranchSources = new Map<string, number>()
 let lastUnconfirmedToken = 0
@@ -113,9 +113,17 @@ export const markBranchSourceUnconfirmed = (annotationId: string): number => {
   return lastUnconfirmedToken
 }
 
-/** The refetch after failure `token` landed: confirmed, unless a later failure is still waiting on its own. */
-export const confirmBranchSource = (annotationId: string, token: number): void => {
-  if (unconfirmedBranchSources.get(annotationId) === token) unconfirmedBranchSources.delete(annotationId)
+/** The token of the latest failure on any reply: a load starting now is after it and every one before it. */
+export const latestUnconfirmedToken = (): number => lastUnconfirmedToken
+
+/**
+ * A load started after failure `token` landed: confirmed, unless a later
+ * failure is still waiting on its own. True if this call confirmed it.
+ */
+export const confirmBranchSource = (annotationId: string, token: number): boolean => {
+  const failureToken = unconfirmedBranchSources.get(annotationId)
+  if (failureToken === undefined || failureToken > token) return false
+  return unconfirmedBranchSources.delete(annotationId)
 }
 
 export const isBranchSourceUnconfirmed = (annotationId: string): boolean => unconfirmedBranchSources.has(annotationId)

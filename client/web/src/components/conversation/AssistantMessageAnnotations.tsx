@@ -56,6 +56,7 @@ import {
 import { useAssistantAnnotationSession } from './assistantAnnotationSession'
 import { useAnnotationHydration } from './assistantAnnotationHydration'
 import { trackSelectionInput } from './selectionInputSource'
+import { useConfirmBranchSources } from './useConfirmBranchSources'
 import { findAnnotationIdFromClick } from './assistantAnnotationHitTest'
 import { useBranchRequest } from '../discussion-tree/branchRequestContext'
 
@@ -602,6 +603,8 @@ const AssistantAnnotationPopup = ({
   const isHighlightActionPending = suggestMutation.isPending || deleteAnnotationMutation.isPending
   // Draws the menu again when a branch source is confirmed (H1): the list may not change.
   const [, setBranchSourceConfirmations] = useState(0)
+  const redrawForConfirmation = useCallback(() => setBranchSourceConfirmations((count) => count + 1), [])
+  useConfirmBranchSources(messageId, redrawForConfirmation)
   const [highlightActionFailure, setHighlightActionFailure] = useState<{
     annotationId: string
     failure: { text: string }
@@ -890,7 +893,8 @@ const AssistantAnnotationPopup = ({
               if (failure.mayHaveWritten) {
                 // The branch may exist: show what the server has (review M3). Until
                 // that list lands, this suggestion may be the branch's row, so it
-                // cannot be removed (final review H1); a failed refetch keeps it so.
+                // cannot be removed (final review H1); a failed refetch keeps it so
+                // until a later load lands (`useConfirmBranchSources`).
                 const unconfirmedToken = markBranchSourceUnconfirmed(annotation.id)
                 const [annotationsRefetched] = await Promise.all([
                   refetchAnnotationsAfterFailure(),
@@ -898,7 +902,7 @@ const AssistantAnnotationPopup = ({
                 ])
                 if (annotationsRefetched) {
                   confirmBranchSource(annotation.id, unconfirmedToken)
-                  setBranchSourceConfirmations((count) => count + 1)
+                  redrawForConfirmation()
                 }
               }
             },

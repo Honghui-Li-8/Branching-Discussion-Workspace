@@ -9,6 +9,7 @@ import {
   clearFollowupDraft,
   confirmBranchSource,
   isBranchSourceUnconfirmed,
+  latestUnconfirmedToken,
   markBranchSourceUnconfirmed,
   readFollowupDraft,
   resetFollowupDrafts,
@@ -150,7 +151,7 @@ describe('branch attempts', () => {
 })
 
 // A11e final review H1: after a branch from a saved suggestion fails in a way that may
-// have written, the row may already be the branch's. Until a refetch started after that
+// have written, the row may already be the branch's. Until a load started after that
 // failure lands, the suggestion is "unconfirmed" and cannot be removed. Nothing else
 // clears it: not a keystroke, not another press, not a later refusal.
 describe('unconfirmed branch sources', () => {
@@ -175,6 +176,18 @@ describe('unconfirmed branch sources', () => {
     expect(isBranchSourceUnconfirmed('a1')).toBe(true)
     confirmBranchSource('a1', second)
     expect(isBranchSourceUnconfirmed('a1')).toBe(false)
+  })
+
+  it('a load started after the failure confirms it; one started before does not', () => {
+    const before = latestUnconfirmedToken()
+    markBranchSourceUnconfirmed('a1')
+    expect(confirmBranchSource('a1', before)).toBe(false)
+    expect(isBranchSourceUnconfirmed('a1')).toBe(true)
+
+    markBranchSourceUnconfirmed('a2')
+    expect(confirmBranchSource('a1', latestUnconfirmedToken())).toBe(true)
+    expect(isBranchSourceUnconfirmed('a1')).toBe(false)
+    expect(isBranchSourceUnconfirmed('a2')).toBe(true)
   })
 
   it('an ended session drops them', () => {
