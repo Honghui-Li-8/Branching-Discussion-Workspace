@@ -10,7 +10,7 @@ Paused development since moved to work on a Claude skill & toolkit, also part of
 
 ## Preview
 
-Screenshots and a demo clip are pending the MVP 1.5A visual pass (shadcn/ui integration, design tokens, first-run flow - see [Where this is going](#where-this-is-going)). The current UI is functional but not the intended visual direction yet. Until then, `ARCHITECTURE_DIAGRAM.md` covers the runtime flow, and the seed data under [Example workspace](#example-workspace) reproduces a full demo locally.
+Screenshots of the current app are in [`TOUR.md`](TOUR.md). `ARCHITECTURE_DIAGRAM.md` covers the runtime flow, and the seed data under [Example workspace](#example-workspace) reproduces a full demo locally.
 
 ## Why branching?
 
