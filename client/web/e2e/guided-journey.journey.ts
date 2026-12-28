@@ -28,7 +28,7 @@ const BUDGET_MS = 180_000
 // the branch title or the conclusion format fails here.
 const ROOT_TITLE = 'Should I start my side project now?'
 /** The login-seeded intro workspace (`server/src/db/seeds/introWorkspace.json`), the offer's only home. */
-const INTRO_WORKSPACE_TITLE = 'Project Decision: Open the Beta Before Billing?'
+const INTRO_WORKSPACE_TITLE = 'Museum Evening Hours'
 /** The designated reply without its final period: the whole-reply selection ends at the last word character. */
 const BRANCH_TITLE = 'The biggest risk is scope: a four-week plan rarely survives week one, so start smaller'
 const EXPECTED_REPLY = 'echo - What should the smallest first version include?'

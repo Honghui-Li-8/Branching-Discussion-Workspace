@@ -94,14 +94,13 @@ describe('guided example entry points (A09)', () => {
     expect(names).toEqual([
       'Try guided example',
       'New blank workspace',
-      'Project Decision',
+      'Museum Evening Hours',
       'Choose a Database',
       'Project Walkthrough',
       'Project Walkthrough Script',
       'Slow Monthly Reports',
       'Four-Day Week Evidence',
       'Food Waste Talk',
-      'Museum Evening Hours',
       'Renovate or Move',
       'Supplier Contract Review',
     ])

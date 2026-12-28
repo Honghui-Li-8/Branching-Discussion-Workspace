@@ -16,11 +16,11 @@ describe('the intro workspace title (A09)', () => {
     expect(INTRO_WORKSPACE_TITLE).toBe(seed.workspace.title)
   })
 
-  // m8 (d): the landing and the create menu name this example "Project
-  // Decision"; the sample in the sidebar must read as that same example.
-  test('begins with the example name the landing and the create menu use', () => {
-    const example = EXAMPLE_WORKSPACES.find((item) => item.key === 'project-decision')!
+  // m8 (d): the landing and the create menu name this example; the sample in
+  // the sidebar must read as that same example.
+  test('is the example name the landing and the create menu use', () => {
+    const example = EXAMPLE_WORKSPACES.find((item) => item.key === 'museum-evenings')!
 
-    expect(INTRO_WORKSPACE_TITLE.startsWith(`${example.title}: `)).toBe(true)
+    expect(INTRO_WORKSPACE_TITLE).toBe(example.title)
   })
 })

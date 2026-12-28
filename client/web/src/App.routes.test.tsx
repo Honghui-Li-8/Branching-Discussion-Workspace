@@ -288,7 +288,7 @@ describe('landing content (A07)', () => {
     expect(useCases.id).toBe('')
     expect(useCases.getAttribute('tabindex')).toBeNull()
     expect(within(useCases).getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual([
-      'Project Decision',
+      'Museum Evening Hours',
       'Choose a Database',
       'Project Walkthrough',
     ])
@@ -296,12 +296,11 @@ describe('landing content (A07)', () => {
 
   it('hero shows the product visual with its alt text and the CTA per auth state', () => {
     renderWithProviders(<App />, { route: '/', authStatus: 'unauthenticated' })
-    const img = screen.getByRole('img', { name: /project decision/i })
+    const img = screen.getByRole('img', { name: /museum evening hours/i })
     expect(img.getAttribute('src')).toBe('/landing/intro-workspace-tree.png')
-    // A08b — the capture is cropped to five named topics, so the alt text names
-    // those and no longer describes the root card the crop leaves out.
-    expect(img.getAttribute('alt')).toContain('Will this create strong interview signal?')
-    expect(img.getAttribute('alt')).not.toContain('Should I build this project now?')
+    // The capture frames the whole sample tree, so the alt text names its root and branches.
+    expect(img.getAttribute('alt')).toContain('Should our town museum stay open late two evenings a week?')
+    expect(img.getAttribute('alt')).toContain('Can current staff cover late evenings?')
     expect(screen.getByRole('link', { name: 'Sign in with Google' }).getAttribute('href')).toBe('/login')
     expect(screen.getByRole('link', { name: 'See how it works' }).getAttribute('href')).toBe('/#features')
     // A08b — the descriptor claims only what the product does: branching starts at a reply.

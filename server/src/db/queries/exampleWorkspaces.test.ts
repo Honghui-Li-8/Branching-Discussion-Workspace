@@ -77,13 +77,13 @@ describe('nextExampleTitle', () => {
     expect(nextExampleTitle('Guided example', ['Guided example (2) notes'])).toBe('Guided example')
   })
 
-  test('escapes regex characters in the base, so the intro title counts as 1', () => {
-    const base = 'Project Decision: Open the Beta Before Billing?'
+  test('escapes regex characters in the base, so a title ending in “?” counts as 1', () => {
+    const base = 'Open Late Two Evenings?'
 
-    expect(nextExampleTitle(base, [base])).toBe('Project Decision: Open the Beta Before Billing? (2)')
-    expect(nextExampleTitle(base, [base, `${base} (2)`])).toBe('Project Decision: Open the Beta Before Billing? (3)')
-    // An unescaped `?` would make the final "g" optional and count this one.
-    expect(nextExampleTitle(base, ['Project Decision: Open the Beta Before Billin (4)'])).toBe(base)
+    expect(nextExampleTitle(base, [base])).toBe('Open Late Two Evenings? (2)')
+    expect(nextExampleTitle(base, [base, `${base} (2)`])).toBe('Open Late Two Evenings? (3)')
+    // An unescaped `?` would make the final "s" optional and count this one.
+    expect(nextExampleTitle(base, ['Open Late Two Evening (4)'])).toBe(base)
   })
 })
 

@@ -193,4 +193,4 @@ export const guidedExampleRows = (workspaceId: string, at = 1) => {
 export const ownWorkspaceRoot = (): NodeRow => rootRow(OWN_WORKSPACE.id, OWN_WORKSPACE.rootNodeId, 'My root', 0)
 
 export const introWorkspaceRoot = (): NodeRow =>
-  rootRow(INTRO_WORKSPACE.id, INTRO_WORKSPACE.rootNodeId, 'Should we open the beta before billing is built?', 0)
+  rootRow(INTRO_WORKSPACE.id, INTRO_WORKSPACE.rootNodeId, 'Should our town museum stay open late two evenings a week?', 0)

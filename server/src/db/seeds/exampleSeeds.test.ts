@@ -10,7 +10,6 @@ const EXAMPLE_SEEDS: ReadonlyArray<[fileName: string, title: string]> = [
   ['example-slow-reports.json', 'Slow Monthly Reports'],
   ['example-four-day-week.json', 'Four-Day Week Evidence'],
   ['example-food-waste-talk.json', 'Food Waste Talk'],
-  ['example-museum-evenings.json', 'Museum Evening Hours'],
   ['example-renovate-or-move.json', 'Renovate or Move'],
   ['example-supplier-contract.json', 'Supplier Contract Review'],
 ]

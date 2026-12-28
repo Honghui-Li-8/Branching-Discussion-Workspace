@@ -3002,7 +3002,7 @@ test.describe('landing content (A07) — the visual loads and every anchor focus
     await page.goto(PATHS.root)
     await page.waitForLoadState('networkidle')
 
-    const img = page.getByRole('img', { name: /project decision/i })
+    const img = page.getByRole('img', { name: /museum evening hours/i })
     await expect(img).toBeVisible()
     // A broken path renders an alt-text box with naturalWidth 0; this is the assertion that catches it.
     expect(await img.evaluate((el) => (el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)

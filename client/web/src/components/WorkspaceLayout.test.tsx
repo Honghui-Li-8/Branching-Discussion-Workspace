@@ -907,7 +907,7 @@ describe('signed-in shell layout (A10)', () => {
     })
     await waitFor(() => expect(within(sidebar()).getByText(/no workspaces yet/i)).toBeTruthy())
     const main = screen.getByRole('main', { name: 'Workspace' })
-    expect(within(main).getByRole('button', { name: /project decision/i })).toBeTruthy()
+    expect(within(main).getByRole('button', { name: /museum evening hours/i })).toBeTruthy()
 
     fireEvent.click(within(main).getByRole('button', { name: /new blank workspace/i }))
 

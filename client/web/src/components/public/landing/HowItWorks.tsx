@@ -40,8 +40,8 @@ const IN_CREATE_MENU = 'After sign-in: under New workspace › Start from exampl
 
 const USE_CASES = [
   {
-    title: 'Project Decision',
-    text: 'The question "Should we open the beta before billing is built?" split into three branches: whether billing can wait, the support load, and which teams go first. The billing branch was concluded, approved and merged back into the main question.',
+    title: 'Museum Evening Hours',
+    text: 'The question "Should our town museum stay open late two evenings a week?" split into three branches: whether staff can cover the hours, who would visit, and what the evenings would offer. The staffing branch was concluded, approved and merged back into the main question.',
     where:
       'After sign-in: a sample workspace is in your sidebar, and more are under New workspace › Start from example.',
   },

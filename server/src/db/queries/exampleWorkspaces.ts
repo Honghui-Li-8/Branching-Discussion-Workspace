@@ -18,7 +18,7 @@ const resolveSeedPath = (fileName: string): string => {
 }
 
 const EXAMPLE_PATHS: Record<ExampleWorkspaceKey, string> = {
-  'project-decision': resolveSeedPath('introWorkspace.json'),
+  'museum-evenings': resolveSeedPath('introWorkspace.json'),
   'database-selection': resolveSeedPath('database-selection.json'),
   'project-walkthrough': resolveSeedPath('project-walkthrough.json'),
   'project-walkthrough-script': resolveSeedPath('project-walkthrough-script.json'),
@@ -26,7 +26,6 @@ const EXAMPLE_PATHS: Record<ExampleWorkspaceKey, string> = {
   'slow-reports': resolveSeedPath('example-slow-reports.json'),
   'four-day-week': resolveSeedPath('example-four-day-week.json'),
   'food-waste-talk': resolveSeedPath('example-food-waste-talk.json'),
-  'museum-evenings': resolveSeedPath('example-museum-evenings.json'),
   'renovate-or-move': resolveSeedPath('example-renovate-or-move.json'),
   'supplier-contract': resolveSeedPath('example-supplier-contract.json'),
 }
@@ -85,7 +84,7 @@ const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\
  * counts as 1 and `<base> (n)` counts as n; the copy takes the base when none
  * exist, else one more than the highest. Renamed copies no longer match and
  * are not counted. The login-seeded intro workspace counts too, so a
- * "Project Decision" copy never takes the title the intro seed lock looks up
+ * "Museum Evening Hours" copy never takes the title the intro seed lock looks up
  * by (`introWorkspace.ts`).
  */
 export const nextExampleTitle = (base: string, existingTitles: readonly string[]): string => {

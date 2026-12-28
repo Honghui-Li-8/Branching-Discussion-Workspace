@@ -35,9 +35,9 @@ export const EXAMPLE_WORKSPACES: ReadonlyArray<{
     description: 'A three-minute walk through Branch, Explore, Approve and Resume.',
   },
   {
-    key: 'project-decision',
-    title: 'Project Decision',
-    description: 'Should we open the beta before billing is built?',
+    key: 'museum-evenings',
+    title: 'Museum Evening Hours',
+    description: 'Should a town museum open late two evenings a week?',
   },
   {
     key: 'database-selection',
@@ -69,11 +69,6 @@ export const EXAMPLE_WORKSPACES: ReadonlyArray<{
     key: 'food-waste-talk',
     title: 'Food Waste Talk',
     description: 'Plan a 20-minute talk for a mixed audience.',
-  },
-  {
-    key: 'museum-evenings',
-    title: 'Museum Evening Hours',
-    description: 'Should a town museum open late two evenings a week?',
   },
   {
     key: 'renovate-or-move',

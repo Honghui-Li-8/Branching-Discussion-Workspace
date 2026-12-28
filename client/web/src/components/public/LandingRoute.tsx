@@ -37,18 +37,17 @@ import { About } from './landing/About'
 // are simply not navigation targets, so they take no tabIndex.
 
 /** Produced by `yarn workspace web capture:landing-visual`; see the client README.
- *  A08b — the capture is cropped to five named topics, so the card text is
- *  readable at hero width; the alt text tracks that crop, not the whole tree. */
+ *  The capture is framed on the tree, so the card text is readable at hero
+ *  width; the alt text names what the frame shows. */
 const HERO_VISUAL = {
   src: '/landing/intro-workspace-tree.png',
   width: 1260,
   height: 760,
   alt:
-    'A detail of the Trellis tree for the seed workspace "Project Decision": three topics marked ' +
-    'Exploring — "Personal value vs team value", "Will this create strong interview signal?" and ' +
-    '"Execution and sustainability risks" — two of them leading to an Approved topic, "Personal ' +
-    'productivity gain" and "Visibility of decision process artifact". A count beside each card ' +
-    'shows the topics folded beneath it.',
+    'The Trellis tree for the sample workspace "Museum Evening Hours": the question "Should our town ' +
+    'museum stay open late two evenings a week?" leads to three branches — "Can current staff cover ' +
+    'late evenings?", marked Merged, and "Who would visit after work?" and "What should evenings ' +
+    'offer?", both marked Exploring.',
 }
 
 const Hero = () => {

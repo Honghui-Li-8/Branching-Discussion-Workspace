@@ -13,7 +13,7 @@
 // Limitation: a renamed intro workspace no longer matches, so it stops showing
 // the offer. Example copies never take this exact title while the intro
 // exists (the server numbers them "… (2)", `nextExampleTitle`); with the intro
-// deleted, a "Project Decision" copy can take it — and the server's login
+// deleted, a "Museum Evening Hours" copy can take it — and the server's login
 // lookup then treats that copy as the intro too, so the two rules agree.
 
-export const INTRO_WORKSPACE_TITLE = 'Project Decision: Open the Beta Before Billing?'
+export const INTRO_WORKSPACE_TITLE = 'Museum Evening Hours'

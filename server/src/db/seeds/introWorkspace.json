@@ -1,327 +1,327 @@
 {
   "formatVersion": "workspace-export.v1",
-  "exportedAt": "2026-12-20T10:05:00.000Z",
+  "exportedAt": "2026-12-21T10:05:00.000Z",
   "workspace": {
-    "sourceWorkspaceId": "ded9f4cc-07df-5fa5-9ca1-b1f6260fb254",
-    "title": "Project Decision: Open the Beta Before Billing?",
+    "sourceWorkspaceId": "78b482b7-a17a-4099-8dc5-b0352ebbce3d",
+    "title": "Museum Evening Hours",
     "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
-    "rootNodeSourceId": "5e1a0c00-0000-4001-8000-000000000001",
-    "createdAt": "2026-12-20T10:00:00.000Z",
-    "updatedAt": "2026-12-20T10:04:01.000Z"
+    "rootNodeSourceId": "aeef2051-35e9-4d2e-b67e-cbd6c708d98e",
+    "createdAt": "2026-12-21T10:00:00.000Z",
+    "updatedAt": "2026-12-21T10:04:01.000Z"
   },
   "nodes": [
     {
-      "sourceNodeId": "5e1a0c00-0000-4001-8000-000000000001",
-      "sourceParentNodeId": "5e1a0c00-0000-4001-8000-000000000001",
-      "workspaceSourceId": "ded9f4cc-07df-5fa5-9ca1-b1f6260fb254",
+      "sourceNodeId": "aeef2051-35e9-4d2e-b67e-cbd6c708d98e",
+      "sourceParentNodeId": "aeef2051-35e9-4d2e-b67e-cbd6c708d98e",
+      "workspaceSourceId": "78b482b7-a17a-4099-8dc5-b0352ebbce3d",
       "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
       "depth": 0,
       "type": "decision",
-      "title": "Should we open the beta before billing is built?",
+      "title": "Should our town museum stay open late two evenings a week?",
       "status": "exploring",
       "confidence": "medium",
-      "summary": "Twelve teams are waiting; billing needs about three more weeks.",
+      "summary": "Visitors ask for later hours; staffing, audience and program decide it.",
       "conclusion": null,
       "rationale": null,
-      "createdAt": "2026-12-20T10:00:00.000Z",
-      "updatedAt": "2026-12-20T10:04:01.000Z"
+      "createdAt": "2026-12-21T10:00:00.000Z",
+      "updatedAt": "2026-12-21T10:04:01.000Z"
     },
     {
-      "sourceNodeId": "5e1a0c00-0000-4001-8000-000000000002",
-      "sourceParentNodeId": "5e1a0c00-0000-4001-8000-000000000001",
-      "workspaceSourceId": "ded9f4cc-07df-5fa5-9ca1-b1f6260fb254",
+      "sourceNodeId": "ae99fecb-1da2-40bb-a69f-f7aeabafd580",
+      "sourceParentNodeId": "aeef2051-35e9-4d2e-b67e-cbd6c708d98e",
+      "workspaceSourceId": "78b482b7-a17a-4099-8dc5-b0352ebbce3d",
       "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
       "depth": 1,
       "type": "decision",
-      "title": "Can billing wait until after the beta?",
+      "title": "Can current staff cover late evenings?",
       "status": "merged",
       "confidence": "high",
-      "summary": "What has to exist on day one if beta teams are not charged.",
-      "conclusion": "Billing can wait. Run the beta free for eight weeks with a stated end date, ship per-team usage tracking this week so pricing can use real numbers, and have billing working before the first paid plan starts.",
+      "summary": "How many late evenings the current team can cover without hiring.",
+      "conclusion": "Current staff can cover one late evening a week, not two. Trial Thursdays for three months with three people on shift and one as cover, then review before adding a second evening.",
       "rationale": null,
-      "createdAt": "2026-12-20T10:01:00.000Z",
-      "updatedAt": "2026-12-20T10:01:06.000Z"
+      "createdAt": "2026-12-21T10:01:00.000Z",
+      "updatedAt": "2026-12-21T10:01:06.000Z"
     },
     {
-      "sourceNodeId": "5e1a0c00-0000-4001-8000-000000000003",
-      "sourceParentNodeId": "5e1a0c00-0000-4001-8000-000000000001",
-      "workspaceSourceId": "ded9f4cc-07df-5fa5-9ca1-b1f6260fb254",
+      "sourceNodeId": "8b8119f6-758c-41fe-ba82-b57244d56d9a",
+      "sourceParentNodeId": "aeef2051-35e9-4d2e-b67e-cbd6c708d98e",
+      "workspaceSourceId": "78b482b7-a17a-4099-8dc5-b0352ebbce3d",
       "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
       "depth": 1,
       "type": "decision",
-      "title": "How much support will twelve teams need?",
+      "title": "Who would visit after work?",
       "status": "exploring",
       "confidence": "medium",
-      "summary": "Who answers beta questions, how fast, and how to spread the load.",
+      "summary": "Which groups would use a late opening, and how to check.",
       "conclusion": null,
       "rationale": null,
-      "createdAt": "2026-12-20T10:02:00.000Z",
-      "updatedAt": "2026-12-20T10:02:04.000Z"
+      "createdAt": "2026-12-21T10:02:00.000Z",
+      "updatedAt": "2026-12-21T10:02:04.000Z"
     },
     {
-      "sourceNodeId": "5e1a0c00-0000-4001-8000-000000000004",
-      "sourceParentNodeId": "5e1a0c00-0000-4001-8000-000000000001",
-      "workspaceSourceId": "ded9f4cc-07df-5fa5-9ca1-b1f6260fb254",
+      "sourceNodeId": "80b29a4f-f3f2-426f-9bd7-a99d90a68716",
+      "sourceParentNodeId": "aeef2051-35e9-4d2e-b67e-cbd6c708d98e",
+      "workspaceSourceId": "78b482b7-a17a-4099-8dc5-b0352ebbce3d",
       "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
       "depth": 1,
       "type": "decision",
-      "title": "Which teams should we invite first?",
+      "title": "What should evenings offer?",
       "status": "exploring",
       "confidence": "medium",
-      "summary": "Choosing the first wave of beta teams.",
+      "summary": "What would make an evening visit worth the trip.",
       "conclusion": null,
       "rationale": null,
-      "createdAt": "2026-12-20T10:03:00.000Z",
-      "updatedAt": "2026-12-20T10:03:02.000Z"
+      "createdAt": "2026-12-21T10:03:00.000Z",
+      "updatedAt": "2026-12-21T10:03:02.000Z"
     }
   ],
   "messages": [
     {
-      "sourceMessageId": "5e1a0c00-0000-4002-8000-000000000001",
-      "nodeSourceId": "5e1a0c00-0000-4001-8000-000000000001",
+      "sourceMessageId": "048c05dd-a8fb-4bfe-a456-630c25d37ef9",
+      "nodeSourceId": "aeef2051-35e9-4d2e-b67e-cbd6c708d98e",
       "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
       "role": "user",
-      "content": "We have twelve teams on the waitlist and the product is stable, but billing needs about three more weeks of work. Should we open the beta now, or wait until billing is ready?",
-      "createdAt": "2026-12-20T10:00:01.000Z"
+      "content": "Visitors keep asking for later hours. Should our town museum stay open late two evenings a week?",
+      "createdAt": "2026-12-21T10:00:01.000Z"
     },
     {
-      "sourceMessageId": "5e1a0c00-0000-4002-8000-000000000002",
-      "nodeSourceId": "5e1a0c00-0000-4001-8000-000000000001",
+      "sourceMessageId": "45174298-0c9f-4a14-b49e-b01262299a4d",
+      "nodeSourceId": "aeef2051-35e9-4d2e-b67e-cbd6c708d98e",
       "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
       "role": "assistant",
-      "content": "Opening now is reasonable if beta teams are not charged during the beta. Three questions decide it: whether billing can safely wait, how much support twelve new teams will need, and which teams to let in first. Each can be settled on its own before you pick a date.",
-      "createdAt": "2026-12-20T10:00:02.000Z"
+      "content": "It could work, but start small. Three things decide it: whether current staff can cover the hours, who would come after work, and what the evenings would offer.",
+      "createdAt": "2026-12-21T10:00:02.000Z"
     },
     {
-      "sourceMessageId": "5e1a0c00-0000-4002-8000-00000000000a",
-      "nodeSourceId": "5e1a0c00-0000-4001-8000-000000000002",
+      "sourceMessageId": "3833ca9d-afaf-4211-b661-ffffac9374f9",
+      "nodeSourceId": "ae99fecb-1da2-40bb-a69f-f7aeabafd580",
       "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
       "role": "user",
-      "content": "if beta teams are not charged during the beta",
-      "createdAt": "2026-12-20T10:01:00.000Z",
+      "content": "whether current staff can cover the hours",
+      "createdAt": "2026-12-21T10:01:00.000Z",
       "metadata": {
         "eventType": "branch_event",
-        "sourceNodeId": "5e1a0c00-0000-4001-8000-000000000001",
-        "sourceMessageId": "5e1a0c00-0000-4002-8000-000000000002",
-        "sourceAnnotationId": "5e1a0c00-0000-4003-8000-000000000001",
-        "sourceContext": "if beta teams are not charged during the beta",
-        "branchNodeId": "5e1a0c00-0000-4001-8000-000000000002"
+        "sourceNodeId": "aeef2051-35e9-4d2e-b67e-cbd6c708d98e",
+        "sourceMessageId": "45174298-0c9f-4a14-b49e-b01262299a4d",
+        "sourceAnnotationId": "82cb1673-2896-4266-b192-99b56e8ba836",
+        "sourceContext": "whether current staff can cover the hours",
+        "branchNodeId": "ae99fecb-1da2-40bb-a69f-f7aeabafd580"
       }
     },
     {
-      "sourceMessageId": "5e1a0c00-0000-4002-8000-00000000000b",
-      "nodeSourceId": "5e1a0c00-0000-4001-8000-000000000002",
+      "sourceMessageId": "de9c6c9b-6e16-45b0-be6b-261be4de4143",
+      "nodeSourceId": "ae99fecb-1da2-40bb-a69f-f7aeabafd580",
       "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
       "role": "user",
-      "content": "If we don't charge anyone during the beta, what actually breaks without billing?",
-      "createdAt": "2026-12-20T10:01:01.000Z"
+      "content": "We have six gallery staff. Four can work evenings, but only one evening a week each. Is that enough?",
+      "createdAt": "2026-12-21T10:01:01.000Z"
     },
     {
-      "sourceMessageId": "5e1a0c00-0000-4002-8000-00000000000c",
-      "nodeSourceId": "5e1a0c00-0000-4001-8000-000000000002",
+      "sourceMessageId": "428c545a-a44b-4937-ba72-dae2e81e0313",
+      "nodeSourceId": "ae99fecb-1da2-40bb-a69f-f7aeabafd580",
       "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
       "role": "assistant",
-      "content": "Very little at first. Three things need to be in place: a clear end date, so the beta does not turn into a free plan; usage tracking, so you can price from real numbers later; and terms that say paid plans start after the beta. Invoices, card payments and tax only have to work by the day the first paid plan starts.",
-      "createdAt": "2026-12-20T10:01:02.000Z"
+      "content": "Not for two evenings. If each evening needs three people, one at the desk and two in the galleries, two evenings means six shifts and you have four. One evening needs three, which leaves one person as cover.",
+      "createdAt": "2026-12-21T10:01:02.000Z"
     },
     {
-      "sourceMessageId": "5e1a0c00-0000-4002-8000-00000000000d",
-      "nodeSourceId": "5e1a0c00-0000-4001-8000-000000000002",
+      "sourceMessageId": "69c9c743-1ce3-4f67-b485-b87e15e83e29",
+      "nodeSourceId": "ae99fecb-1da2-40bb-a69f-f7aeabafd580",
       "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
       "role": "user",
-      "content": "Can usage tracking ship this week?",
-      "createdAt": "2026-12-20T10:01:03.000Z"
+      "content": "Which evening should we try, and for how long?",
+      "createdAt": "2026-12-21T10:01:03.000Z"
     },
     {
-      "sourceMessageId": "5e1a0c00-0000-4002-8000-00000000000e",
-      "nodeSourceId": "5e1a0c00-0000-4001-8000-000000000002",
+      "sourceMessageId": "dc367b4c-0ed0-44ea-aaf4-d386ade87d0e",
+      "nodeSourceId": "ae99fecb-1da2-40bb-a69f-f7aeabafd580",
       "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
       "role": "assistant",
-      "content": "Yes, if it only counts workspaces and messages per team. That is about a day of work and needs no payment provider.",
-      "createdAt": "2026-12-20T10:01:04.000Z"
+      "content": "Thursday is a sensible first choice: it avoids weekend shifts and gives people a fixed night to remember. Three months is long enough to see a pattern beyond the opening weeks.",
+      "createdAt": "2026-12-21T10:01:04.000Z"
     },
     {
-      "sourceMessageId": "5e1a0c00-0000-4002-8000-00000000000f",
-      "nodeSourceId": "5e1a0c00-0000-4001-8000-000000000002",
+      "sourceMessageId": "3996a21d-9784-4be9-b269-52eb34fe36d6",
+      "nodeSourceId": "ae99fecb-1da2-40bb-a69f-f7aeabafd580",
       "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
       "role": "assistant",
-      "content": "Billing can wait. Run the beta free for eight weeks with a stated end date, ship per-team usage tracking this week so pricing can use real numbers, and have billing working before the first paid plan starts.",
-      "createdAt": "2026-12-20T10:01:05.000Z",
+      "content": "Current staff can cover one late evening a week, not two. Trial Thursdays for three months with three people on shift and one as cover, then review before adding a second evening.",
+      "createdAt": "2026-12-21T10:01:05.000Z",
       "metadata": {
         "eventType": "merge_proposal",
-        "proposalId": "5e1a0c00-0000-4004-8000-000000000001",
-        "proposedConclusion": "Billing can wait. Run the beta free for eight weeks with a stated end date, ship per-team usage tracking this week so pricing can use real numbers, and have billing working before the first paid plan starts.",
+        "proposalId": "e05c96c1-4285-4fc4-b65b-b63ba26f47e5",
+        "proposedConclusion": "Current staff can cover one late evening a week, not two. Trial Thursdays for three months with three people on shift and one as cover, then review before adding a second evening.",
         "mergeStatus": "approved",
         "revisionRound": 1
       }
     },
     {
-      "sourceMessageId": "5e1a0c00-0000-4002-8000-000000000010",
-      "nodeSourceId": "5e1a0c00-0000-4001-8000-000000000001",
+      "sourceMessageId": "e8173a5c-c704-4163-837a-fdef64961381",
+      "nodeSourceId": "aeef2051-35e9-4d2e-b67e-cbd6c708d98e",
       "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
       "role": "user",
-      "content": "Merged from \"Can billing wait until after the beta?\" (branched from message 5e1a0c00-0000-4002-8000-000000000002): Billing can wait. Run the beta free for eight weeks with a stated end date, ship per-team usage tracking this week so pricing can use real numbers, and have billing working before the first paid plan starts.",
-      "createdAt": "2026-12-20T10:01:06.000Z",
+      "content": "Merged from \"Can current staff cover late evenings?\" (branched from message 45174298-0c9f-4a14-b49e-b01262299a4d): Current staff can cover one late evening a week, not two. Trial Thursdays for three months with three people on shift and one as cover, then review before adding a second evening.",
+      "createdAt": "2026-12-21T10:01:06.000Z",
       "metadata": {
         "eventType": "merge_event",
-        "sourceNodeId": "5e1a0c00-0000-4001-8000-000000000002",
-        "sourceBranchTitle": "Can billing wait until after the beta?",
-        "sourceBranchOriginMessageId": "5e1a0c00-0000-4002-8000-000000000002",
-        "conclusion": "Billing can wait. Run the beta free for eight weeks with a stated end date, ship per-team usage tracking this week so pricing can use real numbers, and have billing working before the first paid plan starts.",
-        "mergedAt": "2026-12-20T10:01:06.000Z"
+        "sourceNodeId": "ae99fecb-1da2-40bb-a69f-f7aeabafd580",
+        "sourceBranchTitle": "Can current staff cover late evenings?",
+        "sourceBranchOriginMessageId": "45174298-0c9f-4a14-b49e-b01262299a4d",
+        "conclusion": "Current staff can cover one late evening a week, not two. Trial Thursdays for three months with three people on shift and one as cover, then review before adding a second evening.",
+        "mergedAt": "2026-12-21T10:01:06.000Z"
       }
     },
     {
-      "sourceMessageId": "5e1a0c00-0000-4002-8000-000000000014",
-      "nodeSourceId": "5e1a0c00-0000-4001-8000-000000000003",
+      "sourceMessageId": "59a698f4-ca73-44d9-b6a6-b53e14af3e98",
+      "nodeSourceId": "8b8119f6-758c-41fe-ba82-b57244d56d9a",
       "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
       "role": "user",
-      "content": "how much support twelve new teams will need",
-      "createdAt": "2026-12-20T10:02:00.000Z",
+      "content": "who would come after work",
+      "createdAt": "2026-12-21T10:02:00.000Z",
       "metadata": {
         "eventType": "branch_event",
-        "sourceNodeId": "5e1a0c00-0000-4001-8000-000000000001",
-        "sourceMessageId": "5e1a0c00-0000-4002-8000-000000000002",
-        "sourceAnnotationId": "5e1a0c00-0000-4003-8000-000000000002",
-        "sourceContext": "how much support twelve new teams will need",
-        "branchNodeId": "5e1a0c00-0000-4001-8000-000000000003"
+        "sourceNodeId": "aeef2051-35e9-4d2e-b67e-cbd6c708d98e",
+        "sourceMessageId": "45174298-0c9f-4a14-b49e-b01262299a4d",
+        "sourceAnnotationId": "9f181dc6-0a4e-4abb-8c1e-7151eefc09db",
+        "sourceContext": "who would come after work",
+        "branchNodeId": "8b8119f6-758c-41fe-ba82-b57244d56d9a"
       }
     },
     {
-      "sourceMessageId": "5e1a0c00-0000-4002-8000-000000000015",
-      "nodeSourceId": "5e1a0c00-0000-4001-8000-000000000003",
+      "sourceMessageId": "7911ec2b-deb6-4621-a6d3-aa786c67b1d4",
+      "nodeSourceId": "8b8119f6-758c-41fe-ba82-b57244d56d9a",
       "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
       "role": "user",
-      "content": "Who answers questions during the beta, and how fast do we need to be?",
-      "createdAt": "2026-12-20T10:02:01.000Z"
+      "content": "Who is most likely to come on a weekday evening?",
+      "createdAt": "2026-12-21T10:02:01.000Z"
     },
     {
-      "sourceMessageId": "5e1a0c00-0000-4002-8000-000000000016",
-      "nodeSourceId": "5e1a0c00-0000-4001-8000-000000000003",
+      "sourceMessageId": "8021ddae-a07a-4fd6-8a05-3d4013193408",
+      "nodeSourceId": "8b8119f6-758c-41fe-ba82-b57244d56d9a",
       "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
       "role": "assistant",
-      "content": "With twelve teams, most questions arrive in the first two weeks. A shared channel answered within one working day is usually enough. The real risk is setup questions piling up on launch day, so a short getting-started guide saves the most time.",
-      "createdAt": "2026-12-20T10:02:02.000Z"
+      "content": "Probably local adults who work during the day: couples, small groups of friends, and people already in town for dinner. Families with young children are less likely on a school night.",
+      "createdAt": "2026-12-21T10:02:02.000Z"
     },
     {
-      "sourceMessageId": "5e1a0c00-0000-4002-8000-000000000017",
-      "nodeSourceId": "5e1a0c00-0000-4001-8000-000000000003",
+      "sourceMessageId": "9ca8a6c9-574a-401e-9c11-6ee9ff6a4963",
+      "nodeSourceId": "8b8119f6-758c-41fe-ba82-b57244d56d9a",
       "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
       "role": "user",
-      "content": "Should we stagger the invites to spread that out?",
-      "createdAt": "2026-12-20T10:02:03.000Z"
+      "content": "How can we check that before we commit?",
+      "createdAt": "2026-12-21T10:02:03.000Z"
     },
     {
-      "sourceMessageId": "5e1a0c00-0000-4002-8000-000000000018",
-      "nodeSourceId": "5e1a0c00-0000-4001-8000-000000000003",
+      "sourceMessageId": "e2363ebb-303c-47b8-b5ba-b2c6c77521f8",
+      "nodeSourceId": "8b8119f6-758c-41fe-ba82-b57244d56d9a",
       "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
       "role": "assistant",
-      "content": "Two waves of six teams, a week apart, halve the launch-day load and let you improve the guide between waves. It also depends on which teams go first.",
-      "createdAt": "2026-12-20T10:02:04.000Z"
+      "content": "Ask daytime visitors and your mailing list one question: which evening would you come, if any? Then count evening visitors during the trial and note how many are new to the museum.",
+      "createdAt": "2026-12-21T10:02:04.000Z"
     },
     {
-      "sourceMessageId": "5e1a0c00-0000-4002-8000-00000000001e",
-      "nodeSourceId": "5e1a0c00-0000-4001-8000-000000000004",
+      "sourceMessageId": "eb6695e2-2709-441f-b641-35d522dea89f",
+      "nodeSourceId": "80b29a4f-f3f2-426f-9bd7-a99d90a68716",
       "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
       "role": "user",
-      "content": "which teams to let in first",
-      "createdAt": "2026-12-20T10:03:00.000Z",
+      "content": "what the evenings would offer",
+      "createdAt": "2026-12-21T10:03:00.000Z",
       "metadata": {
         "eventType": "branch_event",
-        "sourceNodeId": "5e1a0c00-0000-4001-8000-000000000001",
-        "sourceMessageId": "5e1a0c00-0000-4002-8000-000000000002",
-        "sourceAnnotationId": "5e1a0c00-0000-4003-8000-000000000003",
-        "sourceContext": "which teams to let in first",
-        "branchNodeId": "5e1a0c00-0000-4001-8000-000000000004"
+        "sourceNodeId": "aeef2051-35e9-4d2e-b67e-cbd6c708d98e",
+        "sourceMessageId": "45174298-0c9f-4a14-b49e-b01262299a4d",
+        "sourceAnnotationId": "2f934531-2721-47c0-b060-5791838abd33",
+        "sourceContext": "what the evenings would offer",
+        "branchNodeId": "80b29a4f-f3f2-426f-9bd7-a99d90a68716"
       }
     },
     {
-      "sourceMessageId": "5e1a0c00-0000-4002-8000-00000000001f",
-      "nodeSourceId": "5e1a0c00-0000-4001-8000-000000000004",
+      "sourceMessageId": "306ffb07-a76c-47a1-9456-882dfe8f9968",
+      "nodeSourceId": "80b29a4f-f3f2-426f-9bd7-a99d90a68716",
       "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
       "role": "user",
-      "content": "Who should be in the first wave?",
-      "createdAt": "2026-12-20T10:03:01.000Z"
+      "content": "Is it enough to keep the galleries open, or do we need events?",
+      "createdAt": "2026-12-21T10:03:01.000Z"
     },
     {
-      "sourceMessageId": "5e1a0c00-0000-4002-8000-000000000020",
-      "nodeSourceId": "5e1a0c00-0000-4001-8000-000000000004",
+      "sourceMessageId": "28195a48-30b2-45a8-be4b-986380967d08",
+      "nodeSourceId": "80b29a4f-f3f2-426f-9bd7-a99d90a68716",
       "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
       "role": "assistant",
-      "content": "Teams that already use a similar tool and have one named person willing to give feedback every week. They hit real problems sooner and report them clearly. Teams that need more onboarding fit the second wave, once the guide has improved.",
-      "createdAt": "2026-12-20T10:03:02.000Z"
+      "content": "Open galleries are enough for most weeks. Add one simple event a month, such as a short curator talk or a drawing session, so people have a reason to pick a date. Keep it small enough for the evening team to run.",
+      "createdAt": "2026-12-21T10:03:02.000Z"
     },
     {
-      "sourceMessageId": "5e1a0c00-0000-4002-8000-000000000028",
-      "nodeSourceId": "5e1a0c00-0000-4001-8000-000000000001",
+      "sourceMessageId": "a0c41199-e6d4-4f6c-8bcb-9cd6c044b9c9",
+      "nodeSourceId": "aeef2051-35e9-4d2e-b67e-cbd6c708d98e",
       "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
       "role": "user",
-      "content": "Billing is settled. What is left before we pick a date?",
-      "createdAt": "2026-12-20T10:04:00.000Z"
+      "content": "Staffing is settled. What is left to decide?",
+      "createdAt": "2026-12-21T10:04:00.000Z"
     },
     {
-      "sourceMessageId": "5e1a0c00-0000-4002-8000-000000000029",
-      "nodeSourceId": "5e1a0c00-0000-4001-8000-000000000001",
+      "sourceMessageId": "6597b096-2433-4509-a272-9cdc4c885ad7",
+      "nodeSourceId": "aeef2051-35e9-4d2e-b67e-cbd6c708d98e",
       "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
       "role": "assistant",
-      "content": "Two things: the support plan and the first wave of teams. Both are being explored in their own branches. Once they are settled, the launch date follows from the support plan.",
-      "createdAt": "2026-12-20T10:04:01.000Z"
+      "content": "The plan is now one late evening, not two: Thursdays for three months. Two questions remain: who would visit, and what the evenings should offer. Both are open in their own branches. Settle them before you announce the trial.",
+      "createdAt": "2026-12-21T10:04:01.000Z"
     }
   ],
   "annotations": [
     {
-      "sourceAnnotationId": "5e1a0c00-0000-4003-8000-000000000001",
-      "messageSourceId": "5e1a0c00-0000-4002-8000-000000000002",
-      "leadsToNodeSourceId": "5e1a0c00-0000-4001-8000-000000000002",
+      "sourceAnnotationId": "82cb1673-2896-4266-b192-99b56e8ba836",
+      "messageSourceId": "45174298-0c9f-4a14-b49e-b01262299a4d",
+      "leadsToNodeSourceId": "ae99fecb-1da2-40bb-a69f-f7aeabafd580",
       "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
       "kind": "branch",
-      "quote": "if beta teams are not charged during the beta",
-      "startOffset": 26,
-      "endOffset": 71,
+      "quote": "whether current staff can cover the hours",
+      "startOffset": 56,
+      "endOffset": 97,
       "selectorJson": {
         "selector": [
           {
-            "quote": "if beta teams are not charged during the beta",
-            "start": 26,
-            "end": 71
+            "quote": "whether current staff can cover the hours",
+            "start": 56,
+            "end": 97
           }
         ]
       }
     },
     {
-      "sourceAnnotationId": "5e1a0c00-0000-4003-8000-000000000002",
-      "messageSourceId": "5e1a0c00-0000-4002-8000-000000000002",
-      "leadsToNodeSourceId": "5e1a0c00-0000-4001-8000-000000000003",
+      "sourceAnnotationId": "9f181dc6-0a4e-4abb-8c1e-7151eefc09db",
+      "messageSourceId": "45174298-0c9f-4a14-b49e-b01262299a4d",
+      "leadsToNodeSourceId": "8b8119f6-758c-41fe-ba82-b57244d56d9a",
       "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
       "kind": "branch",
-      "quote": "how much support twelve new teams will need",
-      "startOffset": 133,
-      "endOffset": 176,
+      "quote": "who would come after work",
+      "startOffset": 99,
+      "endOffset": 124,
       "selectorJson": {
         "selector": [
           {
-            "quote": "how much support twelve new teams will need",
-            "start": 133,
-            "end": 176
+            "quote": "who would come after work",
+            "start": 99,
+            "end": 124
           }
         ]
       }
     },
     {
-      "sourceAnnotationId": "5e1a0c00-0000-4003-8000-000000000003",
-      "messageSourceId": "5e1a0c00-0000-4002-8000-000000000002",
-      "leadsToNodeSourceId": "5e1a0c00-0000-4001-8000-000000000004",
+      "sourceAnnotationId": "2f934531-2721-47c0-b060-5791838abd33",
+      "messageSourceId": "45174298-0c9f-4a14-b49e-b01262299a4d",
+      "leadsToNodeSourceId": "80b29a4f-f3f2-426f-9bd7-a99d90a68716",
       "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
       "kind": "branch",
-      "quote": "which teams to let in first",
-      "startOffset": 182,
-      "endOffset": 209,
+      "quote": "what the evenings would offer",
+      "startOffset": 130,
+      "endOffset": 159,
       "selectorJson": {
         "selector": [
           {
-            "quote": "which teams to let in first",
-            "start": 182,
-            "end": 209
+            "quote": "what the evenings would offer",
+            "start": 130,
+            "end": 159
           }
         ]
       }

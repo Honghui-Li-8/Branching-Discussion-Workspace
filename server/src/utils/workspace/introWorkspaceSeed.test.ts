@@ -28,9 +28,9 @@ const messagesOf = (payload: WorkspaceExportPayload, nodeId: string): Message[] 
 const isStructural = (message: Message) => message.metadata?.eventType !== undefined
 
 describe('intro workspace seed (FA-01)', () => {
-  test('has a specific "Project Decision: …" title, not a placeholder', async () => {
+  test('is named for its question, not as a placeholder', async () => {
     const payload = await load()
-    expect(payload.workspace.title).toMatch(/^Project Decision: \S.{8,}/)
+    expect(payload.workspace.title).toBe('Museum Evening Hours')
     expect(JSON.stringify(payload)).not.toMatch(/dummy|placeholder|lorem/i)
   })
 
