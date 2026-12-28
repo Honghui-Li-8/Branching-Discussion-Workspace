@@ -113,7 +113,7 @@ type ExportMessageRow = {
   author_user_id: string
   role: MessageRole
   content: string
-  created_at: string
+  created_at: string | Date
   metadata: unknown
 }
 
@@ -382,6 +382,9 @@ const listAnnotationsByWorkspace = async (workspaceId: string): Promise<ExportAn
   return result.rows
 }
 
+/** `pg` returns timestamptz columns as `Date`, whatever the row types say; the export holds ISO strings. */
+const toIsoTimestamp = (value: string | Date): string => new Date(value).toISOString()
+
 /** A branch event can outlive its highlight (removed later): it then travels without the link. */
 const exportableMetadata = (metadata: object, exportedAnnotationIds: ReadonlySet<string>): Record<string, unknown> => {
   const { sourceAnnotationId, ...rest } = metadata as Record<string, unknown>
@@ -433,7 +436,7 @@ export const exportWorkspaceToJsonFile = async (
     authorUserId: message.author_user_id,
     role: message.role,
     content: message.content,
-    createdAt: message.created_at,
+    createdAt: toIsoTimestamp(message.created_at),
     // Only structural metadata travels (branch, proposal, merge): the rest
     // (citations, retrieval) names ids of a conversation that is not re-run.
     ...(isStructuralMessageMetadata(message.metadata)
@@ -450,8 +453,8 @@ export const exportWorkspaceToJsonFile = async (
       title: workspace.title,
       authorUserId: workspace.authorUserId,
       rootNodeSourceId: workspace.rootNodeId,
-      createdAt: workspace.createdAt,
-      updatedAt: workspace.updatedAt,
+      createdAt: toIsoTimestamp(workspace.createdAt),
+      updatedAt: toIsoTimestamp(workspace.updatedAt),
     },
     nodes: nodes.map((node) => ({
       sourceNodeId: node.id,
@@ -466,8 +469,8 @@ export const exportWorkspaceToJsonFile = async (
       summary: node.summary,
       conclusion: node.conclusion,
       rationale: node.rationale,
-      createdAt: node.createdAt,
-      updatedAt: node.updatedAt,
+      createdAt: toIsoTimestamp(node.createdAt),
+      updatedAt: toIsoTimestamp(node.updatedAt),
     })),
     messages: exportedMessages,
     ...(annotations.length > 0

@@ -198,6 +198,61 @@ describe('workspace import/export utilities', () => {
     await rm(tempDir, { recursive: true, force: true })
   })
 
+  test.each([
+    ['Date values, as pg returns them', (iso: string): unknown => new Date(iso)],
+    ['ISO strings', (iso: string): unknown => iso],
+    ['Postgres-format strings', (iso: string): unknown => iso.replace('T', ' ').replace('Z', '+00')],
+  ])('exportWorkspaceToJsonFile writes ISO timestamps from %s', async (_label, stored) => {
+    const tempDir = await mkdtemp(join(tmpdir(), 'workspace-export-dates-'))
+    const filePath = join(tempDir, 'workspace.json')
+    const source = makePayload()
+    // One distinct time per field, so a swapped or skipped field shows.
+    source.workspace.updatedAt = '2026-03-22T01:02:03.456Z'
+    source.nodes[0].updatedAt = '2026-03-22T02:03:04.567Z'
+    source.nodes[1].updatedAt = '2026-03-22T03:04:05.678Z'
+
+    getWorkspaceByIdMock.mockResolvedValue({
+      id: SOURCE_WORKSPACE_ID,
+      title: source.workspace.title,
+      summary: null,
+      authorUserId: SOURCE_AUTHOR_ID,
+      rootNodeId: SOURCE_ROOT_NODE_ID,
+      createdAt: stored(source.workspace.createdAt),
+      updatedAt: stored(source.workspace.updatedAt),
+    } as never)
+    listNodesByWorkspaceMock.mockResolvedValue(
+      source.nodes.map(({ sourceNodeId, sourceParentNodeId, workspaceSourceId, ...node }) => ({
+        ...node,
+        id: sourceNodeId,
+        parentNodeId: sourceParentNodeId,
+        workspaceId: workspaceSourceId,
+        createdAt: stored(node.createdAt),
+        updatedAt: stored(node.updatedAt),
+      })) as never,
+    )
+    queryMock.mockResolvedValueOnce({
+      rows: source.messages.map((message) => ({
+        id: message.sourceMessageId,
+        node_id: message.nodeSourceId,
+        author_user_id: message.authorUserId,
+        role: message.role,
+        content: message.content,
+        created_at: stored(message.createdAt),
+        metadata: {},
+      })),
+    } as never)
+    queryMock.mockResolvedValueOnce({ rows: [] } as never)
+
+    try {
+      const exported = await exportWorkspaceToJsonFile(SOURCE_WORKSPACE_ID, filePath)
+
+      expect(exported).toEqual({ ...source, exportedAt: exported.exportedAt })
+      expect(await restoreWorkspaceFromJsonFile(filePath)).toEqual(exported)
+    } finally {
+      await rm(tempDir, { recursive: true, force: true })
+    }
+  })
+
   test('restoreWorkspaceFromJsonFile rejects invalid message node references', async () => {
     const tempDir = await mkdtemp(join(tmpdir(), 'workspace-restore-test-'))
     const filePath = join(tempDir, 'invalid-workspace.json')

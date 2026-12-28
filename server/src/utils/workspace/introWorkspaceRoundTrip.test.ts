@@ -146,6 +146,9 @@ const canonicalizePayload = (payload: WorkspaceExportPayload): WorkspaceExportPa
     : {}),
 })
 
+/** `pg` parses a timestamptz column to a `Date`, though the row types say string. */
+const asPgTimestamp = (stored: string): string => new Date(stored) as unknown as string
+
 const setupFakeDatabase = (
   payload: WorkspaceExportPayload,
 ): { store: FakeStore } => {
@@ -353,6 +356,8 @@ const setupFakeDatabase = (
         rows: [
           {
             ...workspace,
+            created_at: asPgTimestamp(workspace.created_at),
+            updated_at: asPgTimestamp(workspace.updated_at),
             summary,
           },
         ],
@@ -379,8 +384,8 @@ const setupFakeDatabase = (
       summary,
       authorUserId: workspace.author_user_id,
       rootNodeId: workspace.root_node_id,
-      createdAt: workspace.created_at,
-      updatedAt: workspace.updated_at,
+      createdAt: asPgTimestamp(workspace.created_at),
+      updatedAt: asPgTimestamp(workspace.updated_at),
     }
   })
 
@@ -404,8 +409,8 @@ const setupFakeDatabase = (
         summary: node.summary,
         conclusion: node.conclusion,
         rationale: node.rationale,
-        createdAt: node.created_at,
-        updatedAt: node.updated_at,
+        createdAt: asPgTimestamp(node.created_at),
+        updatedAt: asPgTimestamp(node.updated_at),
       })),
   )
 
@@ -436,7 +441,7 @@ const setupFakeDatabase = (
           author_user_id: message.author_user_id,
           role: message.role,
           content: message.content,
-          created_at: message.created_at,
+          created_at: asPgTimestamp(message.created_at),
           metadata: message.metadata,
         }))
       return { rows } as never
@@ -599,6 +604,28 @@ describe.each(SEED_CASES)('%s import/export round-trip', (label, jsonPath, expor
     expect(canonicalizePayload(remappedToSourcePayload)).toEqual(canonicalizePayload(sourcePayload))
 
     await rm(tempDir, { recursive: true, force: true })
+  })
+
+  test(`re-exports a re-imported ${label} unchanged`, async () => {
+    const { sourcePayload, imported } = await runSeedImport(jsonPath)
+    const tempDir = await mkdtemp(join(tmpdir(), 'intro-workspace-reexport-'))
+    try {
+      const firstPath = join(tempDir, exportFileName)
+      await exportWorkspaceToJsonFile(imported.workspace.id, firstPath)
+      const firstExport = await restoreWorkspaceFromJsonFile(firstPath)
+      const copy = await createWorkspaceFromRestoredData({
+        restoredData: firstExport,
+        targetAuthorUserId: sourcePayload.workspace.authorUserId,
+        preserveOriginalAuthors: true,
+      })
+      const secondExport = await exportWorkspaceToJsonFile(copy.workspace.id, join(tempDir, 'second.json'))
+
+      expect(canonicalizePayload(remapExportedPayloadToSourceIds(secondExport, firstExport, copy))).toEqual(
+        canonicalizePayload(firstExport),
+      )
+    } finally {
+      await rm(tempDir, { recursive: true, force: true })
+    }
   })
 })
 
