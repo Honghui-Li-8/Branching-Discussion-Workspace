@@ -21,7 +21,7 @@ concurrency:
 jobs:
   test:
     name: Test
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # pinned: Playwright 1.59 has no chromium build for ubuntu 26.04
     timeout-minutes: 15
     env:
       CI: true
