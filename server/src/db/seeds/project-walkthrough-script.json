@@ -20,7 +20,7 @@
       "title": "Project walkthrough guide",
       "status": "exploring",
       "confidence": "high",
-      "summary": "Reusable guide for presenting the product, architecture, workflow internals, branch model, AI scope, and production tradeoffs.",
+      "summary": "Guided tour of the system: product model, architecture, turn workflow, branch model, model integration, and design trade-offs.",
       "conclusion": null,
       "rationale": null,
       "createdAt": "2026-05-15T00:00:00.000Z",
@@ -33,10 +33,10 @@
       "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
       "depth": 1,
       "type": "question",
-      "title": "Product opening",
+      "title": "Product overview",
       "status": "closed",
       "confidence": "high",
-      "summary": "Start with the live workspace and establish the product invariant: node-scoped conversations inside a branching tree.",
+      "summary": "The product in one idea: node-scoped conversations inside a branching tree.",
       "conclusion": null,
       "rationale": null,
       "createdAt": "2026-05-15T00:00:03.000Z",
@@ -65,10 +65,10 @@
       "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
       "depth": 2,
       "type": "question",
-      "title": "Live flow to show",
+      "title": "The core loop",
       "status": "exploring",
       "confidence": "high",
-      "summary": "Show tree, open conversation, seeded assistant message, and branchable text without touring every control.",
+      "summary": "Open a node, read a reply, branch from a sentence, continue in the child.",
       "conclusion": null,
       "rationale": null,
       "createdAt": "2026-05-15T00:00:09.000Z",
@@ -84,7 +84,7 @@
       "title": "Architecture overview",
       "status": "exploring",
       "confidence": "high",
-      "summary": "Explain frontend state, typed API boundary, backend workflow correctness, Postgres durability, and SSE feedback.",
+      "summary": "Frontend state, typed API boundary, backend workflow correctness, Postgres durability, and SSE feedback.",
       "conclusion": null,
       "rationale": null,
       "createdAt": "2026-05-15T00:00:12.000Z",
@@ -100,7 +100,7 @@
       "title": "Frontend responsibility",
       "status": "closed",
       "confidence": "medium",
-      "summary": "Optional supporting detail: frontend state ownership and realtime UI coordination.",
+      "summary": "Frontend state ownership and realtime UI coordination.",
       "conclusion": null,
       "rationale": null,
       "createdAt": "2026-05-15T00:00:15.000Z",
@@ -116,7 +116,7 @@
       "title": "Typed API boundary",
       "status": "closed",
       "confidence": "medium",
-      "summary": "Optional supporting detail: tRPC and shared schemas keep the client/server boundary typed.",
+      "summary": "tRPC and shared schemas keep the client/server boundary typed.",
       "conclusion": null,
       "rationale": null,
       "createdAt": "2026-05-15T00:00:18.000Z",
@@ -132,7 +132,7 @@
       "title": "Durable data model",
       "status": "closed",
       "confidence": "medium",
-      "summary": "Optional supporting detail: Postgres anchors product state, workflow recovery, and provenance.",
+      "summary": "Postgres anchors product state, workflow recovery, and provenance.",
       "conclusion": null,
       "rationale": null,
       "createdAt": "2026-05-15T00:00:21.000Z",
@@ -177,14 +177,30 @@
       "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
       "depth": 3,
       "type": "question",
-      "title": "Live branch action",
+      "title": "Branching from a selection",
       "status": "exploring",
       "confidence": "high",
-      "summary": "If stable, branch from selected assistant text to demonstrate real annotation-backed provenance.",
+      "summary": "What happens between selecting a sentence and landing in the child conversation.",
       "conclusion": null,
       "rationale": null,
       "createdAt": "2026-05-15T00:00:30.000Z",
       "updatedAt": "2026-05-15T00:00:30.000Z"
+    },
+    {
+      "sourceNodeId": "9c4d70f0-7b2e-4c21-8c82-000000000094",
+      "sourceParentNodeId": "9c4d70f0-7b2e-4c21-8c82-000000000060",
+      "workspaceSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000001",
+      "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
+      "depth": 3,
+      "type": "question",
+      "title": "Merging a conclusion back",
+      "status": "exploring",
+      "confidence": "high",
+      "summary": "An approved conclusion closes the branch and lands in the parent conversation, in one transaction.",
+      "conclusion": null,
+      "rationale": null,
+      "createdAt": "2026-05-15T00:00:31.000Z",
+      "updatedAt": "2026-05-15T00:00:31.000Z"
     },
     {
       "sourceNodeId": "9c4d70f0-7b2e-4c21-8c82-000000000040",
@@ -196,7 +212,7 @@
       "title": "Backend turn workflow",
       "status": "exploring",
       "confidence": "high",
-      "summary": "Strongest backend signal: idempotent preflight, staged persistence, context assembly, provider dispatch, and finalization.",
+      "summary": "Idempotent preflight, staged persistence, context assembly, provider dispatch, and finalization.",
       "conclusion": null,
       "rationale": null,
       "createdAt": "2026-05-15T00:00:33.000Z",
@@ -212,7 +228,7 @@
       "title": "Idempotency",
       "status": "exploring",
       "confidence": "high",
-      "summary": "Retries and double-submits should converge on one durable turn instead of duplicating messages.",
+      "summary": "Retries and double-submits converge on one durable turn instead of duplicating messages.",
       "conclusion": null,
       "rationale": null,
       "createdAt": "2026-05-15T00:00:36.000Z",
@@ -244,7 +260,7 @@
       "title": "Context and prompt path",
       "status": "exploring",
       "confidence": "high",
-      "summary": "Build node-scoped conversation context, optionally retrieve chunks, and apply prompt budget before generation.",
+      "summary": "Node-scoped conversation context, an optional retrieval stage, and a prompt budget before generation.",
       "conclusion": null,
       "rationale": null,
       "createdAt": "2026-05-15T00:00:42.000Z",
@@ -260,7 +276,7 @@
       "title": "Message flow",
       "status": "approved",
       "confidence": "high",
-      "summary": "Step through the full send-message path from React composer to tRPC, turn workflow, context assembly, provider call, SSE stream, persistence, and postprocess jobs.",
+      "summary": "The full send-message path from React composer to tRPC, turn workflow, context assembly, provider call, SSE stream, persistence, and postprocess jobs.",
       "conclusion": null,
       "rationale": null,
       "createdAt": "2026-05-15T00:00:43.000Z",
@@ -276,7 +292,7 @@
       "title": "Context assembly path",
       "status": "exploring",
       "confidence": "medium",
-      "summary": "Explain the current MVP context path honestly: full history until cap today, with scored memory/retrieval as the next layer.",
+      "summary": "How a prompt is built: the node's recent messages, trimmed to a token budget, plus the node's own details.",
       "conclusion": null,
       "rationale": null,
       "createdAt": "2026-05-15T00:00:44.000Z",
@@ -337,10 +353,10 @@
       "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
       "depth": 1,
       "type": "question",
-      "title": "AI scope",
+      "title": "Model integration",
       "status": "closed",
       "confidence": "medium",
-      "summary": "Optional reference branch: clarify implemented model workflow versus non-agentic future work.",
+      "summary": "The model call is one stage inside a durable turn workflow, behind a provider interface.",
       "conclusion": null,
       "rationale": null,
       "createdAt": "2026-05-15T00:00:54.000Z",
@@ -353,30 +369,14 @@
       "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
       "depth": 2,
       "type": "question",
-      "title": "What is implemented",
+      "title": "Provider and retrieval pipeline",
       "status": "closed",
       "confidence": "medium",
-      "summary": "Optional supporting detail: provider dispatch, prompt/context path, retrieval hooks, and turn lifecycle.",
+      "summary": "Provider dispatch, prompt construction, optional retrieval with citations, and background indexing.",
       "conclusion": null,
       "rationale": null,
       "createdAt": "2026-05-15T00:00:57.000Z",
       "updatedAt": "2026-05-15T00:00:57.000Z"
-    },
-    {
-      "sourceNodeId": "9c4d70f0-7b2e-4c21-8c82-000000000072",
-      "sourceParentNodeId": "9c4d70f0-7b2e-4c21-8c82-000000000070",
-      "workspaceSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000001",
-      "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
-      "depth": 2,
-      "type": "question",
-      "title": "What not to claim",
-      "status": "closed",
-      "confidence": "medium",
-      "summary": "Optional supporting detail: avoid overstating agents, memory, RAG, or production AI maturity.",
-      "conclusion": null,
-      "rationale": null,
-      "createdAt": "2026-05-15T00:01:00.000Z",
-      "updatedAt": "2026-05-15T00:01:00.000Z"
     },
     {
       "sourceNodeId": "9c4d70f0-7b2e-4c21-8c82-000000000080",
@@ -385,10 +385,10 @@
       "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
       "depth": 1,
       "type": "question",
-      "title": "Hurdle and scaling close",
-      "status": "deferred",
+      "title": "Design trade-offs",
+      "status": "exploring",
       "confidence": "high",
-      "summary": "Close honestly: context/history management was the hurdle; longer conversations create cost, latency, and relevance tradeoffs.",
+      "summary": "The choices that shape the system: context selection, and keeping prompt cost tied to the active node.",
       "conclusion": null,
       "rationale": null,
       "createdAt": "2026-05-15T00:01:03.000Z",
@@ -401,10 +401,10 @@
       "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
       "depth": 2,
       "type": "question",
-      "title": "Hardest technical hurdle",
+      "title": "Choosing what the model sees",
       "status": "closed",
       "confidence": "medium",
-      "summary": "Optional supporting detail for the close: context assembly across longer, deeper conversations while balancing relevance, latency, and token cost.",
+      "summary": "Balancing relevance, latency, and token cost in a branching conversation.",
       "conclusion": null,
       "rationale": null,
       "createdAt": "2026-05-15T00:01:06.000Z",
@@ -417,142 +417,14 @@
       "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
       "depth": 2,
       "type": "question",
-      "title": "First scaling boundary",
+      "title": "Prompt size as the tree grows",
       "status": "closed",
       "confidence": "medium",
-      "summary": "Optional supporting detail for the close: longer histories and deeper branches make context selection the first product-level scaling boundary.",
+      "summary": "Prompt size follows the active node's recent history, not the size of the workspace.",
       "conclusion": null,
       "rationale": null,
       "createdAt": "2026-05-15T00:01:09.000Z",
       "updatedAt": "2026-05-15T00:01:09.000Z"
-    },
-    {
-      "sourceNodeId": "9c4d70f0-7b2e-4c21-8c82-000000000083",
-      "sourceParentNodeId": "9c4d70f0-7b2e-4c21-8c82-000000000080",
-      "workspaceSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000001",
-      "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
-      "depth": 2,
-      "type": "question",
-      "title": "Production next steps",
-      "status": "closed",
-      "confidence": "medium",
-      "summary": "Optional supporting detail for the close: shared infra, queues, deployment, and observability.",
-      "conclusion": null,
-      "rationale": null,
-      "createdAt": "2026-05-15T00:01:12.000Z",
-      "updatedAt": "2026-05-15T00:01:12.000Z"
-    },
-    {
-      "sourceNodeId": "9c4d70f0-7b2e-4c21-8c82-000000000090",
-      "sourceParentNodeId": "9c4d70f0-7b2e-4c21-8c82-000000000010",
-      "workspaceSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000001",
-      "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
-      "depth": 1,
-      "type": "question",
-      "title": "Future direction",
-      "status": "exploring",
-      "confidence": "high",
-      "summary": "Show the scoping line: current MVP proves branching workflow; next steps turn it into a stronger decision workspace and production system.",
-      "conclusion": null,
-      "rationale": null,
-      "createdAt": "2026-05-15T00:06:30.000Z",
-      "updatedAt": "2026-05-15T00:06:30.000Z"
-    },
-    {
-      "sourceNodeId": "9c4d70f0-7b2e-4c21-8c82-000000000091",
-      "sourceParentNodeId": "9c4d70f0-7b2e-4c21-8c82-000000000090",
-      "workspaceSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000001",
-      "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
-      "depth": 2,
-      "type": "question",
-      "title": "Current MVP scope",
-      "status": "exploring",
-      "confidence": "high",
-      "summary": "Current implementation focuses on the core loop: branching workspace, node conversations, durable turns, streaming, and provenance.",
-      "conclusion": null,
-      "rationale": null,
-      "createdAt": "2026-05-15T00:06:33.000Z",
-      "updatedAt": "2026-05-15T00:06:33.000Z"
-    },
-    {
-      "sourceNodeId": "9c4d70f0-7b2e-4c21-8c82-000000000092",
-      "sourceParentNodeId": "9c4d70f0-7b2e-4c21-8c82-000000000090",
-      "workspaceSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000001",
-      "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
-      "depth": 2,
-      "type": "question",
-      "title": "Next product step",
-      "status": "exploring",
-      "confidence": "high",
-      "summary": "MVP 2 direction: scored context management and actions workflow so the workspace produces decisions, not just transcripts.",
-      "conclusion": null,
-      "rationale": null,
-      "createdAt": "2026-05-15T00:06:36.000Z",
-      "updatedAt": "2026-05-15T00:06:36.000Z"
-    },
-    {
-      "sourceNodeId": "9c4d70f0-7b2e-4c21-8c82-000000000093",
-      "sourceParentNodeId": "9c4d70f0-7b2e-4c21-8c82-000000000092",
-      "workspaceSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000001",
-      "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
-      "depth": 3,
-      "type": "question",
-      "title": "Context system maturation",
-      "status": "exploring",
-      "confidence": "high",
-      "summary": "Move from recent-history/context hooks toward scored candidates, budget allocation, diagnostics, and degraded-mode behavior.",
-      "conclusion": null,
-      "rationale": null,
-      "createdAt": "2026-05-15T00:06:39.000Z",
-      "updatedAt": "2026-05-15T00:06:39.000Z"
-    },
-    {
-      "sourceNodeId": "9c4d70f0-7b2e-4c21-8c82-000000000094",
-      "sourceParentNodeId": "9c4d70f0-7b2e-4c21-8c82-000000000092",
-      "workspaceSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000001",
-      "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
-      "depth": 3,
-      "type": "question",
-      "title": "Actions and conclusions",
-      "status": "exploring",
-      "confidence": "high",
-      "summary": "Add derived action/conclusion artifacts per turn and roll them up at node and workspace level.",
-      "conclusion": null,
-      "rationale": null,
-      "createdAt": "2026-05-15T00:06:42.000Z",
-      "updatedAt": "2026-05-15T00:06:42.000Z"
-    },
-    {
-      "sourceNodeId": "9c4d70f0-7b2e-4c21-8c82-000000000095",
-      "sourceParentNodeId": "9c4d70f0-7b2e-4c21-8c82-000000000090",
-      "workspaceSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000001",
-      "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
-      "depth": 2,
-      "type": "question",
-      "title": "Compounding value later",
-      "status": "closed",
-      "confidence": "medium",
-      "summary": "Optional future branch: export, synthesis, cross-workspace memory, proactive AI, collaboration, and tree navigation.",
-      "conclusion": null,
-      "rationale": null,
-      "createdAt": "2026-05-15T00:06:45.000Z",
-      "updatedAt": "2026-05-15T00:06:45.000Z"
-    },
-    {
-      "sourceNodeId": "9c4d70f0-7b2e-4c21-8c82-000000000096",
-      "sourceParentNodeId": "9c4d70f0-7b2e-4c21-8c82-000000000090",
-      "workspaceSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000001",
-      "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
-      "depth": 2,
-      "type": "question",
-      "title": "Production hardening",
-      "status": "exploring",
-      "confidence": "high",
-      "summary": "Infra next steps: shared sessions, distributed pub/sub, real queue, deployment, CI/CD, and observability.",
-      "conclusion": null,
-      "rationale": null,
-      "createdAt": "2026-05-15T00:06:48.000Z",
-      "updatedAt": "2026-05-15T00:06:48.000Z"
     }
   ],
   "messages": [
@@ -561,7 +433,7 @@
       "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000010",
       "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
       "role": "user",
-      "content": "Create a reusable project walkthrough guide for an architecture screen, repo review, or live product explanation. It should show strong full-stack and systems judgment without overstating production maturity.",
+      "content": "Walk me through this project as a tree: what the product does, how it is built, and why the main design choices were made.",
       "createdAt": "2026-05-15T00:01:00.000Z"
     },
     {
@@ -569,7 +441,7 @@
       "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000010",
       "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
       "role": "assistant",
-      "content": "Use this tree as the walkthrough map:\n\n- **Product opening** - explain the live workspace in one product sentence.\n- **Architecture overview** - name the major responsibilities and durable boundaries.\n- **Backend turn workflow** - show the strongest system-design code path.\n- **AI scope** - describe model-backed workflow orchestration without overclaiming agents.\n- **Hurdle and scaling close** - finish with context/history management and the cost-performance tradeoff.\n\n**Conclusion:** The walkthrough should prove architecture judgment: product model, context workflow design, and honest tradeoffs.",
+      "content": "Each branch of this tree covers one part of the system:\n\n- **Product overview** - the product model in one idea.\n- **Architecture overview** - the major responsibilities and durable boundaries, including branch provenance.\n- **Backend turn workflow** - how one message becomes a durable, replayable turn.\n- **Model integration** - where the model call sits inside that workflow.\n- **Design trade-offs** - how context is chosen and why prompt cost stays tied to the active node.\n\n**Conclusion:** Start with the product model, then follow one message through the backend; most design choices come from those two.",
       "createdAt": "2026-05-15T00:01:05.000Z"
     },
     {
@@ -577,7 +449,7 @@
       "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000020",
       "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
       "role": "user",
-      "content": "How should I introduce the product when showing the live workspace?",
+      "content": "What is this product?",
       "createdAt": "2026-05-15T00:01:10.000Z"
     },
     {
@@ -585,7 +457,7 @@
       "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000020",
       "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
       "role": "assistant",
-      "content": "**Show:** the live `Project Walkthrough` workspace, with the tree and conversation panel visible.\n\n**Say:**\n\n> This is a branching AI workspace I built as a 0-to-1 MVP. Each node in the tree owns a scoped conversation, so when an assistant response surfaces a subtopic, the user can branch from the exact text span and continue in a child node.\n\n**Avoid:** touring every button or explaining unfinished flows.\n\n**Conclusion:** Make the product understandable before showing architecture or code.",
+      "content": "This is a branching AI workspace. Each node in the tree owns a scoped conversation, so when an assistant response surfaces a subtopic, you can branch from the exact text span and continue in a child node.\n\n**Look at:** the tree and the conversation panel side by side. This walkthrough is itself a workspace.\n\n**Conclusion:** Side questions get their own conversation, and the main thread stays readable.",
       "createdAt": "2026-05-15T00:01:15.000Z"
     },
     {
@@ -609,7 +481,7 @@
       "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000022",
       "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
       "role": "user",
-      "content": "What should the live demo show?",
+      "content": "What does the core loop look like in use?",
       "createdAt": "2026-05-15T00:01:30.000Z"
     },
     {
@@ -617,7 +489,7 @@
       "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000022",
       "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
       "role": "assistant",
-      "content": "**Show only the clean loop:**\n\n1. Open the project walkthrough workspace.\n2. Open a node with a strong assistant response.\n3. Select a sentence about retry/idempotency or branch provenance.\n4. Branch from that selection if the flow is stable.\n5. Show the child node with source context.\n\n**Conclusion:** The live demo should reinforce the architecture story, not become a feature tour.",
+      "content": "**Try it in this workspace:**\n\n1. Open a node with an assistant response.\n2. Select a sentence, for example one about retries or branch provenance.\n3. Branch from that selection with a follow-up question.\n4. Continue in the child node, which opens with its source context.\n5. When the branch has an answer, merge its conclusion back into the parent.\n\n**Conclusion:** One loop carries the product: branch, explore, approve, resume.",
       "createdAt": "2026-05-15T00:01:35.000Z"
     },
     {
@@ -625,7 +497,7 @@
       "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000030",
       "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
       "role": "user",
-      "content": "How should I explain the architecture diagram?",
+      "content": "How is the system divided?",
       "createdAt": "2026-05-15T00:01:40.000Z"
     },
     {
@@ -633,7 +505,7 @@
       "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000030",
       "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
       "role": "assistant",
-      "content": "**Show:** the small walkthrough diagram in `ARCHITECTURE_DIAGRAM.md`.\n\n**Say:**\n\n> The frontend owns interaction state. The backend owns workflow correctness. A message goes through tRPC into a turn workflow that handles idempotency, persistence, context assembly, model generation, and event streaming. Postgres stores the durable product graph and turn event log. SSE gives the UI live feedback and replay after reconnect.\n\n**Conclusion:** Land this sentence: an AI response is treated as a durable workflow, not just a request/response.",
+      "content": "The frontend owns interaction state. The backend owns workflow correctness.\n\nA message goes through tRPC into a turn workflow that handles idempotency, persistence, context assembly, model generation, and event streaming. Postgres stores the durable product graph and turn event log. SSE gives the UI live feedback and replay after reconnect.\n\n**Look at:** the diagram in the **Message flow** node.\n\n**Conclusion:** An AI response is treated as a durable workflow, not just a request/response.",
       "createdAt": "2026-05-15T00:01:45.000Z"
     },
     {
@@ -641,7 +513,7 @@
       "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000031",
       "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
       "role": "user",
-      "content": "What should I say about the frontend?",
+      "content": "What does the frontend own?",
       "createdAt": "2026-05-15T00:01:50.000Z"
     },
     {
@@ -649,7 +521,7 @@
       "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000031",
       "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
       "role": "assistant",
-      "content": "**Frontend responsibility:** interaction state and presentation.\n\nThe frontend owns:\n\n- selected workspace and active node\n- tree layout and folded-node state\n- conversation panel state\n- pending/failed message UI\n- stream status and draft assistant output\n\n**Conclusion:** The frontend is not just styling; it coordinates a real-time workspace experience while leaving durable correctness to the backend.",
+      "content": "**Frontend responsibility:** interaction state and presentation.\n\nThe frontend owns:\n\n- selected workspace and active node\n- tree layout and folded-node state\n- conversation panel state\n- pending/failed message UI\n- stream status and draft assistant output\n\n**Conclusion:** The frontend coordinates a real-time workspace experience and leaves durable correctness to the backend.",
       "createdAt": "2026-05-15T00:01:55.000Z"
     },
     {
@@ -657,7 +529,7 @@
       "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000032",
       "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
       "role": "user",
-      "content": "What is the API boundary signal?",
+      "content": "How do the client and server stay in agreement?",
       "createdAt": "2026-05-15T00:02:00.000Z"
     },
     {
@@ -665,7 +537,7 @@
       "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000032",
       "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
       "role": "assistant",
-      "content": "**API boundary:** tRPC plus shared schemas.\n\nThe useful signal is type alignment across the stack:\n\n- frontend calls typed procedures\n- shared schemas define input/output contracts\n- server handlers enforce ownership and persistence rules\n- schema changes surface quickly in TypeScript callers\n\n**Conclusion:** The boundary shows full-stack discipline without adding REST/codegen overhead for this MVP.",
+      "content": "**API boundary:** tRPC plus shared schemas.\n\nTypes stay aligned across the stack:\n\n- frontend calls typed procedures\n- shared schemas define input/output contracts\n- server handlers enforce ownership and persistence rules\n- schema changes surface quickly in TypeScript callers\n\n**Conclusion:** One set of schemas defines the contract, with no separate code-generation step.",
       "createdAt": "2026-05-15T00:02:05.000Z"
     },
     {
@@ -673,7 +545,7 @@
       "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000033",
       "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
       "role": "user",
-      "content": "What should I say about the database model?",
+      "content": "What does the database hold?",
       "createdAt": "2026-05-15T00:02:10.000Z"
     },
     {
@@ -681,7 +553,7 @@
       "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000033",
       "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
       "role": "assistant",
-      "content": "**Durable model:** Postgres stores product state and workflow state.\n\nImportant tables include:\n\n- workspaces and nodes for the tree\n- messages and annotations for conversation/provenance\n- conversation turns for workflow state\n- turn events for replayable streaming\n- postprocess jobs and retrieval chunks for async/context work\n\n**Conclusion:** The database is not just CRUD storage; it anchors workflow recovery and branch explainability.",
+      "content": "**Durable model:** Postgres stores product state and workflow state.\n\nImportant tables include:\n\n- workspaces and nodes for the tree\n- messages and annotations for conversation/provenance\n- conversation turns for workflow state\n- turn events for replayable streaming\n- postprocess jobs and retrieval chunks for async/context work\n\n**Conclusion:** The database anchors workflow recovery and branch explainability as well as product data.",
       "createdAt": "2026-05-15T00:02:15.000Z"
     },
     {
@@ -689,7 +561,7 @@
       "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000040",
       "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
       "role": "user",
-      "content": "How should I walk through the backend turn workflow?",
+      "content": "What happens on the server when a message is sent?",
       "createdAt": "2026-05-15T00:02:20.000Z"
     },
     {
@@ -697,7 +569,7 @@
       "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000040",
       "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
       "role": "assistant",
-      "content": "**Show:**\n\n- `server/src/chat/runConversationTurnFlow.ts`\n- `server/src/chat/turnExecutionPipeline.ts`\n\n**Say:**\n\n> Before generation starts, the server validates the request and resolves or recovers the turn by idempotency key. Then the execution path is staged: context, retrieval gate, prompt budget, generation, assistant persistence, finalization.\n\n**Conclusion:** This is the strongest backend signal because it shows workflow orchestration beyond CRUD.",
+      "content": "Before generation starts, the server validates the request and resolves or recovers the turn by idempotency key. The user message is saved, and then the execution path is staged: context, retrieval gate, prompt budget, generation, assistant persistence, finalization.\n\n**Look at:**\n\n- `server/src/chat/runConversationTurnFlow.ts`\n- `server/src/chat/turnExecutionPipeline.ts`\n\n**Conclusion:** Each stage has one job, so a failure is recorded against the stage where it happened.",
       "createdAt": "2026-05-15T00:02:25.000Z"
     },
     {
@@ -705,7 +577,7 @@
       "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000044",
       "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
       "role": "user",
-      "content": "What is the message flow diagram I should show?",
+      "content": "What path does a message take through the system?",
       "createdAt": "2026-05-15T00:02:26.000Z"
     },
     {
@@ -713,7 +585,7 @@
       "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000044",
       "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
       "role": "assistant",
-      "content": "**Message flow:**\n\n```text\n+----------------+   +----------------+   +----------------+   +----------------+\n| React UI       |-->| tRPC API       |-->| Turn workflow  |-->| Context build  |\n| - submit msg   |   | - validate     |   | - resolve turn |   | - node history |\n| - idem key     |   | - ownership    |   | - persist user |   | - prompt budget|\n+----------------+   +----------------+   +-------+--------+   +-------+--------+\n                                                   |                    |\n                                                   | writes/reads       | prompt\n                                                   v                    v\n                                           +----------------+   +----------------+\n                                           | Postgres       |   | LLM provider   |\n                                           | - messages     |   | - gen text     |\n                                           | - turn events  |   | - return text  |\n                                           +----------------+   +-------+--------+\n                                                                    |\n                                                                    | events\n                                                                    v\n+----------------+   +----------------+                              |\n| React stream   |<--| SSE route      |<-----------------------------+\n| - live status  |   | - publish      |\n| - replay state |   | - replay log   |\n+----------------+   +----------------+\n```\n\n**Show:**\n\n- `client/web/src/components/conversation/ConversationComposer.tsx`\n- `client/web/src/components/discussion-tree/hooks/useNodeConversation.ts`\n- `server/src/chat/runConversationTurnFlow.ts`\n- `server/src/chat/buildConversationContext.ts`\n- `server/src/chat/stream/routes.ts`\n\n**Conclusion:** The send path coordinates UI intent, typed API input, staged backend state, context assembly, model output, streaming feedback, and durable persistence.",
+      "content": "**Message flow:**\n\n```text\n+----------------+   +----------------+   +----------------+   +----------------+\n| React UI       |-->| tRPC API       |-->| Turn workflow  |-->| Context build  |\n| - submit msg   |   | - validate     |   | - resolve turn |   | - node history |\n| - idem key     |   | - ownership    |   | - persist user |   | - prompt budget|\n+----------------+   +----------------+   +-------+--------+   +-------+--------+\n                                                   |                    |\n                                                   | writes/reads       | prompt\n                                                   v                    v\n                                           +----------------+   +----------------+\n                                           | Postgres       |   | LLM provider   |\n                                           | - messages     |   | - gen text     |\n                                           | - turn events  |   | - return text  |\n                                           +----------------+   +-------+--------+\n                                                                    |\n                                                                    | events\n                                                                    v\n+----------------+   +----------------+                              |\n| React stream   |<--| SSE route      |<-----------------------------+\n| - live status  |   | - publish      |\n| - replay state |   | - replay log   |\n+----------------+   +----------------+\n```\n\n**Look at:**\n\n- `client/web/src/components/conversation/ConversationComposer.tsx`\n- `client/web/src/components/discussion-tree/hooks/useNodeConversation.ts`\n- `server/src/chat/runConversationTurnFlow.ts`\n- `server/src/chat/buildConversationContext.ts`\n- `server/src/chat/stream/routes.ts`\n\n**Conclusion:** The send path coordinates UI intent, typed API input, staged backend state, context assembly, model output, streaming feedback, and durable persistence.",
       "createdAt": "2026-05-15T00:02:27.000Z"
     },
     {
@@ -721,7 +593,7 @@
       "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000045",
       "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
       "role": "user",
-      "content": "How should I explain context assembly as work in progress?",
+      "content": "How is the context for a turn assembled?",
       "createdAt": "2026-05-15T00:02:28.000Z"
     },
     {
@@ -729,7 +601,7 @@
       "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000045",
       "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
       "role": "assistant",
-      "content": "**Context assembly is work in progress.**\n\nThe MVP path is intentionally simple: use the active node's conversation history until a token/message cap, then trim older content. That is enough for short, focused branch conversations, but it does not solve long-workspace memory.\n\n```text\nMVP today\n+----------------+     +----------------+     +----------------+\n| Node messages  | --> | Budget guard   | --> | Prompt payload |\n| - local thread |     | - token cap    |     | - recent ctx   |\n| - branch event |     | - trim oldest  |     | - user input   |\n+----------------+     +----------------+     +----------------+\n\nNext context system\n+----------------+     +----------------+     +----------------+\n| Sources        | --> | Candidate form | --> | Filter pass    |\n| - node thread  |     | - full text    |     | - ownership    |\n| - branch event |     | - summary      |     | - depth/recency|\n| - memory blocks|     | - embedding ref|     | - relevance   |\n+----------------+     +----------------+     +-------+--------+\n                                                       |\n                                                       v\n+----------------+     +----------------+     +----------------+\n| Prompt payload | <-- | Budget select  | <-- | Score/rank     |\n| - ordered ctx  |     | - fit tokens   |     | - relevance    |\n| - citations    |     | - downgrade    |     | - importance   |\n| - diagnostics  |     | - drop lowest  |     | - cost/recency |\n+----------------+     +----------------+     +----------------+\n```\n\n**Conclusion:** The current system has a real context path, but the honest scaling story is that scored memory, retrieval, candidate forms, filtering, and diagnostics are the next layer.",
+      "content": "**Context is assembled per node.** Branches keep each conversation short and focused, so the active node's own recent history is the right starting point.\n\n```text\n+----------------+     +----------------+     +----------------+     +----------------+\n| Node messages  | --> | Recency window | --> | Budget guard   | --> | Prompt payload |\n| - local thread |     | - last 12 msgs |     | - token cap    |     | - node details |\n| - branch event |     | - this node    |     | - newest first |     | - recent ctx   |\n+----------------+     +----------------+     +----------------+     | - user input   |\n                                                                     +----------------+\n```\n\nThe budget guard fills from the newest message backwards, so recent turns are kept when the history is longer than the limit. The branch event is one of the child's messages, so the model also sees where the branch came from.\n\n**Look at:**\n\n- `server/src/chat/buildConversationContext.ts`\n- `server/src/chat/promptBudget.ts`\n\n**Conclusion:** The tree does part of the context work: a focused conversation needs a smaller prompt.",
       "createdAt": "2026-05-15T00:02:29.000Z"
     },
     {
@@ -737,7 +609,7 @@
       "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000041",
       "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
       "role": "user",
-      "content": "How do I explain idempotency?",
+      "content": "How are duplicate sends handled?",
       "createdAt": "2026-05-15T00:02:30.000Z"
     },
     {
@@ -753,7 +625,7 @@
       "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000042",
       "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
       "role": "user",
-      "content": "How do I explain staged persistence?",
+      "content": "Why are the user and assistant messages saved at different times?",
       "createdAt": "2026-05-15T00:02:40.000Z"
     },
     {
@@ -761,7 +633,7 @@
       "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000042",
       "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
       "role": "assistant",
-      "content": "**Staged persistence keeps failure states recoverable:**\n\n- persist the user message before model generation\n- generate with a known turn record\n- persist the assistant message only after successful output\n- mark the turn failed if a stage breaks\n\n**Conclusion:** The user action is durable even if generation fails, and the assistant message is not fabricated before the model path completes.",
+      "content": "**Staged persistence keeps failure states recoverable:**\n\n- persist the user message before model generation\n- generate with a known turn record\n- persist the assistant message only after successful output\n- mark the turn failed if a stage breaks\n\n**Conclusion:** The user action is durable even if generation fails, and an assistant message exists only when the model path completed.",
       "createdAt": "2026-05-15T00:02:45.000Z"
     },
     {
@@ -769,7 +641,7 @@
       "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000043",
       "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
       "role": "user",
-      "content": "How do I describe the context and prompt path honestly?",
+      "content": "What happens between saving the message and calling the model?",
       "createdAt": "2026-05-15T00:02:50.000Z"
     },
     {
@@ -777,7 +649,7 @@
       "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000043",
       "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
       "role": "assistant",
-      "content": "**Implemented scope:** context assembly and prompt budgeting exist; retrieval hooks are present.\n\nBe precise:\n\n- current node history is assembled for the turn\n- retrieval can be gated/configured\n- prompt budget trims assembled input\n- mature memory and agent planning are future layers\n\n**Conclusion:** Describe this as AI workflow infrastructure, not a complete autonomous agent or production memory system.",
+      "content": "**Three steps prepare the prompt:**\n\n- context: the node's details and recent history are loaded for the turn\n- retrieval: when enabled, indexed chunks from the same node are added with citations\n- budget: conversation and retrieved chunks are each trimmed to their own token limit\n\nRetrieval is behind a configuration gate, and a retrieval error falls back to the base prompt instead of failing the turn.\n\n**Look at:** `server/src/chat/turnContextPipeline.ts`\n\n**Conclusion:** Context, retrieval, and budget are separate stages, so each can change without touching generation.",
       "createdAt": "2026-05-15T00:02:55.000Z"
     },
     {
@@ -785,7 +657,7 @@
       "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000050",
       "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
       "role": "user",
-      "content": "How do I explain streaming and replay as a backend subpoint?",
+      "content": "How does streaming survive a dropped connection?",
       "createdAt": "2026-05-15T00:03:00.000Z"
     },
     {
@@ -793,7 +665,7 @@
       "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000050",
       "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
       "role": "assistant",
-      "content": "**Show:** `server/src/chat/stream/routes.ts`.\n\n**Say:**\n\n> For live feedback, I used SSE because the stream is server-to-client. The server persists turn events and also publishes live events. When a client reconnects, the route replays persisted events first and then catches up with live delivery.\n\n**Conclusion:** The stream is not the source of truth. The persisted event log is.",
+      "content": "The stream uses SSE because progress only flows from server to client. The server persists turn events and also publishes them live. When a client reconnects, the route replays persisted events first and then catches up with live delivery.\n\n**Look at:** `server/src/chat/stream/routes.ts`\n\n**Conclusion:** The stream is not the source of truth. The persisted event log is.",
       "createdAt": "2026-05-15T00:03:05.000Z"
     },
     {
@@ -801,7 +673,7 @@
       "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000051",
       "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
       "role": "user",
-      "content": "What reconnect detail is worth mentioning?",
+      "content": "What happens step by step on reconnect?",
       "createdAt": "2026-05-15T00:03:10.000Z"
     },
     {
@@ -809,7 +681,7 @@
       "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000051",
       "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
       "role": "assistant",
-      "content": "**Reconnect flow:**\n\n1. Parse the last event id.\n2. Replay persisted events after that id.\n3. Subscribe to the live broker.\n4. Run catch-up after subscription to close the race.\n5. Poll as a fallback while the stream is open.\n\n**Conclusion:** This is a small but real reliability design: reconnects recover from durable state instead of hoping the stream never drops.",
+      "content": "**Reconnect flow:**\n\n1. Parse the last event id.\n2. Replay persisted events after that id.\n3. Subscribe to the live broker.\n4. Run catch-up after subscription to close the race.\n5. Poll as a fallback while the stream is open.\n\n**Conclusion:** Reconnects recover from durable state instead of relying on a connection that never drops.",
       "createdAt": "2026-05-15T00:03:15.000Z"
     },
     {
@@ -825,7 +697,7 @@
       "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000052",
       "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
       "role": "assistant",
-      "content": "**SSE fits this MVP because the stream is one-way:** server to client.\n\nThe client sends commands through tRPC; the server sends progress through SSE. That keeps the transport simple while preserving browser reconnect behavior.\n\nWebSockets would make more sense for collaborative editing, bidirectional low-latency actions, or multi-user presence.\n\n**Conclusion:** SSE was a scope-appropriate choice, not a claim that WebSockets are never useful.",
+      "content": "**SSE fits because the stream is one-way:** server to client.\n\nThe client sends commands through tRPC; the server sends progress through SSE. That keeps the transport simple while preserving browser reconnect behavior.\n\nWebSockets would make more sense for collaborative editing, bidirectional low-latency actions, or multi-user presence.\n\n**Conclusion:** The transport matches the traffic: commands go up through tRPC, progress comes down through SSE.",
       "createdAt": "2026-05-15T00:03:25.000Z"
     },
     {
@@ -833,7 +705,7 @@
       "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000060",
       "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
       "role": "user",
-      "content": "How do I explain branch provenance as the product-specific architecture decision?",
+      "content": "How is a branch represented?",
       "createdAt": "2026-05-15T00:03:30.000Z"
     },
     {
@@ -857,7 +729,7 @@
       "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000061",
       "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
       "role": "assistant",
-      "content": "**A foreign key is not enough for the user experience.**\n\nA hidden pointer can tell the backend where a branch came from, but a branch event message makes the origin visible, renderable, searchable, and available to future context assembly.\n\nThe tradeoff is extra data, but that extra weight supports explainability.\n\n**Conclusion:** Store provenance where both the user and the system can use it: inside the branch timeline.",
+      "content": "**A foreign key is not enough for the user experience.**\n\nA hidden pointer can tell the backend where a branch came from, but a branch event message makes the origin visible, renderable, searchable, and available to context assembly.\n\nThe tradeoff is extra data, but that extra weight supports explainability.\n\n**Conclusion:** Store provenance where both the user and the system can use it: inside the branch timeline.",
       "createdAt": "2026-05-15T00:03:45.000Z"
     },
     {
@@ -865,7 +737,7 @@
       "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000062",
       "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
       "role": "user",
-      "content": "What live branch action should I show?",
+      "content": "What happens when I branch from a selection?",
       "createdAt": "2026-05-15T00:03:50.000Z"
     },
     {
@@ -873,15 +745,31 @@
       "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000062",
       "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
       "role": "assistant",
-      "content": "**If the flow is stable, show this:**\n\n1. Select a sentence from an assistant response.\n2. Branch with a focused follow-up question.\n3. Open the child node.\n4. Point out the source context / branch event.\n\nIf the live action is risky, show the seeded child branch and then open `branchAndSendFollowup.ts`.\n\n**Conclusion:** The branch demo should prove durable provenance, not just a slick UI selection.",
+      "content": "**From selection to child conversation:**\n\n1. The selected quote and its position are saved as an annotation on the source message.\n2. The annotation and the child node are created in one database transaction.\n3. A branch event message records the origin in the child timeline.\n4. The follow-up question starts a normal turn in the child node.\n\nThe request carries one idempotency key, and the branch and the turn each derive their own key from it, so a retried request resolves to the same branch.\n\n**Look at:** `server/src/annotations/branchAndSendFollowup.ts`\n\n**Conclusion:** Branching reuses the turn workflow instead of adding a second path for sending messages.",
       "createdAt": "2026-05-15T00:03:55.000Z"
+    },
+    {
+      "sourceMessageId": "9c4d70f0-7b2e-4c21-8c82-000000002009",
+      "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000094",
+      "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
+      "role": "user",
+      "content": "How does a branch return its result to the parent?",
+      "createdAt": "2026-05-15T00:03:56.000Z"
+    },
+    {
+      "sourceMessageId": "9c4d70f0-7b2e-4c21-8c82-000000002010",
+      "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000094",
+      "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
+      "role": "assistant",
+      "content": "**A branch ends with an approved conclusion.**\n\n1. The assistant proposes a conclusion from the branch conversation.\n2. You edit it, ask for a revision, or approve it.\n3. Approval marks the branch as merged and stores its conclusion.\n4. A merge event in the parent conversation carries the conclusion and names the source branch.\n\nThe approval, the node update, and the parent message are written in one transaction, so a branch is never half merged.\n\n**Look at:** `server/src/merge/mergeNodeToParent.ts`\n\n**Conclusion:** The parent keeps the decision, and the branch keeps the reasoning behind it.",
+      "createdAt": "2026-05-15T00:03:58.000Z"
     },
     {
       "sourceMessageId": "9c4d70f0-7b2e-4c21-8c82-000000001037",
       "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000070",
       "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
       "role": "user",
-      "content": "How do I frame the AI layer honestly?",
+      "content": "Where does the model fit in?",
       "createdAt": "2026-05-15T00:04:00.000Z"
     },
     {
@@ -889,7 +777,7 @@
       "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000070",
       "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
       "role": "assistant",
-      "content": "**Frame it as workflow orchestration around model-backed turns.**\n\nDo say:\n\n- provider-backed assistant generation\n- context assembly and prompt budget\n- optional retrieval/indexing infrastructure\n- streamed output and persisted turn lifecycle\n\nDo not say:\n\n- mature autonomous agent platform\n- production memory system\n- multi-agent planner\n\n**Conclusion:** The AI signal is in the workflow architecture, not in agent sophistication.",
+      "content": "**The model call is one stage inside a durable turn.**\n\nAround it, the workflow provides:\n\n- context assembly and a prompt budget before the call\n- a provider interface, so generation is separate from orchestration\n- token deltas and status changes streamed as persisted events\n- the assistant message saved after successful output\n\n**Look at:** `server/src/chat/generateAssistantReplyForTurn.ts`\n\n**Conclusion:** Reliability comes from the workflow around the model, not from the model call itself.",
       "createdAt": "2026-05-15T00:04:05.000Z"
     },
     {
@@ -897,7 +785,7 @@
       "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000071",
       "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
       "role": "user",
-      "content": "What AI-related pieces are implemented?",
+      "content": "What surrounds the model call?",
       "createdAt": "2026-05-15T00:04:10.000Z"
     },
     {
@@ -905,31 +793,15 @@
       "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000071",
       "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
       "role": "assistant",
-      "content": "**Implemented AI-adjacent pieces:**\n\n- provider selection and model-backed generation\n- prompt construction from conversation context\n- prompt budget enforcement\n- retrieval gate and vector retriever path\n- postprocess indexing job path\n- citations/metadata plumbing for retrieved chunks\n\n**Conclusion:** There is real AI integration infrastructure, but it is still early-stage and should be presented that way.",
+      "content": "**Before and after generation:**\n\n- provider selection by model name\n- prompt construction from the node and its recent conversation\n- prompt budget enforcement\n- optional vector retrieval over the same node, stored in Postgres\n- citations saved on the assistant message when retrieved chunks are used\n- a background indexing job for finished turns when retrieval is on, with leases and retries\n\n**Conclusion:** Indexing runs after the turn completes, so it never delays the reply.",
       "createdAt": "2026-05-15T00:04:15.000Z"
-    },
-    {
-      "sourceMessageId": "9c4d70f0-7b2e-4c21-8c82-000000001041",
-      "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000072",
-      "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
-      "role": "user",
-      "content": "What claims should I avoid?",
-      "createdAt": "2026-05-15T00:04:20.000Z"
-    },
-    {
-      "sourceMessageId": "9c4d70f0-7b2e-4c21-8c82-000000001042",
-      "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000072",
-      "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
-      "role": "assistant",
-      "content": "**Avoid overclaiming:**\n\n- no mature agent framework\n- no autonomous tool loop\n- no production RAG guarantee\n- no completed long-term memory layer\n- no cloud deployment story yet\n\n**Conclusion:** Honest scope makes the project stronger because it shows engineering judgment instead of hype.",
-      "createdAt": "2026-05-15T00:04:25.000Z"
     },
     {
       "sourceMessageId": "9c4d70f0-7b2e-4c21-8c82-000000001043",
       "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000080",
       "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
       "role": "user",
-      "content": "How should I close with the hurdle and scaling story?",
+      "content": "Which trade-offs shaped the design?",
       "createdAt": "2026-05-15T00:04:30.000Z"
     },
     {
@@ -937,7 +809,7 @@
       "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000080",
       "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
       "role": "assistant",
-      "content": "**Close with the real hurdle:** context and history management.\n\nAs conversations get longer and the tree gets deeper, the system has to decide what context is actually useful for the next model call. Sending everything is simple, but it increases token cost, latency, and noise. Sending too little makes the assistant lose important history.\n\nThen name the first scaling boundary: context selection. The next production step is a stronger context system with summaries, scoring, retrieval, token budgeting, and observability around cost and answer quality.\n\n**Conclusion:** This is a serious MVP slice: the product model and workflow architecture are implemented; the next layer is making context assembly scale with longer, deeper workspaces.",
+      "content": "**The central trade-off is context.** Sending everything is simple, but it raises token cost, latency, and noise. Sending too little loses important history.\n\nThe product model helps here: a branch is a smaller conversation with a recorded origin, so the prompt can stay focused without a complex selection policy.\n\nThe same preference shows up elsewhere:\n\n- SSE instead of WebSockets, because the stream is one-way\n- Postgres for product data, turn events, and jobs, so one store is the source of truth\n- a branch event message instead of a hidden pointer, because the origin should be visible\n\n**Conclusion:** Choose the simplest mechanism that keeps state durable and the origin of every branch explainable.",
       "createdAt": "2026-05-15T00:04:35.000Z"
     },
     {
@@ -945,7 +817,7 @@
       "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000081",
       "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
       "role": "user",
-      "content": "What exactly was the hardest technical hurdle?",
+      "content": "What makes context selection hard in a branching workspace?",
       "createdAt": "2026-05-15T00:04:40.000Z"
     },
     {
@@ -953,7 +825,7 @@
       "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000081",
       "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
       "role": "assistant",
-      "content": "**Hardest hurdle:** context/history management.\n\nThe challenge is balancing:\n\n- enough history for useful answers\n- low enough token cost to stay practical\n- low enough latency for an interactive product\n- relevant enough context to avoid confusing the model\n- branch-aware history as conversations split into subtopics\n\n**Conclusion:** The hard problem is not rendering chat. It is deciding what the model should know at each point in a growing workspace.",
+      "content": "**Context selection balances several goals:**\n\n- enough history for useful answers\n- low enough token cost to stay practical\n- low enough latency for an interactive product\n- relevant enough context to avoid confusing the model\n- branch-aware history as conversations split into subtopics\n\n**Conclusion:** Every turn has to decide what the model should know at that point in the workspace.",
       "createdAt": "2026-05-15T00:04:45.000Z"
     },
     {
@@ -961,7 +833,7 @@
       "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000082",
       "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
       "role": "user",
-      "content": "What breaks first when scaling?",
+      "content": "What happens to prompt cost as the workspace grows?",
       "createdAt": "2026-05-15T00:04:50.000Z"
     },
     {
@@ -969,136 +841,8 @@
       "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000082",
       "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
       "role": "assistant",
-      "content": "**First scaling boundary:** context growth.\n\nThe weak points are clear:\n\n- longer chat history increases token cost\n- deeper branches make relevance harder to determine\n- naive full-history prompts add latency and noise\n- summaries/retrieval need quality measurement\n- cost and answer quality need observability\n\n**Conclusion:** Basic local concurrency is not the point; the first product-level scaling problem is keeping context useful, fast, and affordable as the workspace grows.",
+      "content": "**Prompt size follows the active node, not the workspace.**\n\n- each turn reads the active node's recent messages, not the whole tree\n- the conversation has a token budget, so a long node does not keep growing the prompt\n- retrieved chunks have a separate budget, so they cannot crowd out the conversation\n- the size before and after trimming is measured on every turn\n\n**Conclusion:** Adding branches adds structure without adding tokens to every other conversation.",
       "createdAt": "2026-05-15T00:04:55.000Z"
-    },
-    {
-      "sourceMessageId": "9c4d70f0-7b2e-4c21-8c82-000000001049",
-      "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000083",
-      "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
-      "role": "user",
-      "content": "What are the production next steps?",
-      "createdAt": "2026-05-15T00:05:00.000Z"
-    },
-    {
-      "sourceMessageId": "9c4d70f0-7b2e-4c21-8c82-000000001050",
-      "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000083",
-      "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
-      "role": "assistant",
-      "content": "**Production next steps:**\n\n- externalize or share session state\n- move live events to shared pub/sub\n- replace DB polling with a real queue\n- add CI/CD and deployment health checks\n- improve observability around turns, streams, and jobs\n- mature retrieval/memory only after the core loop is stable\n\n**Conclusion:** The next work is production hardening, not inventing a new product architecture.",
-      "createdAt": "2026-05-15T00:05:05.000Z"
-    },
-    {
-      "sourceMessageId": "9c4d70f0-7b2e-4c21-8c82-000000002001",
-      "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000090",
-      "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
-      "role": "user",
-      "content": "How should I explain future direction without making the current MVP sound incomplete?",
-      "createdAt": "2026-05-15T00:04:05.000Z"
-    },
-    {
-      "sourceMessageId": "9c4d70f0-7b2e-4c21-8c82-000000002002",
-      "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000090",
-      "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
-      "role": "assistant",
-      "content": "**Frame future direction as scoped sequencing.**\n\nThe current MVP proves the core product loop: node-scoped conversations, reliable turns, streaming, and branch provenance. The next work is not random feature growth; it follows from what the MVP intentionally leaves open.\n\n**Conclusion:** Present the project as a complete first slice with a clear path from branching proof to decision workspace to production platform.",
-      "createdAt": "2026-05-15T00:04:10.000Z"
-    },
-    {
-      "sourceMessageId": "9c4d70f0-7b2e-4c21-8c82-000000002003",
-      "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000091",
-      "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
-      "role": "user",
-      "content": "What is the current MVP scope?",
-      "createdAt": "2026-05-15T00:04:15.000Z"
-    },
-    {
-      "sourceMessageId": "9c4d70f0-7b2e-4c21-8c82-000000002004",
-      "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000091",
-      "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
-      "role": "assistant",
-      "content": "**Current scope:** prove the branching workflow and reliable turn lifecycle.\n\nImplemented slice:\n\n- workspace tree and node-scoped conversations\n- model-backed conversation turns\n- idempotency and staged persistence\n- SSE streaming with persisted replay\n- branch-from-selection provenance\n- typed full-stack boundary\n\n**Conclusion:** The current MVP is enough to demonstrate the core architecture, but it should not be described as a finished production platform.",
-      "createdAt": "2026-05-15T00:04:20.000Z"
-    },
-    {
-      "sourceMessageId": "9c4d70f0-7b2e-4c21-8c82-000000002005",
-      "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000092",
-      "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
-      "role": "user",
-      "content": "What is the next product step after the current MVP?",
-      "createdAt": "2026-05-15T00:04:25.000Z"
-    },
-    {
-      "sourceMessageId": "9c4d70f0-7b2e-4c21-8c82-000000002006",
-      "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000092",
-      "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
-      "role": "assistant",
-      "content": "**Next product step:** move from branching proof to decision workspace.\n\nThe MVP 2 direction has two main pillars:\n\n- scored context management so longer workspaces stay coherent\n- actions/conclusions workflow so the workspace captures what was decided, not just what was said\n\n**Conclusion:** The next product layer turns the tool from structured conversation into a living decision workspace.",
-      "createdAt": "2026-05-15T00:04:30.000Z"
-    },
-    {
-      "sourceMessageId": "9c4d70f0-7b2e-4c21-8c82-000000002007",
-      "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000093",
-      "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
-      "role": "user",
-      "content": "What would context system maturation include?",
-      "createdAt": "2026-05-15T00:04:35.000Z"
-    },
-    {
-      "sourceMessageId": "9c4d70f0-7b2e-4c21-8c82-000000002008",
-      "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000093",
-      "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
-      "role": "assistant",
-      "content": "**Context maturation:** make prompt assembly explicit, scored, and observable.\n\nFuture pieces:\n\n- `MemoryCandidate` contract\n- relevance / importance / recency scoring\n- budget allocator and selector\n- representation downgrade before dropping context\n- diagnostics for why context was selected\n- regression tests for determinism and degraded mode\n\n**Conclusion:** This is the path from simple context assembly toward a robust memory/retrieval layer.",
-      "createdAt": "2026-05-15T00:04:40.000Z"
-    },
-    {
-      "sourceMessageId": "9c4d70f0-7b2e-4c21-8c82-000000002009",
-      "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000094",
-      "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
-      "role": "user",
-      "content": "What are actions and conclusions in the future plan?",
-      "createdAt": "2026-05-15T00:04:45.000Z"
-    },
-    {
-      "sourceMessageId": "9c4d70f0-7b2e-4c21-8c82-000000002010",
-      "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000094",
-      "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
-      "role": "assistant",
-      "content": "**Actions workflow:** every turn should produce a durable artifact, not only chat text.\n\nFuture pieces:\n\n- derived action/conclusion after each turn\n- action display in conversation history\n- approved node-level conclusion rollup\n- workspace-level conclusion rollup\n- conclusions fed back into context assembly\n\n**Conclusion:** This is how the product starts compounding value during a session instead of remaining a transcript viewer.",
-      "createdAt": "2026-05-15T00:04:50.000Z"
-    },
-    {
-      "sourceMessageId": "9c4d70f0-7b2e-4c21-8c82-000000002011",
-      "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000095",
-      "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
-      "role": "user",
-      "content": "What comes after MVP 2 if the product is working?",
-      "createdAt": "2026-05-15T00:04:55.000Z"
-    },
-    {
-      "sourceMessageId": "9c4d70f0-7b2e-4c21-8c82-000000002012",
-      "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000095",
-      "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
-      "role": "assistant",
-      "content": "**Later compounding features:** choose based on usage, not wishlist energy.\n\nStrong candidates:\n\n- export or read-only share links so value leaves the app\n- workspace synthesis so a session ends with a clear answer\n- cross-workspace memory so prior decisions matter\n- proactive pattern detection across branches\n- collaboration and comments\n- navigation tools for large trees\n\n**Conclusion:** MVP 3 should focus on compounding value: output, synthesis, memory, and collaboration.",
-      "createdAt": "2026-05-15T00:05:00.000Z"
-    },
-    {
-      "sourceMessageId": "9c4d70f0-7b2e-4c21-8c82-000000002013",
-      "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000096",
-      "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
-      "role": "user",
-      "content": "What production hardening belongs in the future direction?",
-      "createdAt": "2026-05-15T00:05:05.000Z"
-    },
-    {
-      "sourceMessageId": "9c4d70f0-7b2e-4c21-8c82-000000002014",
-      "nodeSourceId": "9c4d70f0-7b2e-4c21-8c82-000000000096",
-      "authorUserId": "9c4d70f0-7b2e-4c21-8c82-000000000002",
-      "role": "assistant",
-      "content": "**Production hardening:** replace local-first assumptions with shared infrastructure.\n\nNext steps:\n\n- shared or externalized session strategy\n- shared pub/sub for turn events\n- real queue for postprocess jobs\n- deployment and CI/CD\n- health checks and secret management\n- observability for turns, streams, and jobs\n\n**Conclusion:** The production roadmap is mostly infrastructure hardening around a product model that already makes sense.",
-      "createdAt": "2026-05-15T00:05:10.000Z"
     }
   ]
 }
