@@ -317,7 +317,7 @@ const remapStructuralMessage = (
     const persistedId = ids[kind][sourceId] ?? ids.missing[sourceId]
     if (!persistedId) {
       throw new Error(
-        `Message ${message.sourceMessageId} metadata.${key} names a ${kind} that is not imported yet.`,
+        `Message ${message.sourceMessageId} metadata.${key} names a ${kind} with no imported id.`,
       )
     }
     metadata[key] = persistedId
@@ -567,14 +567,11 @@ const sortNodesForInsert = (
       left.sourceNodeId.localeCompare(right.sourceNodeId),
   )
 
+/** The sort is stable, so messages that share a `createdAt` keep the order of the file. */
 const sortMessagesForInsert = (
   messages: WorkspaceExportPayload['messages'],
 ): WorkspaceExportPayload['messages'] =>
-  [...messages].sort(
-    (left, right) =>
-      left.createdAt.localeCompare(right.createdAt) ||
-      left.sourceMessageId.localeCompare(right.sourceMessageId),
-  )
+  [...messages].sort((left, right) => left.createdAt.localeCompare(right.createdAt))
 
 const resolveAuthor = (
   sourceAuthorId: string,
@@ -749,7 +746,13 @@ export const createWorkspaceFromRestoredData = async (
       ),
     )
 
-    const sourceToPersistedMessageId: Record<string, string> = {}
+    // Minted up front too, so an event can name a message inserted after it.
+    // Exports hold milliseconds, so messages can tie on `createdAt`, and a read
+    // breaks that tie by id: ascending ids in file order keep the file's order.
+    const messageIds = restoredData.messages.map(() => randomUUID()).sort()
+    const sourceToPersistedMessageId: Record<string, string> = Object.fromEntries(
+      restoredData.messages.map((message, index) => [message.sourceMessageId, messageIds[index]]),
+    )
     for (const message of sortedMessages) {
       const nodeId = sourceToPersistedNodeId[message.nodeSourceId]
       if (!nodeId) {
@@ -762,13 +765,13 @@ export const createWorkspaceFromRestoredData = async (
         annotation: sourceToPersistedAnnotationId,
         missing: missingIds,
       })
-      const insertedMessage = await client.query<IdRow>(
+      await client.query(
         `
-        INSERT INTO messages (node_id, author_user_id, role, content, created_at, metadata)
-        VALUES ($1, $2, $3, $4, $5, $6::jsonb)
-        RETURNING id
+        INSERT INTO messages (id, node_id, author_user_id, role, content, created_at, metadata)
+        VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)
         `,
         [
+          sourceToPersistedMessageId[message.sourceMessageId],
           nodeId,
           resolveAuthor(message.authorUserId, input.targetAuthorUserId, preserveOriginalAuthors),
           message.role,
@@ -777,12 +780,6 @@ export const createWorkspaceFromRestoredData = async (
           JSON.stringify(metadata),
         ],
       )
-
-      if (insertedMessage.rows.length === 0) {
-        throw new Error(`Failed to insert message for source id ${message.sourceMessageId}.`)
-      }
-
-      sourceToPersistedMessageId[message.sourceMessageId] = insertedMessage.rows[0].id
     }
 
     for (const annotation of annotations) {

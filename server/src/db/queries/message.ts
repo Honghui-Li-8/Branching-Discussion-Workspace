@@ -127,7 +127,7 @@ export const listMessagesForNode = async (nodeId: string): Promise<MessageRecord
     SELECT id, node_id, author_user_id, turn_id, role, content, metadata, created_at
     FROM messages
     WHERE node_id = $1
-    ORDER BY created_at ASC
+    ORDER BY created_at ASC, id ASC
     `,
     [nodeId],
   )
@@ -237,7 +237,7 @@ export const listMessagesForNodeForAuthor = async (
     JOIN workspaces w ON w.id = n.workspace_id
     WHERE m.node_id = $1
       AND w.author_user_id = $2
-    ORDER BY m.created_at ASC
+    ORDER BY m.created_at ASC, m.id ASC
     `,
     [nodeId, authorUserId],
   )

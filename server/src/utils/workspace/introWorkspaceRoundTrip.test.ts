@@ -294,8 +294,9 @@ const setupFakeDatabase = (
       return { rows: [{ id }] } as never
     }
 
-    if (compactSql.startsWith('INSERT INTO messages (node_id, author_user_id, role, content, created_at, metadata)')) {
-      const [nodeId, authorUserId, role, content, createdAt, metadataJson] = (params ?? []) as [
+    if (compactSql.startsWith('INSERT INTO messages (id, node_id, author_user_id, role, content, created_at, metadata)')) {
+      const [id, nodeId, authorUserId, role, content, createdAt, metadataJson] = (params ?? []) as [
+        string,
         string,
         string,
         StoredMessage['role'],
@@ -303,8 +304,6 @@ const setupFakeDatabase = (
         string,
         string,
       ]
-      const id = makeUuid(nextGeneratedId)
-      nextGeneratedId += 1
       store.messageById.set(id, {
         id,
         node_id: nodeId,
@@ -314,7 +313,7 @@ const setupFakeDatabase = (
         created_at: createdAt,
         metadata: JSON.parse(metadataJson) as Record<string, unknown>,
       })
-      return { rows: [{ id }] } as never
+      return { rows: [] } as never
     }
 
     if (compactSql.startsWith('INSERT INTO message_annotations ( id, message_id, leads_to_node_id')) {
@@ -728,5 +727,66 @@ describe('export after a record named by a structural message is deleted', () =>
         targetAuthorUserId: payload.workspace.authorUserId,
       }),
     ).rejects.toThrow('metadata.sourceNodeId references an unknown node')
+  })
+})
+
+describe('messages that share a createdAt', () => {
+  /** Exports hold milliseconds, so messages stored microseconds apart tie in the file. */
+  const TIED_AT = '2026-03-21T00:00:00.123Z'
+
+  const loadIntroPayload = (): Promise<WorkspaceExportPayload> => restoreWorkspaceFromJsonFile(INTRO_WORKSPACE_JSON_PATH)
+
+  beforeEach(() => {
+    jest.clearAllMocks()
+  })
+
+  test.each([
+    ['branch_event', 'sourceMessageId'],
+    ['merge_event', 'sourceBranchOriginMessageId'],
+  ])('a %s whose id sorts before the message it names imports', async (eventType, key) => {
+    const original = await loadIntroPayload()
+    const originalEvent = original.messages.find((message) => message.metadata?.eventType === eventType)!
+    const eventId = '00000000-0000-4000-8000-aaaaaaaaaaaa'
+    const payload = JSON.parse(
+      swapIds(JSON.stringify(original), { [originalEvent.sourceMessageId]: eventId }),
+    ) as WorkspaceExportPayload
+    const event = payload.messages.find((message) => message.sourceMessageId === eventId)!
+    const named = payload.messages.find((message) => message.sourceMessageId === event.metadata![key])!
+    expect(eventId < named.sourceMessageId).toBe(true)
+    event.createdAt = named.createdAt
+    const { store } = setupFakeDatabase(payload)
+
+    const imported = await createWorkspaceFromRestoredData({
+      restoredData: payload,
+      targetAuthorUserId: payload.workspace.authorUserId,
+    })
+
+    const persistedEvent = store.messageById.get(imported.sourceToPersistedMessageId[eventId])!
+    const persistedNamedId = imported.sourceToPersistedMessageId[named.sourceMessageId]
+    expect(persistedEvent.metadata[key]).toBe(persistedNamedId)
+    expect(store.messageById.has(persistedNamedId)).toBe(true)
+  })
+
+  test('tied messages keep the order of the export file through a round trip', async () => {
+    const payload = await loadIntroPayload()
+    // Descending ids: a tie broken by source id would reverse the file.
+    payload.messages.sort((left, right) => right.sourceMessageId.localeCompare(left.sourceMessageId))
+    for (const message of payload.messages) message.createdAt = TIED_AT
+    setupFakeDatabase(payload)
+
+    const imported = await createWorkspaceFromRestoredData({
+      restoredData: payload,
+      targetAuthorUserId: payload.workspace.authorUserId,
+    })
+    const tempDir = await mkdtemp(join(tmpdir(), 'workspace-tied-messages-'))
+    try {
+      const exported = await exportWorkspaceToJsonFile(imported.workspace.id, join(tempDir, 'workspace.json'))
+
+      expect(exported.messages.map((message) => message.sourceMessageId)).toEqual(
+        payload.messages.map((message) => imported.sourceToPersistedMessageId[message.sourceMessageId]),
+      )
+    } finally {
+      await rm(tempDir, { recursive: true, force: true })
+    }
   })
 })
