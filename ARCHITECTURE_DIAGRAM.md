@@ -1,8 +1,8 @@
 # Architecture Diagram
 
-Use the first diagram for the walkthrough. It is intentionally small enough to read while screen sharing. The later sections are talking aids, not something to show all at once.
+Two diagrams: how a message becomes a streamed, persisted reply, and how a selection becomes a branch. [`ARCHITECTURE.md`](ARCHITECTURE.md) explains the design behind them.
 
-## Walkthrough Diagram
+## Runtime Flow
 
 ```text
 +----------------+   +----------------+   +----------------+   +----------------+
@@ -28,15 +28,11 @@ Use the first diagram for the walkthrough. It is intentionally small enough to r
 +----------------+   +----------------+
 ```
 
-One-sentence narration:
+The frontend owns interaction state and the backend owns turn correctness. A message enters through tRPC and becomes a turn with an idempotency key. The turn workflow persists the user message, builds a bounded prompt, and calls the model provider.
 
-```text
-The frontend owns interaction state; the backend owns turn workflow correctness; Postgres is the durable source of truth; SSE gives the UI live feedback and replay after reconnect.
-```
+Status changes and token deltas are written to Postgres and published to the SSE route as they arrive. After a reconnect, the route replays what the client missed from Postgres and then continues live.
 
-## Branch Flow Diagram
-
-Use this only if you have time to show the branching path separately.
+## Branch Flow
 
 ```text
 +----------------+      +----------------+
@@ -63,46 +59,16 @@ Use this only if you have time to show the branching path separately.
                        +----------------+
 ```
 
-Narration:
+Branching is product data, not just navigation. The branch creates a child node, records the selected source span, and writes a branch event into the child conversation so the origin is visible to the user. The follow-up then runs through the same turn workflow as any other message.
 
-```text
-Branching is product data, not just navigation. The branch creates a child node, records the selected source span, and writes a branch event into the child conversation so the origin is visible to the user.
-```
+When the user approves a branch's conclusion, a merge event carries it back into the parent conversation, labelled with the branch it came from.
 
-## Code Map
+## Where To Read The Code
 
-Do not put this in the diagram. Use it as your screen-share order.
-
-```text
-Live product
-  -> ARCHITECTURE_DIAGRAM.md Walkthrough Diagram
-  -> server/src/chat/runConversationTurnFlow.ts
-  -> server/src/chat/turnExecutionPipeline.ts
-  -> server/src/chat/stream/routes.ts
-  -> server/src/annotations/branchAndSendFollowup.ts
-```
-
-## What To Say Out Loud
-
-```text
-This is a single-instance MVP architecture with durable recovery points. The production step is not changing the product model; it is replacing local infrastructure with shared production infrastructure.
-```
-
-## Production Hardening Overlay
-
-If asked what changes for production:
-
-```text
-Process-local sessions -> Supabase-only validation, Redis, or database sessions
-Process-local event broker -> Redis pub/sub or managed realtime bus
-DB-polled worker -> real queue with retries and dead-letter handling
-Local dev runtime -> CI/CD, deployment, health checks, secret management
-Basic retrieval seams -> tested memory/retrieval policy with observability
-```
-
-## What The Diagram Should Not Claim
-
-- no multi-agent planner
-- no production distributed realtime
-- no mature long-term memory system
-- no cloud deployment topology yet
+| Step | File |
+|---|---|
+| Turn entry point and idempotent replay | `server/src/chat/runConversationTurnFlow.ts` |
+| Turn stages | `server/src/chat/turnExecutionPipeline.ts` |
+| SSE replay and live delivery | `server/src/chat/stream/routes.ts` |
+| Branch from a selection | `server/src/annotations/branchAndSendFollowup.ts` |
+| Propose, revise, and approve a conclusion | `server/src/merge/mergeNodeToParent.ts` |
