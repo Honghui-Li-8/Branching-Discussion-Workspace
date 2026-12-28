@@ -24,7 +24,6 @@ const EXAMPLE_PATHS: Record<ExampleWorkspaceKey, string> = {
   'project-walkthrough-script': resolveSeedPath('project-walkthrough-script.json'),
   'guided-example': resolveSeedPath('guided-example.json'),
   'slow-reports': resolveSeedPath('example-slow-reports.json'),
-  'four-day-week': resolveSeedPath('example-four-day-week.json'),
   'food-waste-talk': resolveSeedPath('example-food-waste-talk.json'),
   'renovate-or-move': resolveSeedPath('example-renovate-or-move.json'),
   'supplier-contract': resolveSeedPath('example-supplier-contract.json'),

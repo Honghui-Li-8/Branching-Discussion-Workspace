@@ -8,7 +8,6 @@ import { restoreWorkspaceFromJsonFile } from '../../utils/workspace/importExport
    example means deleting its line here. */
 const EXAMPLE_SEEDS: ReadonlyArray<[fileName: string, title: string]> = [
   ['example-slow-reports.json', 'Slow Monthly Reports'],
-  ['example-four-day-week.json', 'Four-Day Week Evidence'],
   ['example-food-waste-talk.json', 'Food Waste Talk'],
   ['example-renovate-or-move.json', 'Renovate or Move'],
   ['example-supplier-contract.json', 'Supplier Contract Review'],

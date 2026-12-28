@@ -99,7 +99,6 @@ describe('guided example entry points (A09)', () => {
       'Project Walkthrough',
       'Project Walkthrough Script',
       'Slow Monthly Reports',
-      'Four-Day Week Evidence',
       'Food Waste Talk',
       'Renovate or Move',
       'Supplier Contract Review',

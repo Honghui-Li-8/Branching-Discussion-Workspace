@@ -166,7 +166,6 @@ export const EXAMPLE_WORKSPACE_KEYS = [
   'guided-example',
   // Candidate examples: the owner keeps one or two, the rest go.
   'slow-reports',
-  'four-day-week',
   'food-waste-talk',
   'renovate-or-move',
   'supplier-contract',

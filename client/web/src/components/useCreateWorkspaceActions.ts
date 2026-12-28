@@ -61,11 +61,6 @@ export const EXAMPLE_WORKSPACES: ReadonlyArray<{
     description: 'Should slow reports move to a separate service?',
   },
   {
-    key: 'four-day-week',
-    title: 'Four-Day Week Evidence',
-    description: 'What the research on a shorter week does and does not show.',
-  },
-  {
     key: 'food-waste-talk',
     title: 'Food Waste Talk',
     description: 'Plan a 20-minute talk for a mixed audience.',
