@@ -153,10 +153,17 @@ const WorkspaceTreeCanvas = ({ activeWorkspace }: WorkspaceTreeCanvasProps) => {
     if (!area || !layout) return
     const target = fitTarget(layout, { width: area.clientWidth, height: area.clientHeight }, ui.conversationNodeId)
     if (!target) return
-    pendingScrollRef.current = (laidOut) => {
+    const scrollToTarget = (laidOut: HTMLDivElement) => {
       laidOut.scrollLeft = target.scrollLeft
       laidOut.scrollTop = target.scrollTop
     }
+    // Already at the fitted zoom (Fit again after panning): nothing is laid out
+    // anew, so no effect would run and the scroll is set here.
+    if (target.zoom === zoom) {
+      scrollToTarget(area)
+      return
+    }
+    pendingScrollRef.current = scrollToTarget
     setZoom(target.zoom)
   }
   useLayoutEffect(() => {

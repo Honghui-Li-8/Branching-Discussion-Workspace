@@ -1717,6 +1717,22 @@ describe('discussion tree seam (A11a)', () => {
 
       expect(zoomLevel()).toBe('100%')
     })
+
+    it('Fit brings the tree back after panning when the zoom is already the fitted one', async () => {
+      renderTree(POPULATED)
+      await findCard('Intro root')
+      sizeCanvas(700, 3000)
+      fireEvent.click(zoomButton('Fit tree to view'))
+      const fitted = zoomLevel()
+      scrollArea().scrollLeft = 120
+      scrollArea().scrollTop = 80
+
+      fireEvent.click(zoomButton('Fit tree to view'))
+
+      expect(zoomLevel()).toBe(fitted)
+      expect(scrollArea().scrollLeft).toBe(0)
+      expect(scrollArea().scrollTop).toBe(0)
+    })
   })
 
   describe('status key (FA-10)', () => {
