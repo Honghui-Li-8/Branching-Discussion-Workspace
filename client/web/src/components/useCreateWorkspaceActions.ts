@@ -54,6 +54,37 @@ export const EXAMPLE_WORKSPACES: ReadonlyArray<{
     title: 'Project Walkthrough Script',
     description: 'Reusable architecture walkthrough script embedded as node conversations.',
   },
+  // Candidate examples: the owner keeps one or two, the rest go.
+  {
+    key: 'slow-reports',
+    title: 'Slow Monthly Reports',
+    description: 'Should slow reports move to a separate service?',
+  },
+  {
+    key: 'four-day-week',
+    title: 'Four-Day Week Evidence',
+    description: 'What the research on a shorter week does and does not show.',
+  },
+  {
+    key: 'food-waste-talk',
+    title: 'Food Waste Talk',
+    description: 'Plan a 20-minute talk for a mixed audience.',
+  },
+  {
+    key: 'museum-evenings',
+    title: 'Museum Evening Hours',
+    description: 'Should a town museum open late two evenings a week?',
+  },
+  {
+    key: 'renovate-or-move',
+    title: 'Renovate or Move',
+    description: 'Renovate a small kitchen, or find a bigger home?',
+  },
+  {
+    key: 'supplier-contract',
+    title: 'Supplier Contract Review',
+    description: 'Is a three-year supplier contract ready to sign?',
+  },
 ]
 
 const CREATE_FAILED = 'Something went wrong. Please try again.'

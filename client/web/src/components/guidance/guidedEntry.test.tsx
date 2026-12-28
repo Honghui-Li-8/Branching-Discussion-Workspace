@@ -98,6 +98,12 @@ describe('guided example entry points (A09)', () => {
       'Choose a Database',
       'Project Walkthrough',
       'Project Walkthrough Script',
+      'Slow Monthly Reports',
+      'Four-Day Week Evidence',
+      'Food Waste Talk',
+      'Museum Evening Hours',
+      'Renovate or Move',
+      'Supplier Contract Review',
     ])
     // The h1 anchors the reflow harness and the shell suite; it is unchanged.
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Start by opening or creating a workspace')

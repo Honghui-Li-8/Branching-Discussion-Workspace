@@ -23,6 +23,12 @@ const EXAMPLE_PATHS: Record<ExampleWorkspaceKey, string> = {
   'project-walkthrough': resolveSeedPath('project-walkthrough.json'),
   'project-walkthrough-script': resolveSeedPath('project-walkthrough-script.json'),
   'guided-example': resolveSeedPath('guided-example.json'),
+  'slow-reports': resolveSeedPath('example-slow-reports.json'),
+  'four-day-week': resolveSeedPath('example-four-day-week.json'),
+  'food-waste-talk': resolveSeedPath('example-food-waste-talk.json'),
+  'museum-evenings': resolveSeedPath('example-museum-evenings.json'),
+  'renovate-or-move': resolveSeedPath('example-renovate-or-move.json'),
+  'supplier-contract': resolveSeedPath('example-supplier-contract.json'),
 }
 
 const cache = new Map<ExampleWorkspaceKey, Promise<WorkspaceExportPayload>>()

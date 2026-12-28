@@ -163,6 +163,13 @@ export const EXAMPLE_WORKSPACE_KEYS = [
   'project-walkthrough',
   'project-walkthrough-script',
   'guided-example',
+  // Candidate examples: the owner keeps one or two, the rest go.
+  'slow-reports',
+  'four-day-week',
+  'food-waste-talk',
+  'museum-evenings',
+  'renovate-or-move',
+  'supplier-contract',
 ] as const
 export type ExampleWorkspaceKey = (typeof EXAMPLE_WORKSPACE_KEYS)[number]
 
