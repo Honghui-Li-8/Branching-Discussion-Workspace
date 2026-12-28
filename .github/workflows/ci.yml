@@ -22,7 +22,7 @@ jobs:
   test:
     name: Test
     runs-on: ubuntu-24.04 # pinned: Playwright 1.59 has no chromium build for ubuntu 26.04
-    timeout-minutes: 15
+    timeout-minutes: 45 # the e2e suite runs serially (workers: 1) and needs more than 15 on a hosted runner
     env:
       CI: true
 
