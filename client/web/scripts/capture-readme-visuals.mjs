@@ -3,7 +3,7 @@
 // Same approach as capture-landing-visual.mjs: a local-only script against
 // running dev servers with the local auth bypass configured, so the images can
 // be regenerated whenever the UI changes and reviewed like any other change.
-// It only reads: it opens the seeded "Project Decision" workspace and two of
+// It only reads: it opens the seeded "Museum Evening Hours" workspace and two of
 // its topics, and creates, edits or merges nothing.
 //
 //   node client/web/scripts/capture-readme-visuals.mjs
@@ -18,9 +18,9 @@ import { stat } from 'node:fs/promises'
 
 const baseUrl = process.env.README_CAPTURE_URL ?? 'http://localhost:5173'
 const outDir = resolve(dirname(fileURLToPath(import.meta.url)), '../../../.github/readme')
-const WORKSPACE_TITLE = /Project Decision/
-const ROOT_TOPIC = 'Should we open the beta before billing is built?'
-const BRANCH_TOPIC = 'Can billing wait until after the beta?'
+const WORKSPACE_TITLE = /Museum Evening Hours/
+const ROOT_TOPIC = 'Should our town museum stay open late two evenings a week?'
+const BRANCH_TOPIC = 'Can current staff cover late evenings?'
 const PAD = 16
 
 const browser = await chromium.launch()
@@ -63,17 +63,18 @@ try {
   await shot(page, 'hero-workspace.png')
 
   // 2. Branch — a reply with three highlighted branch origins.
-  const question = page.getByText(/^We have twelve teams on the waitlist/).first()
-  const reply = page.getByText(/^Opening now is reasonable/).first()
-  await reply.hover()
+  const question = page.getByText(/^Visitors keep asking for later hours/).first()
+  const reply = page.getByText(/^It could work, but start small/).first()
+  // Near the reply's start: a highlight over its middle would take the hover.
+  await reply.hover({ position: { x: 8, y: 8 } })
   await page.waitForTimeout(300)
   const branchAction = page.getByText('Branch from this reply').first()
   await shot(page, 'step-1-branch.png', await panelBand(page, [question, reply, branchAction]))
 
   // 4. Resume — the approved conclusion, labelled, back in the parent thread.
-  const merged = page.getByText(/Merged from: Can billing wait/i).first()
-  const followUp = page.getByText(/^Billing can wait\. Run the beta/).first()
-  const nextTurn = page.getByText('Billing is settled. What is left before we pick a date?').first()
+  const merged = page.getByText(/Merged from: Can current staff cover/i).first()
+  const followUp = page.getByText(/^Current staff can cover one late evening/).first()
+  const nextTurn = page.getByText('Staffing is settled. What is left to decide?').first()
   await page.mouse.move(0, 0)
   await shot(page, 'step-3-resume.png', await panelBand(page, [merged, followUp, nextTurn]))
 
@@ -86,7 +87,7 @@ try {
   // thread — from its "Branched from" divider to the approved state — is one crop.
   await page.getByRole('button', { name: /Inherited history/ }).click()
   await page.waitForTimeout(300)
-  const divider = page.getByText(/^Branched from “if beta teams/).first()
+  const divider = page.getByText(/^Branched from “whether current staff/).first()
   const approved = page.getByText('Merged — conclusion approved').first()
   await approved.scrollIntoViewIfNeeded()
   await shot(page, 'step-2-approve.png', await panelBand(page, [divider, approved]))
