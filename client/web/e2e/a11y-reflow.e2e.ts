@@ -1253,7 +1253,7 @@ test.describe('merge review on a touch screen (A11b, q-a)', () => {
  */
 const GUIDED_WORKSPACE_ID = 'e2e-guided'
 const GUIDED_WORKSPACES: MockWorkspace[] = [{ id: GUIDED_WORKSPACE_ID, title: 'Guided example', summary: null }]
-const GUIDED_ROOT_TITLE = 'Should I start my side project now?'
+const GUIDED_ROOT_TITLE = 'Should our club start a newsletter now?'
 const GUIDED_REPLY = 'The biggest risk is scope: a four-week plan rarely survives week one, so start smaller.'
 /** The branch takes the reply it came from as its title, as the app's branch path names it. */
 const GUIDED_BRANCH_TITLE = GUIDED_REPLY
@@ -1269,17 +1269,17 @@ const GUIDED_ROOT_MESSAGES = [
     guidedMessageId(1),
     'g-root',
     'user',
-    'I have about four weeks of free evenings. Should I start my side project now, or wait until I have more time?',
+    'Our club has about four weeks of volunteer time. Should we start a newsletter now, or wait until more people can help?',
     0,
   ),
   messageRow(
     guidedMessageId(2),
     'g-root',
     'assistant',
-    'Starting now can work if the goal is something you could show at the end of week four. Three things decide it: whether a first version fits in four weeks, whether you will still care about it in a month, and what you give up to make the time.',
+    'Starting now can work if the goal is one issue you could send at the end of week four. Three things decide it: whether a first issue fits in four weeks, whether someone will keep it going after that, and what the club gives up to make the time.',
     1,
   ),
-  messageRow(guidedMessageId(3), 'g-root', 'user', 'What is the biggest risk if I start now?', 2),
+  messageRow(guidedMessageId(3), 'g-root', 'user', 'What is the biggest risk if we start now?', 2),
   messageRow(guidedMessageId(4), 'g-root', 'assistant', GUIDED_REPLY, 3),
 ]
 

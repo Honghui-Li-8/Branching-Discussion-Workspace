@@ -26,7 +26,7 @@ const BUDGET_MS = 180_000
 // The A09 spec's expected text on the placeholder (A09-spec.md, "Expected text
 // on the placeholder"), written out rather than derived, so drift in the seed,
 // the branch title or the conclusion format fails here.
-const ROOT_TITLE = 'Should I start my side project now?'
+const ROOT_TITLE = 'Should our club start a newsletter now?'
 /** The login-seeded intro workspace (`server/src/db/seeds/introWorkspace.json`), the offer's only home. */
 const INTRO_WORKSPACE_TITLE = 'Museum Evening Hours'
 /** The designated reply without its final period: the whole-reply selection ends at the last word character. */

@@ -695,7 +695,7 @@ describe('guide region: holds, off-path, hide and end, cross-tab reads (A09)', (
     fireEvent.click(guideButton('End guide') as HTMLElement)
     cleanup()
     renderWithProviders(<WorkspaceLayout />, { authStatus: 'authenticated', guidance: 'fresh', fetchImpl: backend.fetchImpl })
-    await screen.findByRole('treeitem', { name: /Should I start my side project now/ })
+    await screen.findByRole('treeitem', { name: /Should our club start a newsletter now/ })
     expect(guide().textContent).toBe('')
     expect(readGuidance(TEST_USER.id)?.status).toBe('ended')
   })

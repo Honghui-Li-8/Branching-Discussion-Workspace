@@ -17,7 +17,7 @@ import { INTRO_WORKSPACE_TITLE } from './introWorkspace'
 export type WorkspaceRow = inferRouterOutputs<AppRouter>['workspacesList'][number]
 
 export const GUIDED_TITLE = 'Guided example'
-export const GUIDED_ROOT_TITLE = 'Should I start my side project now?'
+export const GUIDED_ROOT_TITLE = 'Should our club start a newsletter now?'
 
 /** A workspace that is neither the guided example nor the intro workspace: no offer, and O4. */
 export const OWN_WORKSPACE: WorkspaceRow = workspaceRow('own', 'My own decisions', 'own-root', 0)

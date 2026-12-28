@@ -1102,7 +1102,7 @@ test.describe('responsive sweep — follow-up menu under the soft keyboard (A12a
 // ---------------------------------------------------------------------------
 
 const GUIDED_ID = 'e2e-guided'
-const GUIDED_ROOT = 'Should I start my side project now?'
+const GUIDED_ROOT = 'Should our club start a newsletter now?'
 const GUIDED_REPLY_ID = 'b1b2c3d4-0000-4000-8000-000000000002'
 
 /**

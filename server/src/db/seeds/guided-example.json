@@ -17,10 +17,10 @@
       "authorUserId": "00000000-0000-4000-a000-000000000099",
       "depth": 0,
       "type": "decision",
-      "title": "Should I start my side project now?",
+      "title": "Should our club start a newsletter now?",
       "status": "open",
       "confidence": "medium",
-      "summary": "Four weeks of free evenings: start now or wait?",
+      "summary": "Four weeks of volunteer time: start now or wait?",
       "conclusion": null,
       "rationale": null,
       "createdAt": "2026-10-03T00:00:00.000Z",
@@ -33,7 +33,7 @@
       "nodeSourceId": "6c1f5a2e-3b4d-4e8f-9a0b-1c2d3e4f5a02",
       "authorUserId": "00000000-0000-4000-a000-000000000099",
       "role": "user",
-      "content": "I have about four weeks of free evenings. Should I start my side project now, or wait until I have more time?",
+      "content": "Our club has about four weeks of volunteer time. Should we start a newsletter now, or wait until more people can help?",
       "createdAt": "2026-10-03T00:00:01.000Z"
     },
     {
@@ -41,7 +41,7 @@
       "nodeSourceId": "6c1f5a2e-3b4d-4e8f-9a0b-1c2d3e4f5a02",
       "authorUserId": "00000000-0000-4000-a000-000000000099",
       "role": "assistant",
-      "content": "Starting now can work if the goal is something you could show at the end of week four. Three things decide it: whether a first version fits in four weeks, whether you will still care about it in a month, and what you give up to make the time.",
+      "content": "Starting now can work if the goal is one issue you could send at the end of week four. Three things decide it: whether a first issue fits in four weeks, whether someone will keep it going after that, and what the club gives up to make the time.",
       "createdAt": "2026-10-03T00:00:02.000Z"
     },
     {
@@ -49,7 +49,7 @@
       "nodeSourceId": "6c1f5a2e-3b4d-4e8f-9a0b-1c2d3e4f5a02",
       "authorUserId": "00000000-0000-4000-a000-000000000099",
       "role": "user",
-      "content": "What is the biggest risk if I start now?",
+      "content": "What is the biggest risk if we start now?",
       "createdAt": "2026-10-03T00:00:03.000Z"
     },
     {
