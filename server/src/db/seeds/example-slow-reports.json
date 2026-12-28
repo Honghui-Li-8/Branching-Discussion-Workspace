@@ -17,10 +17,10 @@
       "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
       "depth": 0,
       "type": "decision",
-      "title": "Should we move monthly reports into a separate service?",
+      "title": "Should slow reports move to a separate service?",
       "status": "exploring",
       "confidence": "medium",
-      "summary": "Monthly reports slow the app down for everyone else.",
+      "summary": "Monthly reports slow the app down for everyone.",
       "conclusion": null,
       "rationale": null,
       "createdAt": "2026-12-21T10:00:00.000Z",
@@ -33,11 +33,11 @@
       "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
       "depth": 1,
       "type": "decision",
-      "title": "How fresh must report data be?",
+      "title": "How fresh must the data be?",
       "status": "merged",
       "confidence": "high",
       "summary": "Whether reports need live data or can run slightly behind.",
-      "conclusion": "Data up to an hour old is fine, so run the monthly reports on a read replica and don't build a separate service yet. Show the data's age on each report and alert if the replica falls too far behind.",
+      "conclusion": "Run reports on a copy of the database. Data up to an hour old is fine, so we don't need a separate service yet.",
       "rationale": null,
       "createdAt": "2026-12-21T10:01:00.000Z",
       "updatedAt": "2026-12-21T10:01:06.000Z"
@@ -49,10 +49,10 @@
       "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
       "depth": 1,
       "type": "decision",
-      "title": "What would a separate service cost to run?",
+      "title": "What would a separate service cost?",
       "status": "exploring",
       "confidence": "medium",
-      "summary": "The ongoing work a separate reporting service would add.",
+      "summary": "The ongoing work a new service would add.",
       "conclusion": null,
       "rationale": null,
       "createdAt": "2026-12-21T10:02:00.000Z",
@@ -65,10 +65,10 @@
       "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
       "depth": 1,
       "type": "decision",
-      "title": "Which reports cause the load?",
+      "title": "Which reports are slow?",
       "status": "exploring",
       "confidence": "medium",
-      "summary": "Finding the few reports behind most of the load.",
+      "summary": "Finding the few reports that cause the problem.",
       "conclusion": null,
       "rationale": null,
       "createdAt": "2026-12-21T10:03:00.000Z",
@@ -81,7 +81,7 @@
       "nodeSourceId": "d0d36614-d53e-4362-b675-c8c8a6e9e3df",
       "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
       "role": "user",
-      "content": "Monthly reports slow our app down. Should we move them into a separate service?",
+      "content": "Monthly reports slow our app down for everyone. Should we move them to a separate service?",
       "createdAt": "2026-12-21T10:00:01.000Z"
     },
     {
@@ -89,7 +89,7 @@
       "nodeSourceId": "d0d36614-d53e-4362-b675-c8c8a6e9e3df",
       "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
       "role": "assistant",
-      "content": "Probably yes. Reports and everyday requests share one database, so a separate service with its own copy of the data would keep them apart. Three things could change that answer: how fresh the data must be, the cost of running another service, and which reports cause the slowdown.",
+      "content": "Probably. Check three things first: how fresh the data must be, what a new service would cost, and which reports are slow.",
       "createdAt": "2026-12-21T10:00:02.000Z"
     },
     {
@@ -113,7 +113,7 @@
       "nodeSourceId": "16621982-996d-4de1-af65-ab4d02bb0bb4",
       "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
       "role": "user",
-      "content": "Finance reads these reports once a month. Do they really need live data?",
+      "content": "Finance reads these reports once a month. Do they need live data?",
       "createdAt": "2026-12-21T10:01:01.000Z"
     },
     {
@@ -121,7 +121,7 @@
       "nodeSourceId": "16621982-996d-4de1-af65-ab4d02bb0bb4",
       "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
       "role": "assistant",
-      "content": "Probably not. If a short delay is acceptable, reports can run on a read replica: a second copy of the database that follows the main one. The heavy queries leave the main database, and you do not have to build or run a new service.",
+      "content": "Probably not. Then reports can read from a copy of the database, and the app stays fast. That is much simpler than a new service.",
       "createdAt": "2026-12-21T10:01:02.000Z"
     },
     {
@@ -129,7 +129,7 @@
       "nodeSourceId": "16621982-996d-4de1-af65-ab4d02bb0bb4",
       "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
       "role": "user",
-      "content": "Finance says data up to an hour old is fine. Is a replica enough, then?",
+      "content": "Finance says data up to an hour old is fine. Is a copy enough?",
       "createdAt": "2026-12-21T10:01:03.000Z"
     },
     {
@@ -137,7 +137,7 @@
       "nodeSourceId": "16621982-996d-4de1-af65-ab4d02bb0bb4",
       "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
       "role": "assistant",
-      "content": "Yes. A replica normally runs well under an hour behind. Show a \"data as of\" time on each report, and set an alert if the delay gets close to an hour.",
+      "content": "Yes. A copy is usually only seconds or minutes behind. Show the time of the data on each report.",
       "createdAt": "2026-12-21T10:01:04.000Z"
     },
     {
@@ -145,12 +145,12 @@
       "nodeSourceId": "16621982-996d-4de1-af65-ab4d02bb0bb4",
       "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
       "role": "assistant",
-      "content": "Data up to an hour old is fine, so run the monthly reports on a read replica and don't build a separate service yet. Show the data's age on each report and alert if the replica falls too far behind.",
+      "content": "Run reports on a copy of the database. Data up to an hour old is fine, so we don't need a separate service yet.",
       "createdAt": "2026-12-21T10:01:05.000Z",
       "metadata": {
         "eventType": "merge_proposal",
         "proposalId": "bbd60aa1-42ef-463f-9a73-f00a267b63e5",
-        "proposedConclusion": "Data up to an hour old is fine, so run the monthly reports on a read replica and don't build a separate service yet. Show the data's age on each report and alert if the replica falls too far behind.",
+        "proposedConclusion": "Run reports on a copy of the database. Data up to an hour old is fine, so we don't need a separate service yet.",
         "mergeStatus": "approved",
         "revisionRound": 1
       }
@@ -160,14 +160,14 @@
       "nodeSourceId": "d0d36614-d53e-4362-b675-c8c8a6e9e3df",
       "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
       "role": "user",
-      "content": "Merged from \"How fresh must report data be?\" (branched from message a7f94404-edc4-48e3-b5ab-6d2e88041b40): Data up to an hour old is fine, so run the monthly reports on a read replica and don't build a separate service yet. Show the data's age on each report and alert if the replica falls too far behind.",
+      "content": "Merged from \"How fresh must the data be?\" (branched from message a7f94404-edc4-48e3-b5ab-6d2e88041b40): Run reports on a copy of the database. Data up to an hour old is fine, so we don't need a separate service yet.",
       "createdAt": "2026-12-21T10:01:06.000Z",
       "metadata": {
         "eventType": "merge_event",
         "sourceNodeId": "16621982-996d-4de1-af65-ab4d02bb0bb4",
-        "sourceBranchTitle": "How fresh must report data be?",
+        "sourceBranchTitle": "How fresh must the data be?",
         "sourceBranchOriginMessageId": "a7f94404-edc4-48e3-b5ab-6d2e88041b40",
-        "conclusion": "Data up to an hour old is fine, so run the monthly reports on a read replica and don't build a separate service yet. Show the data's age on each report and alert if the replica falls too far behind.",
+        "conclusion": "Run reports on a copy of the database. Data up to an hour old is fine, so we don't need a separate service yet.",
         "mergedAt": "2026-12-21T10:01:06.000Z"
       }
     },
@@ -176,14 +176,14 @@
       "nodeSourceId": "abced912-1b57-4d82-8c09-452ee5f84bf1",
       "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
       "role": "user",
-      "content": "the cost of running another service",
+      "content": "what a new service would cost",
       "createdAt": "2026-12-21T10:02:00.000Z",
       "metadata": {
         "eventType": "branch_event",
         "sourceNodeId": "d0d36614-d53e-4362-b675-c8c8a6e9e3df",
         "sourceMessageId": "a7f94404-edc4-48e3-b5ab-6d2e88041b40",
         "sourceAnnotationId": "9a11dce2-9173-4fbe-836d-e2aaab13f3af",
-        "sourceContext": "the cost of running another service",
+        "sourceContext": "what a new service would cost",
         "branchNodeId": "abced912-1b57-4d82-8c09-452ee5f84bf1"
       }
     },
@@ -192,7 +192,7 @@
       "nodeSourceId": "abced912-1b57-4d82-8c09-452ee5f84bf1",
       "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
       "role": "user",
-      "content": "Beyond hosting, what would a separate service cost us?",
+      "content": "Besides hosting, what would it cost us?",
       "createdAt": "2026-12-21T10:02:01.000Z"
     },
     {
@@ -200,7 +200,7 @@
       "nodeSourceId": "abced912-1b57-4d82-8c09-452ee5f84bf1",
       "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
       "role": "assistant",
-      "content": "Mostly time. Someone has to deploy it, monitor it, keep its data in sync and fix it when it fails. For a small team, that upkeep often outweighs the hosting bill.",
+      "content": "Mostly time. Someone has to set it up, watch it and fix it when it breaks.",
       "createdAt": "2026-12-21T10:02:02.000Z"
     },
     {
@@ -208,7 +208,7 @@
       "nodeSourceId": "abced912-1b57-4d82-8c09-452ee5f84bf1",
       "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
       "role": "user",
-      "content": "How could we estimate that before deciding?",
+      "content": "How do we estimate that?",
       "createdAt": "2026-12-21T10:02:03.000Z"
     },
     {
@@ -216,7 +216,7 @@
       "nodeSourceId": "abced912-1b57-4d82-8c09-452ee5f84bf1",
       "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
       "role": "assistant",
-      "content": "List the recurring tasks, name an owner for each and estimate the hours per month. If nobody can own the on-call part, treat that as a strong reason to wait.",
+      "content": "List the monthly tasks and give each one an owner. If nobody can take them on, wait.",
       "createdAt": "2026-12-21T10:02:04.000Z"
     },
     {
@@ -224,14 +224,14 @@
       "nodeSourceId": "59c2ac4a-bbdd-4b41-b47e-189a99d991ff",
       "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
       "role": "user",
-      "content": "which reports cause the slowdown",
+      "content": "which reports are slow",
       "createdAt": "2026-12-21T10:03:00.000Z",
       "metadata": {
         "eventType": "branch_event",
         "sourceNodeId": "d0d36614-d53e-4362-b675-c8c8a6e9e3df",
         "sourceMessageId": "a7f94404-edc4-48e3-b5ab-6d2e88041b40",
         "sourceAnnotationId": "7b011adb-1063-4c55-a978-772d371a2b82",
-        "sourceContext": "which reports cause the slowdown",
+        "sourceContext": "which reports are slow",
         "branchNodeId": "59c2ac4a-bbdd-4b41-b47e-189a99d991ff"
       }
     },
@@ -240,7 +240,7 @@
       "nodeSourceId": "59c2ac4a-bbdd-4b41-b47e-189a99d991ff",
       "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
       "role": "user",
-      "content": "We have dozens of reports. How do we find the ones that hurt?",
+      "content": "We have dozens of reports. How do we find the slow ones?",
       "createdAt": "2026-12-21T10:03:01.000Z"
     },
     {
@@ -248,7 +248,7 @@
       "nodeSourceId": "59c2ac4a-bbdd-4b41-b47e-189a99d991ff",
       "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
       "role": "assistant",
-      "content": "Log the run time and rows read for each report over one month-end, then sort by total time. Often a few reports cause most of the load, and a missing index or an overly wide date range explains some of them.",
+      "content": "Time each report for one month. Usually a few cause most of the load, so start with those.",
       "createdAt": "2026-12-21T10:03:02.000Z"
     },
     {
@@ -256,7 +256,7 @@
       "nodeSourceId": "d0d36614-d53e-4362-b675-c8c8a6e9e3df",
       "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
       "role": "user",
-      "content": "We know how fresh the data has to be. What is left?",
+      "content": "We know how fresh the data must be. What is left?",
       "createdAt": "2026-12-21T10:04:00.000Z"
     },
     {
@@ -264,7 +264,7 @@
       "nodeSourceId": "d0d36614-d53e-4362-b675-c8c8a6e9e3df",
       "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
       "role": "assistant",
-      "content": "The answer has changed: use a read replica, not a separate service. Two questions are still open in their own branches. Finding the heaviest reports comes first, because it tells you what to move to the replica. The cost of a separate service only matters if the replica turns out not to be enough.",
+      "content": "The answer changed: use a copy of the database, not a new service. Next, find the slowest reports and move those first. The cost only matters if the copy is not enough.",
       "createdAt": "2026-12-21T10:04:01.000Z"
     }
   ],
@@ -276,14 +276,14 @@
       "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
       "kind": "branch",
       "quote": "how fresh the data must be",
-      "startOffset": 178,
-      "endOffset": 204,
+      "startOffset": 36,
+      "endOffset": 62,
       "selectorJson": {
         "selector": [
           {
             "quote": "how fresh the data must be",
-            "start": 178,
-            "end": 204
+            "start": 36,
+            "end": 62
           }
         ]
       }
@@ -294,15 +294,15 @@
       "leadsToNodeSourceId": "abced912-1b57-4d82-8c09-452ee5f84bf1",
       "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
       "kind": "branch",
-      "quote": "the cost of running another service",
-      "startOffset": 206,
-      "endOffset": 241,
+      "quote": "what a new service would cost",
+      "startOffset": 64,
+      "endOffset": 93,
       "selectorJson": {
         "selector": [
           {
-            "quote": "the cost of running another service",
-            "start": 206,
-            "end": 241
+            "quote": "what a new service would cost",
+            "start": 64,
+            "end": 93
           }
         ]
       }
@@ -313,15 +313,15 @@
       "leadsToNodeSourceId": "59c2ac4a-bbdd-4b41-b47e-189a99d991ff",
       "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
       "kind": "branch",
-      "quote": "which reports cause the slowdown",
-      "startOffset": 247,
-      "endOffset": 279,
+      "quote": "which reports are slow",
+      "startOffset": 99,
+      "endOffset": 121,
       "selectorJson": {
         "selector": [
           {
-            "quote": "which reports cause the slowdown",
-            "start": 247,
-            "end": 279
+            "quote": "which reports are slow",
+            "start": 99,
+            "end": 121
           }
         ]
       }
