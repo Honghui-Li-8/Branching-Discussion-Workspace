@@ -56,7 +56,7 @@ export const LANDING_BLOCKS = [
     anchorId: 'roadmap',
     eyebrow: 'Status',
     title: 'Where things stand',
-    subtitle: 'What the product does today, and what it does not.',
+    subtitle: 'What the product does today, and the scope it is designed for.',
     tone: 'default',
   },
   {

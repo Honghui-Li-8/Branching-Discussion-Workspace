@@ -321,22 +321,22 @@ describe('landing content (A07)', () => {
     expect(within(main).getAllByRole('link', { name: 'See where things stand' })).toHaveLength(1)
   })
 
-  it('Where things stand lists what works now and all five limitations', () => {
+  it('Where things stand lists what works now and the five design-scope items', () => {
     renderWithProviders(<App />, { route: '/', authStatus: 'unauthenticated' })
 
     const section = document.getElementById('roadmap')!
     const headings = within(section).getAllByRole('heading', { level: 3 })
-    expect(headings.map((h) => h.textContent)).toEqual(['What works now', 'Limitations'])
+    expect(headings.map((h) => h.textContent)).toEqual(['What works now', 'Design scope'])
     // A08b — one card per list, each item marked rather than bulleted. The
     // markers are aria-hidden, so the count is still the five items themselves.
-    const [worksNow, limitations] = headings.map((h) => h.closest('li')!)
+    const [worksNow, designScope] = headings.map((h) => h.closest('li')!)
     expect(within(worksNow).getAllByRole('listitem')).toHaveLength(5)
-    expect(within(limitations).getAllByRole('listitem')).toHaveLength(5)
+    expect(within(designScope).getAllByRole('listitem')).toHaveLength(5)
     // VP-01 (D7): a merged branch takes no new messages but can still be branched from.
     expect(section.textContent).toMatch(/Merged branches stay in the tree; they take no new messages, but you can still branch from their replies\./)
     expect(section.textContent).not.toMatch(/read-only/)
     expect(section.textContent).toMatch(/private to the account/)
-    expect(section.textContent).toMatch(/Safari is not supported/)
+    expect(section.textContent).toMatch(/Safari blocks it/)
     expect(section.textContent).toMatch(/signs everyone out/)
   })
 
