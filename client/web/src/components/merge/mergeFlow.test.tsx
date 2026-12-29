@@ -36,6 +36,7 @@ import {
   ROOT_REPLY_TEXT,
   ROOT_TITLE,
   SEEDED_BRANCH,
+  SUB_BRANCH_ID,
   SUB_BRANCH_REPLY_TEXT,
   SUB_BRANCH_TITLE,
   createMergeBackend,
@@ -1338,6 +1339,47 @@ describe('merge-loop seam (A11c)', () => {
       })
       await waitFor(() => expect(within(panel()).queryByRole('textbox', { name: 'Message' })).toBeNull())
       expect(await seriousViolations(container)).toHaveLength(0)
+    })
+
+    it('the merged marker goes to the parent, at the conclusion this branch brought it', async () => {
+      const { container, openNode, settled } = await arriveInParent()
+      await openNode(BRANCH_TITLE, BRANCH_REPLY_TEXT)
+      const link = within(panel()).getByRole('button', { name: `Go to parent: ${ROOT_TITLE}` })
+      expect(link.textContent).toBe('Go to parent')
+      expect(await seriousViolations(container)).toHaveLength(0)
+      scrollIntoView().mockClear()
+
+      fireEvent.click(link)
+
+      await waitFor(() => expect(treeItem(ROOT_TITLE).getAttribute('aria-selected')).toBe('true'))
+      await waitFor(() => expect(document.activeElement).toBe(panel()))
+      const event = (await within(panel()).findByText(`↩ Merged from: ${BRANCH_TITLE}`)).parentElement
+      await settled()
+      await flushFrames()
+      // The thread's own last scroll; the tree also scrolls, to its card.
+      expect(scrollIntoView().mock.contexts.filter((element) => panel().contains(element)).pop()).toBe(event)
+      // Gone back to, not just approved: it does not claim to be new.
+      expect(within(panel()).queryByText(ARRIVAL)).toBeNull()
+      expect(await seriousViolations(container)).toHaveLength(0)
+    })
+
+    it('the merged marker says so when the parent is gone from the tree', async () => {
+      const loop = renderLoop(NESTED_BRANCH, (backend) => {
+        backend.propose(SUB_BRANCH_ID, 'A conclusion for a parent that is gone.')
+        for (const row of backend.state.messagesByNode[SUB_BRANCH_ID]) {
+          if (row.metadata?.mergeStatus === 'pending') row.metadata.mergeStatus = 'approved'
+        }
+        const child = backend.state.nodes.find((node) => node.id === SUB_BRANCH_ID)
+        if (child) child.status = 'merged'
+        backend.state.nodes = backend.state.nodes.filter((node) => node.id !== BRANCH_ID)
+      })
+      await loop.openNode(SUB_BRANCH_TITLE, SUB_BRANCH_REPLY_TEXT)
+
+      fireEvent.click(within(panel()).getByRole('button', { name: /^Go to parent/ }))
+
+      await waitFor(() => expect(politeRegion().textContent).toBe("Merged. The parent couldn't be opened from here."))
+      expect(treeItem(SUB_BRANCH_TITLE).getAttribute('aria-selected')).toBe('true')
+      expect(document.activeElement).toBe(panel())
     })
 
     it('S17 fallback: with the parent gone from the tree, the merged branch stays open and says so', async () => {

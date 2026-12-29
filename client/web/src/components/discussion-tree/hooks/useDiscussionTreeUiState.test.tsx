@@ -494,6 +494,7 @@ describe('resume after an approved merge (A11b)', () => {
     expect(result.current.panelFocusRequestNodeId).toBe('parent')
     expect(result.current.mergeArrival).toEqual({
       parentNodeId: 'parent',
+      childNodeId: request.childNodeId,
       mergeEventMessageId: 'merge-event',
       branchTitle: 'Annual plans',
     })

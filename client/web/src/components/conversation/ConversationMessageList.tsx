@@ -36,6 +36,8 @@ type ConversationMessageListProps = {
   onMergeActionSettled?: (token: number) => void
   /** A11b: the merge event to mark as the arrival point (S17), or null. */
   mergeArrivalMessageId?: string | null
+  /** Whether that merge was just approved, rather than gone back to. */
+  isMergeJustApproved?: boolean
   conversationScrollRef: RefObject<HTMLDivElement | null>
   bottomAnchorRef: RefObject<HTMLDivElement | null>
 }
@@ -57,6 +59,7 @@ type MessageRowProps = {
   onMergeActionPending?: (label: string) => number
   onMergeActionSettled?: (token: number) => void
   mergeArrivalMessageId?: string | null
+  isMergeJustApproved?: boolean
 }
 
 const renderMessageRow = ({
@@ -73,6 +76,7 @@ const renderMessageRow = ({
   onMergeActionPending,
   onMergeActionSettled,
   mergeArrivalMessageId = null,
+  isMergeJustApproved = false,
 }: MessageRowProps) => {
   const branchSummaryLabel = getBranchSummaryLabelForMessage(message)
   if (branchSummaryLabel) {
@@ -94,7 +98,8 @@ const renderMessageRow = ({
   }
 
   if (message.metadata?.eventType === STRUCTURAL_MESSAGE_TYPES.mergeEvent) {
-    return <MergeEventMessage key={message.id} message={message} isArrival={message.id === mergeArrivalMessageId} />
+    const arrival = message.id !== mergeArrivalMessageId ? null : isMergeJustApproved ? 'approved' : 'revisited'
+    return <MergeEventMessage key={message.id} message={message} arrival={arrival} />
   }
 
   if (message.role === 'user') {
@@ -293,6 +298,7 @@ export const ConversationMessageList = ({
   onMergeActionPending,
   onMergeActionSettled,
   mergeArrivalMessageId = null,
+  isMergeJustApproved = false,
   conversationScrollRef,
   bottomAnchorRef,
 }: ConversationMessageListProps) => {
@@ -368,6 +374,7 @@ export const ConversationMessageList = ({
                 onMergeActionPending,
                 onMergeActionSettled,
                 mergeArrivalMessageId,
+                isMergeJustApproved,
               }),
             )}
           </>

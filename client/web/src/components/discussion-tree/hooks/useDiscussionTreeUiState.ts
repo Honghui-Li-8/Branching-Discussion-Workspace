@@ -51,11 +51,14 @@ export type BranchFollowupBootstrap = {
 
 /**
  * A11b — where an approved merge just landed: the parent's merge event, marked
- * as the arrival point while the parent stays open (spec "Resume").
+ * as the arrival point while the parent stays open (spec "Resume"). Also where
+ * the merged marker's "Go to parent" leads, later: `mergeEventMessageId` is then
+ * null, and the parent's thread is searched for the event from `childNodeId`.
  */
 export type MergeArrival = {
   parentNodeId: string
-  mergeEventMessageId: string
+  childNodeId: string
+  mergeEventMessageId: string | null
   branchTitle: string
 }
 
@@ -64,8 +67,8 @@ export type MergeResumeRequest = {
   childNodeId: string
   /** The node the merge event was written to; null when it is not known. */
   parentNodeId: string | null
-  /** The merge event's message id, which approve returns. */
-  mergeEventMessageId: string
+  /** The merge event's message id, which approve returns; null when going back to an earlier merge. */
+  mergeEventMessageId: string | null
   branchTitle: string
 }
 
@@ -197,6 +200,7 @@ export const useDiscussionTreeUiState = ({
       }
       setMergeArrival({
         parentNodeId: request.parentNodeId,
+        childNodeId: request.childNodeId,
         mergeEventMessageId: request.mergeEventMessageId,
         branchTitle: request.branchTitle,
       })

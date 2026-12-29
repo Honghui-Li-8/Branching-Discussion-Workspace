@@ -21,7 +21,7 @@ import { useBranchConversationView } from './discussion-tree/hooks/useBranchConv
 import type { TurnStage } from './discussion-tree/hooks/conversationStreamState'
 import type { BranchFollowupBootstrap } from './discussion-tree/hooks/useDiscussionTreeUiState'
 import { invalidateMessagesByNode, invalidateNodesByWorkspace } from './discussion-tree/hooks/mutationInvalidation'
-import { parseMergeProposalMetadata, STRUCTURAL_MESSAGE_TYPES } from '@branching/shared'
+import { parseMergeEventMetadata, parseMergeProposalMetadata, STRUCTURAL_MESSAGE_TYPES } from '@branching/shared'
 import { classifyMergeError, isMergeProposalApproved, isMergeProposalPending } from './merge/mergeProposalCardLogic'
 import {
   MERGE_FLOW_TEXT,
@@ -493,6 +493,21 @@ export const NodeConversationPanel = ({
 
   const { resumeAfterMerge, mergeArrival, announceInTree } = useBranchRequest()
 
+  /** The node a merge event is written to; null when the branch has none. */
+  const readMergeParentId = useCallback((): string | null => {
+    // The node the server wrote the merge event to is the branch's own parent
+    // row; the tree draws a branch whose parent is gone under the root instead.
+    const row = activeWorkspace
+      ? utils.nodesByWorkspace.getData({ workspaceId: activeWorkspace.id })?.find((candidate) => candidate.id === node.id)
+      : undefined
+    return row ? (row.parentNodeId === row.id ? null : row.parentNodeId) : parentNodeId
+  }, [activeWorkspace, utils.nodesByWorkspace, node.id, parentNodeId])
+
+  const reportParentMissing = useCallback(() => {
+    reportMergeOutcome('parent_missing')
+    panelRef.current?.focus()
+  }, [reportMergeOutcome])
+
   /**
    * Approved (S17): the branch, the tree and the parent's thread refresh, and
    * the parent opens with its merge event marked and its panel focused, which
@@ -502,12 +517,7 @@ export const NodeConversationPanel = ({
    */
   const handleApproved = useCallback(
     async (parentMessageId: string) => {
-      // The node the server wrote the merge event to is the branch's own parent
-      // row; the tree draws a branch whose parent is gone under the root instead.
-      const row = activeWorkspace
-        ? utils.nodesByWorkspace.getData({ workspaceId: activeWorkspace.id })?.find((candidate) => candidate.id === node.id)
-        : undefined
-      const resumeParentId = row ? (row.parentNodeId === row.id ? null : row.parentNodeId) : parentNodeId
+      const resumeParentId = readMergeParentId()
       const resumeParentTitle = parentNode && parentNode.id === resumeParentId ? parentNode.title : null
       const refresh = Promise.all([
         invalidateAfterMergeAction(),
@@ -528,28 +538,36 @@ export const NodeConversationPanel = ({
         branchTitle: node.title,
       })
       if (result === 'no-parent') {
-        reportMergeOutcome('parent_missing')
-        panelRef.current?.focus()
+        reportParentMissing()
       } else {
         announceArrival()
       }
       await refresh
     },
     [
-      activeWorkspace,
-      utils.nodesByWorkspace,
+      readMergeParentId,
       utils.messagesByNode.invalidate,
       node.id,
       node.title,
-      parentNodeId,
       parentNode,
       invalidateAfterMergeAction,
       announceInTree,
       isUserPresent,
       resumeAfterMerge,
-      reportMergeOutcome,
+      reportParentMissing,
     ],
   )
+
+  /** The merged marker's way back: the parent opens at the conclusion this branch brought it. */
+  const handleGoToParent = useCallback(() => {
+    const result = resumeAfterMerge({
+      childNodeId: node.id,
+      parentNodeId: readMergeParentId(),
+      mergeEventMessageId: null,
+      branchTitle: node.title,
+    })
+    if (result === 'no-parent') reportParentMissing()
+  }, [resumeAfterMerge, node.id, node.title, readMergeParentId, reportParentMissing])
 
   const announcePolitely = useCallback((text: string) => announceMerge(text, 'polite'), [announceMerge])
 
@@ -596,8 +614,14 @@ export const NodeConversationPanel = ({
     lastOutcome: mergeError ?? mergeCompletionMessage,
   })
   const isReadOnly = isMerged || isMergedOutcome(mergeError)
-  // A11b (S17): the merge event this panel's node just received, once it is in the thread.
-  const arrivalMessageId = mergeArrival?.parentNodeId === node.id ? mergeArrival.mergeEventMessageId : null
+  // A11b (S17): the merge event this panel's node just received, once it is in the
+  // thread; or, on "Go to parent" from a merged branch, the event that branch left here.
+  const arrival = mergeArrival?.parentNodeId === node.id ? mergeArrival : null
+  const arrivalMessageId = arrival
+    ? (arrival.mergeEventMessageId ??
+      messages.find((message) => parseMergeEventMetadata(message.metadata)?.sourceNodeId === arrival.childNodeId)?.id ??
+      null)
+    : null
   const isArrivalInThread = arrivalMessageId !== null && messages.some((message) => message.id === arrivalMessageId)
   const mergeReview: MergeReview = {
     gate: mergeFlow.card,
@@ -606,6 +630,7 @@ export const NodeConversationPanel = ({
     onProposalChanged: handleProposalChanged,
     onRevised: handleRevised,
     onApproved: handleApproved,
+    onGoToParent: parentNode ? handleGoToParent : null,
   }
 
   const handleInitiateMerge = () => {
@@ -1245,6 +1270,7 @@ export const NodeConversationPanel = ({
           onMergeActionPending={onMergeActionPending}
           onMergeActionSettled={onMergeActionSettled}
           mergeArrivalMessageId={arrivalMessageId}
+          isMergeJustApproved={arrival?.mergeEventMessageId != null}
           conversationScrollRef={conversationScrollRef}
           bottomAnchorRef={conversationBottomAnchorRef}
         />

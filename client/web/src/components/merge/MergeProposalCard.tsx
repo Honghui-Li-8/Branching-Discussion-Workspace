@@ -1,5 +1,6 @@
 import { type SubmitEvent, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { parseMergeProposalMetadata } from '@branching/shared'
+import { ICONS } from '../../lib/icons'
 import { trpc } from '../../trpc'
 import type { TreeMessage } from '../../types/tree'
 import { Button } from '../ui/button'
@@ -179,11 +180,24 @@ export const MergeProposalCard = ({
   }
 
   if (isMergeProposalApproved(metadata)) {
+    // In inherited history the marker is an ancestor's, whose parent is another node: no way back from here.
+    const goToParent = readOnly ? null : review.onGoToParent
     return (
       <div className="flex justify-center">
-        <p className="m-0 rounded-full border border-merged-wash bg-merged-tint px-4 py-2 text-caption text-merged-strong">
-          Merged — conclusion approved
-        </p>
+        <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-full border border-merged-wash bg-merged-tint px-4 py-2 text-caption text-merged-strong">
+          <p className="m-0">Merged — conclusion approved</p>
+          {goToParent ? (
+            <button
+              type="button"
+              aria-label={review.parentTitle ? `Go to parent: ${review.parentTitle}` : undefined}
+              onClick={goToParent}
+              className="inline-flex min-h-6 items-center gap-1 rounded-md px-1.5 font-semibold underline underline-offset-2 transition-colors duration-150 hover:bg-merged-wash focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+            >
+              <ICONS.return className="size-3.5 shrink-0" aria-hidden="true" />
+              Go to parent
+            </button>
+          ) : null}
+        </div>
       </div>
     )
   }

@@ -20,6 +20,8 @@ export type MergeReview = {
   onRevised: (proposalMessageId: string) => Promise<void>
   /** Approved: the merge event written to the parent, which resume marks (S17). */
   onApproved: (parentMessageId: string) => Promise<void>
+  /** The merged marker's "Go to parent": the parent, at the merged conclusion. Null with no parent in the tree. */
+  onGoToParent: (() => void) | null
 }
 
 const NO_REVIEW: MergeReview = {
@@ -29,6 +31,7 @@ const NO_REVIEW: MergeReview = {
   onProposalChanged: async () => {},
   onRevised: async () => {},
   onApproved: async () => {},
+  onGoToParent: null,
 }
 
 export const MergeReviewContext = createContext<MergeReview>(NO_REVIEW)
