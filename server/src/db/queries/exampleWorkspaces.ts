@@ -9,7 +9,8 @@ import {
   type WorkspaceExportPayload,
 } from '../../utils/workspace/importExport.js'
 
-const resolveSeedPath = (fileName: string): string => {
+/** Resolved from the working directory, not `import.meta`, which jest's CommonJS target rejects. */
+export const resolveSeedPath = (fileName: string): string => {
   const candidates = [
     resolve(process.cwd(), 'server/src/db/seeds', fileName),
     resolve(process.cwd(), 'src/db/seeds', fileName),

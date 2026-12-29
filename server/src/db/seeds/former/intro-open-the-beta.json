@@ -1,0 +1,330 @@
+{
+  "formatVersion": "workspace-export.v1",
+  "exportedAt": "2026-12-20T10:05:00.000Z",
+  "workspace": {
+    "sourceWorkspaceId": "ded9f4cc-07df-5fa5-9ca1-b1f6260fb254",
+    "title": "Project Decision: Open the Beta Before Billing?",
+    "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+    "rootNodeSourceId": "5e1a0c00-0000-4001-8000-000000000001",
+    "createdAt": "2026-12-20T10:00:00.000Z",
+    "updatedAt": "2026-12-20T10:04:01.000Z"
+  },
+  "nodes": [
+    {
+      "sourceNodeId": "5e1a0c00-0000-4001-8000-000000000001",
+      "sourceParentNodeId": "5e1a0c00-0000-4001-8000-000000000001",
+      "workspaceSourceId": "ded9f4cc-07df-5fa5-9ca1-b1f6260fb254",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "depth": 0,
+      "type": "decision",
+      "title": "Should we open the beta before billing is built?",
+      "status": "exploring",
+      "confidence": "medium",
+      "summary": "Twelve teams are waiting; billing needs about three more weeks.",
+      "conclusion": null,
+      "rationale": null,
+      "createdAt": "2026-12-20T10:00:00.000Z",
+      "updatedAt": "2026-12-20T10:04:01.000Z"
+    },
+    {
+      "sourceNodeId": "5e1a0c00-0000-4001-8000-000000000002",
+      "sourceParentNodeId": "5e1a0c00-0000-4001-8000-000000000001",
+      "workspaceSourceId": "ded9f4cc-07df-5fa5-9ca1-b1f6260fb254",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "depth": 1,
+      "type": "decision",
+      "title": "Can billing wait until after the beta?",
+      "status": "merged",
+      "confidence": "high",
+      "summary": "What has to exist on day one if beta teams are not charged.",
+      "conclusion": "Billing can wait. Run the beta free for eight weeks with a stated end date, ship per-team usage tracking this week so pricing can use real numbers, and have billing working before the first paid plan starts.",
+      "rationale": null,
+      "createdAt": "2026-12-20T10:01:00.000Z",
+      "updatedAt": "2026-12-20T10:01:06.000Z"
+    },
+    {
+      "sourceNodeId": "5e1a0c00-0000-4001-8000-000000000003",
+      "sourceParentNodeId": "5e1a0c00-0000-4001-8000-000000000001",
+      "workspaceSourceId": "ded9f4cc-07df-5fa5-9ca1-b1f6260fb254",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "depth": 1,
+      "type": "decision",
+      "title": "How much support will twelve teams need?",
+      "status": "exploring",
+      "confidence": "medium",
+      "summary": "Who answers beta questions, how fast, and how to spread the load.",
+      "conclusion": null,
+      "rationale": null,
+      "createdAt": "2026-12-20T10:02:00.000Z",
+      "updatedAt": "2026-12-20T10:02:04.000Z"
+    },
+    {
+      "sourceNodeId": "5e1a0c00-0000-4001-8000-000000000004",
+      "sourceParentNodeId": "5e1a0c00-0000-4001-8000-000000000001",
+      "workspaceSourceId": "ded9f4cc-07df-5fa5-9ca1-b1f6260fb254",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "depth": 1,
+      "type": "decision",
+      "title": "Which teams should we invite first?",
+      "status": "exploring",
+      "confidence": "medium",
+      "summary": "Choosing the first wave of beta teams.",
+      "conclusion": null,
+      "rationale": null,
+      "createdAt": "2026-12-20T10:03:00.000Z",
+      "updatedAt": "2026-12-20T10:03:02.000Z"
+    }
+  ],
+  "messages": [
+    {
+      "sourceMessageId": "5e1a0c00-0000-4002-8000-000000000001",
+      "nodeSourceId": "5e1a0c00-0000-4001-8000-000000000001",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "We have twelve teams on the waitlist and the product is stable, but billing needs about three more weeks of work. Should we open the beta now, or wait until billing is ready?",
+      "createdAt": "2026-12-20T10:00:01.000Z"
+    },
+    {
+      "sourceMessageId": "5e1a0c00-0000-4002-8000-000000000002",
+      "nodeSourceId": "5e1a0c00-0000-4001-8000-000000000001",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "assistant",
+      "content": "Opening now is reasonable if beta teams are not charged during the beta. Three questions decide it: whether billing can safely wait, how much support twelve new teams will need, and which teams to let in first. Each can be settled on its own before you pick a date.",
+      "createdAt": "2026-12-20T10:00:02.000Z"
+    },
+    {
+      "sourceMessageId": "5e1a0c00-0000-4002-8000-00000000000a",
+      "nodeSourceId": "5e1a0c00-0000-4001-8000-000000000002",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "if beta teams are not charged during the beta",
+      "createdAt": "2026-12-20T10:01:00.000Z",
+      "metadata": {
+        "eventType": "branch_event",
+        "sourceNodeId": "5e1a0c00-0000-4001-8000-000000000001",
+        "sourceMessageId": "5e1a0c00-0000-4002-8000-000000000002",
+        "sourceAnnotationId": "5e1a0c00-0000-4003-8000-000000000001",
+        "sourceContext": "if beta teams are not charged during the beta",
+        "branchNodeId": "5e1a0c00-0000-4001-8000-000000000002"
+      }
+    },
+    {
+      "sourceMessageId": "5e1a0c00-0000-4002-8000-00000000000b",
+      "nodeSourceId": "5e1a0c00-0000-4001-8000-000000000002",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "If we don't charge anyone during the beta, what actually breaks without billing?",
+      "createdAt": "2026-12-20T10:01:01.000Z"
+    },
+    {
+      "sourceMessageId": "5e1a0c00-0000-4002-8000-00000000000c",
+      "nodeSourceId": "5e1a0c00-0000-4001-8000-000000000002",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "assistant",
+      "content": "Very little at first. Three things need to be in place: a clear end date, so the beta does not turn into a free plan; usage tracking, so you can price from real numbers later; and terms that say paid plans start after the beta. Invoices, card payments and tax only have to work by the day the first paid plan starts.",
+      "createdAt": "2026-12-20T10:01:02.000Z"
+    },
+    {
+      "sourceMessageId": "5e1a0c00-0000-4002-8000-00000000000d",
+      "nodeSourceId": "5e1a0c00-0000-4001-8000-000000000002",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "Can usage tracking ship this week?",
+      "createdAt": "2026-12-20T10:01:03.000Z"
+    },
+    {
+      "sourceMessageId": "5e1a0c00-0000-4002-8000-00000000000e",
+      "nodeSourceId": "5e1a0c00-0000-4001-8000-000000000002",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "assistant",
+      "content": "Yes, if it only counts workspaces and messages per team. That is about a day of work and needs no payment provider.",
+      "createdAt": "2026-12-20T10:01:04.000Z"
+    },
+    {
+      "sourceMessageId": "5e1a0c00-0000-4002-8000-00000000000f",
+      "nodeSourceId": "5e1a0c00-0000-4001-8000-000000000002",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "assistant",
+      "content": "Billing can wait. Run the beta free for eight weeks with a stated end date, ship per-team usage tracking this week so pricing can use real numbers, and have billing working before the first paid plan starts.",
+      "createdAt": "2026-12-20T10:01:05.000Z",
+      "metadata": {
+        "eventType": "merge_proposal",
+        "proposalId": "5e1a0c00-0000-4004-8000-000000000001",
+        "proposedConclusion": "Billing can wait. Run the beta free for eight weeks with a stated end date, ship per-team usage tracking this week so pricing can use real numbers, and have billing working before the first paid plan starts.",
+        "mergeStatus": "approved",
+        "revisionRound": 1
+      }
+    },
+    {
+      "sourceMessageId": "5e1a0c00-0000-4002-8000-000000000010",
+      "nodeSourceId": "5e1a0c00-0000-4001-8000-000000000001",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "Merged from \"Can billing wait until after the beta?\" (branched from message 5e1a0c00-0000-4002-8000-000000000002): Billing can wait. Run the beta free for eight weeks with a stated end date, ship per-team usage tracking this week so pricing can use real numbers, and have billing working before the first paid plan starts.",
+      "createdAt": "2026-12-20T10:01:06.000Z",
+      "metadata": {
+        "eventType": "merge_event",
+        "sourceNodeId": "5e1a0c00-0000-4001-8000-000000000002",
+        "sourceBranchTitle": "Can billing wait until after the beta?",
+        "sourceBranchOriginMessageId": "5e1a0c00-0000-4002-8000-000000000002",
+        "conclusion": "Billing can wait. Run the beta free for eight weeks with a stated end date, ship per-team usage tracking this week so pricing can use real numbers, and have billing working before the first paid plan starts.",
+        "mergedAt": "2026-12-20T10:01:06.000Z"
+      }
+    },
+    {
+      "sourceMessageId": "5e1a0c00-0000-4002-8000-000000000014",
+      "nodeSourceId": "5e1a0c00-0000-4001-8000-000000000003",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "how much support twelve new teams will need",
+      "createdAt": "2026-12-20T10:02:00.000Z",
+      "metadata": {
+        "eventType": "branch_event",
+        "sourceNodeId": "5e1a0c00-0000-4001-8000-000000000001",
+        "sourceMessageId": "5e1a0c00-0000-4002-8000-000000000002",
+        "sourceAnnotationId": "5e1a0c00-0000-4003-8000-000000000002",
+        "sourceContext": "how much support twelve new teams will need",
+        "branchNodeId": "5e1a0c00-0000-4001-8000-000000000003"
+      }
+    },
+    {
+      "sourceMessageId": "5e1a0c00-0000-4002-8000-000000000015",
+      "nodeSourceId": "5e1a0c00-0000-4001-8000-000000000003",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "Who answers questions during the beta, and how fast do we need to be?",
+      "createdAt": "2026-12-20T10:02:01.000Z"
+    },
+    {
+      "sourceMessageId": "5e1a0c00-0000-4002-8000-000000000016",
+      "nodeSourceId": "5e1a0c00-0000-4001-8000-000000000003",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "assistant",
+      "content": "With twelve teams, most questions arrive in the first two weeks. A shared channel answered within one working day is usually enough. The real risk is setup questions piling up on launch day, so a short getting-started guide saves the most time.",
+      "createdAt": "2026-12-20T10:02:02.000Z"
+    },
+    {
+      "sourceMessageId": "5e1a0c00-0000-4002-8000-000000000017",
+      "nodeSourceId": "5e1a0c00-0000-4001-8000-000000000003",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "Should we stagger the invites to spread that out?",
+      "createdAt": "2026-12-20T10:02:03.000Z"
+    },
+    {
+      "sourceMessageId": "5e1a0c00-0000-4002-8000-000000000018",
+      "nodeSourceId": "5e1a0c00-0000-4001-8000-000000000003",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "assistant",
+      "content": "Two waves of six teams, a week apart, halve the launch-day load and let you improve the guide between waves. It also depends on which teams go first.",
+      "createdAt": "2026-12-20T10:02:04.000Z"
+    },
+    {
+      "sourceMessageId": "5e1a0c00-0000-4002-8000-00000000001e",
+      "nodeSourceId": "5e1a0c00-0000-4001-8000-000000000004",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "which teams to let in first",
+      "createdAt": "2026-12-20T10:03:00.000Z",
+      "metadata": {
+        "eventType": "branch_event",
+        "sourceNodeId": "5e1a0c00-0000-4001-8000-000000000001",
+        "sourceMessageId": "5e1a0c00-0000-4002-8000-000000000002",
+        "sourceAnnotationId": "5e1a0c00-0000-4003-8000-000000000003",
+        "sourceContext": "which teams to let in first",
+        "branchNodeId": "5e1a0c00-0000-4001-8000-000000000004"
+      }
+    },
+    {
+      "sourceMessageId": "5e1a0c00-0000-4002-8000-00000000001f",
+      "nodeSourceId": "5e1a0c00-0000-4001-8000-000000000004",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "Who should be in the first wave?",
+      "createdAt": "2026-12-20T10:03:01.000Z"
+    },
+    {
+      "sourceMessageId": "5e1a0c00-0000-4002-8000-000000000020",
+      "nodeSourceId": "5e1a0c00-0000-4001-8000-000000000004",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "assistant",
+      "content": "Teams that already use a similar tool and have one named person willing to give feedback every week. They hit real problems sooner and report them clearly. Teams that need more onboarding fit the second wave, once the guide has improved.",
+      "createdAt": "2026-12-20T10:03:02.000Z"
+    },
+    {
+      "sourceMessageId": "5e1a0c00-0000-4002-8000-000000000028",
+      "nodeSourceId": "5e1a0c00-0000-4001-8000-000000000001",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "Billing is settled. What is left before we pick a date?",
+      "createdAt": "2026-12-20T10:04:00.000Z"
+    },
+    {
+      "sourceMessageId": "5e1a0c00-0000-4002-8000-000000000029",
+      "nodeSourceId": "5e1a0c00-0000-4001-8000-000000000001",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "assistant",
+      "content": "Two things: the support plan and the first wave of teams. Both are being explored in their own branches. Once they are settled, the launch date follows from the support plan.",
+      "createdAt": "2026-12-20T10:04:01.000Z"
+    }
+  ],
+  "annotations": [
+    {
+      "sourceAnnotationId": "5e1a0c00-0000-4003-8000-000000000001",
+      "messageSourceId": "5e1a0c00-0000-4002-8000-000000000002",
+      "leadsToNodeSourceId": "5e1a0c00-0000-4001-8000-000000000002",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "kind": "branch",
+      "quote": "if beta teams are not charged during the beta",
+      "startOffset": 26,
+      "endOffset": 71,
+      "selectorJson": {
+        "selector": [
+          {
+            "quote": "if beta teams are not charged during the beta",
+            "start": 26,
+            "end": 71
+          }
+        ]
+      }
+    },
+    {
+      "sourceAnnotationId": "5e1a0c00-0000-4003-8000-000000000002",
+      "messageSourceId": "5e1a0c00-0000-4002-8000-000000000002",
+      "leadsToNodeSourceId": "5e1a0c00-0000-4001-8000-000000000003",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "kind": "branch",
+      "quote": "how much support twelve new teams will need",
+      "startOffset": 133,
+      "endOffset": 176,
+      "selectorJson": {
+        "selector": [
+          {
+            "quote": "how much support twelve new teams will need",
+            "start": 133,
+            "end": 176
+          }
+        ]
+      }
+    },
+    {
+      "sourceAnnotationId": "5e1a0c00-0000-4003-8000-000000000003",
+      "messageSourceId": "5e1a0c00-0000-4002-8000-000000000002",
+      "leadsToNodeSourceId": "5e1a0c00-0000-4001-8000-000000000004",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "kind": "branch",
+      "quote": "which teams to let in first",
+      "startOffset": 182,
+      "endOffset": 209,
+      "selectorJson": {
+        "selector": [
+          {
+            "quote": "which teams to let in first",
+            "start": 182,
+            "end": 209
+          }
+        ]
+      }
+    }
+  ]
+}

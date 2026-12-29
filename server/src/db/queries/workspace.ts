@@ -1,3 +1,4 @@
+import type { PoolClient } from 'pg'
 import type {
   CreateWorkspaceInput,
   DeleteWorkspaceResult,
@@ -307,12 +308,13 @@ export const deleteWorkspace = async (id: string): Promise<DeleteWorkspaceResult
   }
 }
 
+/** Pass `client` to delete as part of the caller's transaction. */
 export const deleteWorkspaceForAuthor = async (
   id: string,
   authorUserId: string,
+  client?: PoolClient,
 ): Promise<DeleteWorkspaceResult | null> => {
-  const result = await query<DeleteWorkspaceRow>(
-    `
+  const sql = `
     WITH target_workspace AS (
       SELECT id
       FROM workspaces
@@ -340,9 +342,11 @@ export const deleteWorkspaceForAuthor = async (
       (SELECT COUNT(*)::int FROM target_nodes) AS deleted_node_count,
       (SELECT COUNT(*)::int FROM target_messages) AS deleted_message_count
     FROM deleted_workspace dw
-    `,
-    [id, authorUserId],
-  )
+    `
+  const params = [id, authorUserId]
+  const result = client
+    ? await client.query<DeleteWorkspaceRow>(sql, params)
+    : await query<DeleteWorkspaceRow>(sql, params)
 
   if (result.rows.length === 0) {
     return null
