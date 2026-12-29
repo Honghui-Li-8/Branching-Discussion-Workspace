@@ -1,4 +1,5 @@
 import type { HighlightStyle } from '@recogito/react-text-annotator'
+import type { TreeStatus } from '../../types/tree'
 import type { AssistantAnnotationKind } from './assistantAnnotationLogic'
 
 /**
@@ -10,6 +11,8 @@ import type { AssistantAnnotationKind } from './assistantAnnotationLogic'
 export const HIGHLIGHT_TOKENS = {
   /** A branch's source text, and a suggestion that became a branch. */
   branch: '--color-warning-default',
+  /** The same, once that branch is merged: the merged status's own hue. */
+  mergedBranch: '--color-merged-default',
   /** A saved suggestion. */
   suggestion: '--color-warning-wash',
   /** Where this branch came from, in its parent's reply (display only). */
@@ -17,6 +20,18 @@ export const HIGHLIGHT_TOKENS = {
 } as const
 
 type HighlightToken = (typeof HIGHLIGHT_TOKENS)[keyof typeof HIGHLIGHT_TOKENS]
+
+/**
+ * The one place a branch's status picks its highlight colour. A status not
+ * listed reads as an open branch.
+ */
+const BRANCH_STATUS_TOKENS: Partial<Record<TreeStatus, HighlightToken>> = {
+  Merged: HIGHLIGHT_TOKENS.mergedBranch,
+}
+
+export const branchHighlightToken = (status: TreeStatus | undefined): HighlightToken =>
+  (status && BRANCH_STATUS_TOKENS[status]) ?? HIGHLIGHT_TOKENS.branch
+
 type HighlightColor = NonNullable<HighlightStyle['fill']>
 
 /** Reads one CSS custom property, resolved, from an element's computed style. */
@@ -26,8 +41,9 @@ export const readCssToken =
     getComputedStyle(element).getPropertyValue(name).trim()
 
 /**
- * The style for each annotation kind. Tokens are read once, on first use; one
- * that does not resolve leaves the library's default colour.
+ * The style for each annotation kind; a branch's also follows its status.
+ * Tokens are read once, on first use; one that does not resolve leaves the
+ * library's default colour.
  *
  * Without colour the kinds still differ by their underline: a branch is
  * underlined solid, a branch origin dashed, a suggestion not at all.
@@ -42,7 +58,7 @@ export const createAnnotationHighlightStyle = (readToken: (name: string) => stri
     return resolved.get(token)
   }
 
-  return (kind: AssistantAnnotationKind): HighlightStyle => {
+  return (kind: AssistantAnnotationKind, branchStatus?: TreeStatus): HighlightStyle => {
     if (kind === 'suggestion') {
       return { fill: color(HIGHLIGHT_TOKENS.suggestion), fillOpacity: 0.25 }
     }
@@ -59,7 +75,7 @@ export const createAnnotationHighlightStyle = (readToken: (name: string) => stri
       }
     }
 
-    const branch = color(HIGHLIGHT_TOKENS.branch)
+    const branch = color(branchHighlightToken(branchStatus))
     return {
       fill: branch,
       fillOpacity: 0.3,

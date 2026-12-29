@@ -1,4 +1,4 @@
-import { useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react'
+import { useCallback, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react'
 import { NodeConversationPanel } from './NodeConversationPanel'
 import { NoActiveWorkspace } from './NoActiveWorkspace'
 import { useAppDispatch, useAppSelector } from '../store/hooks'
@@ -17,6 +17,7 @@ import { TreeZoomControls } from './discussion-tree/components/TreeZoomControls'
 import { TreeStatusKey } from './discussion-tree/components/TreeStatusKey'
 import { fitTarget, zoomInFrom, zoomOutFrom } from './tree/treeZoom'
 import { BranchRequestContext, type BranchRequestSignals } from './discussion-tree/branchRequestContext'
+import { BranchStatusContext, type BranchStatusLookup } from './discussion-tree/branchStatusContext'
 import { Button } from './ui/button'
 import { ICONS, NAV_CHEVRON_ICONS } from '../lib/icons'
 import { zIndex } from '../theme/zIndex'
@@ -115,6 +116,11 @@ const WorkspaceTreeCanvas = ({ activeWorkspace }: WorkspaceTreeCanvasProps) => {
       mergeArrival,
       announceInTree,
     ],
+  )
+
+  const branchStatusOf = useCallback<BranchStatusLookup>(
+    (nodeId) => (tree ? findNodeById(tree, nodeId)?.status : undefined),
+    [tree],
   )
 
   // At narrow, an open id the loaded tree does not have (A12a spec §9). A branch
@@ -344,22 +350,24 @@ const WorkspaceTreeCanvas = ({ activeWorkspace }: WorkspaceTreeCanvasProps) => {
             {conversationNode ? (
               // The panel is the only consumer: its follow-up menu starts and fails branch requests,
               // a node change made inside it asks that the next panel take focus, and an approved
-              // merge resumes into the parent (A11b).
+              // merge resumes into the parent (A11b). Its highlights read their branch's status.
               <BranchRequestContext.Provider value={branchRequestSignals}>
-                <NodeConversationPanel
-                  key={`${conversationNode.id}:${ui.conversationTarget?.branchFollowupBootstrap?.turnId ?? 'base'}`}
-                  node={conversationNode}
-                  branchFollowupBootstrap={ui.conversationTarget?.branchFollowupBootstrap ?? null}
-                  onOpenBranchConversation={ui.openConversationWithBranchFollowup}
-                  width={ui.panelWidth}
-                  minWidth={ui.panelWidthMin}
-                  maxWidth={ui.panelWidthMax}
-                  isFullscreen={ui.isPanelFullscreenLike}
-                  onClose={ui.closeConversation}
-                  onWidthChange={ui.handlePanelResize}
-                  onToggleFullScreen={ui.togglePanelFullScreen}
-                  parentNode={parentNode ? { id: parentNode.id, title: parentNode.title } : null}
-                />
+                <BranchStatusContext.Provider value={branchStatusOf}>
+                  <NodeConversationPanel
+                    key={`${conversationNode.id}:${ui.conversationTarget?.branchFollowupBootstrap?.turnId ?? 'base'}`}
+                    node={conversationNode}
+                    branchFollowupBootstrap={ui.conversationTarget?.branchFollowupBootstrap ?? null}
+                    onOpenBranchConversation={ui.openConversationWithBranchFollowup}
+                    width={ui.panelWidth}
+                    minWidth={ui.panelWidthMin}
+                    maxWidth={ui.panelWidthMax}
+                    isFullscreen={ui.isPanelFullscreenLike}
+                    onClose={ui.closeConversation}
+                    onWidthChange={ui.handlePanelResize}
+                    onToggleFullScreen={ui.togglePanelFullScreen}
+                    parentNode={parentNode ? { id: parentNode.id, title: parentNode.title } : null}
+                  />
+                </BranchStatusContext.Provider>
               </BranchRequestContext.Provider>
             ) : (
               <ConversationUnavailable backRef={unavailableBackRef} />

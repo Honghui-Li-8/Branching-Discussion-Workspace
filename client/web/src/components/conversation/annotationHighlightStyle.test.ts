@@ -7,10 +7,11 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { createAnnotationHighlightStyle, HIGHLIGHT_TOKENS } from './annotationHighlightStyle'
+import { branchHighlightToken, createAnnotationHighlightStyle, HIGHLIGHT_TOKENS } from './annotationHighlightStyle'
 
 const TOKEN_VALUES: Record<string, string> = {
   '--color-warning-default': '#f59e0b',
+  '--color-merged-default': '#a855f7',
   '--color-warning-wash': '#fde68a',
   '--color-accent-default': '#008ca8',
 }
@@ -30,6 +31,30 @@ describe('annotation highlight style (A11e, F7)', () => {
     expect(styleFor('branch-origin')).toMatchObject({ fill: '#008ca8', underlineColor: '#008ca8' })
   })
 
+  it('a merged branch takes the merged colour; every other status, and none, reads as open', () => {
+    expect(branchHighlightToken('Merged')).toBe('--color-merged-default')
+    for (const status of ['Open', 'Exploring', 'Needs Approval', 'Approved', 'Deferred', 'Closed', undefined] as const) {
+      expect(branchHighlightToken(status)).toBe('--color-warning-default')
+    }
+
+    const { styleFor } = fakeReader()
+    for (const kind of ['branch', 'suggestion-branch'] as const) {
+      expect(styleFor(kind, 'Merged')).toMatchObject({ fill: '#a855f7', underlineColor: '#a855f7' })
+      // Only the colour follows the status.
+      expect({ ...styleFor(kind, 'Merged'), fill: '', underlineColor: '' }).toEqual({
+        ...styleFor(kind, 'Open'),
+        fill: '',
+        underlineColor: '',
+      })
+    }
+  })
+
+  it('a suggestion and a branch origin do not follow a status', () => {
+    const { styleFor } = fakeReader()
+    expect(styleFor('suggestion', 'Merged')).toEqual(styleFor('suggestion'))
+    expect(styleFor('branch-origin', 'Merged')).toEqual(styleFor('branch-origin'))
+  })
+
   it('the kinds differ without colour: a branch is underlined solid, an origin dashed, a suggestion not at all', () => {
     const { styleFor } = fakeReader()
 
@@ -42,6 +67,7 @@ describe('annotation highlight style (A11e, F7)', () => {
     const { read, styleFor } = fakeReader()
     for (let i = 0; i < 5; i += 1) {
       styleFor('branch')
+      styleFor('branch', 'Merged')
       styleFor('suggestion')
       styleFor('branch-origin')
     }

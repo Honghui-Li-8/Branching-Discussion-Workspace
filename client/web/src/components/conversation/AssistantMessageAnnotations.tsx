@@ -59,6 +59,7 @@ import { trackSelectionInput } from './selectionInputSource'
 import { useConfirmBranchSources } from './useConfirmBranchSources'
 import { findAnnotationIdFromClick } from './assistantAnnotationHitTest'
 import { useBranchRequest } from '../discussion-tree/branchRequestContext'
+import { useBranchStatus } from '../discussion-tree/branchStatusContext'
 
 /** Lets a control outside the annotation layer select the whole reply. */
 export type WholeReplySelectionHandle = {
@@ -1264,6 +1265,16 @@ export const AssistantMessageAnnotationWrapper = ({
     () => new Map((messageAnnotationsQuery.data ?? []).map((annotation) => [annotation.id, annotation.kind] as const)),
     [messageAnnotationsQuery.data],
   )
+  // The status of the branch behind a highlight: unknown until its row and node have loaded.
+  const branchStatusOf = useBranchStatus()
+  const branchNodeIdById = useMemo(
+    () => new Map((messageAnnotationsQuery.data ?? []).map(({ id, leadsToNodeId }) => [id, leadsToNodeId] as const)),
+    [messageAnnotationsQuery.data],
+  )
+  const highlightStyleOf = (annotation: TextAnnotation) => {
+    const branchNodeId = branchNodeIdById.get(annotation.id)
+    return highlightStyleFor(getAnnotationKind(annotation), branchNodeId ? branchStatusOf(branchNodeId) : undefined)
+  }
   const savedSuggestions = useMemo(
     () =>
       (messageAnnotationsQuery.data ?? [])
@@ -1299,7 +1310,7 @@ export const AssistantMessageAnnotationWrapper = ({
               return UserSelectAction.EDIT
           }
         }}
-        style={(annotation) => highlightStyleFor(getAnnotationKind(annotation))}
+        style={highlightStyleOf}
       >
         {children}
         <AssistantAnnotationLoadAnimator

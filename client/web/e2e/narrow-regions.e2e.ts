@@ -972,6 +972,37 @@ test.describe('the follow-up menu is above a later reply\'s highlight (A11e, F1)
   })
 })
 
+/** P6: a highlight takes its branch's status from the tree: amber while open, the merged purple once merged. */
+test('a highlight is coloured by its branch\'s status in the tree (P6)', async ({ page }) => {
+  const backend = createBranchingBackend()
+  const quotes = { 'n-closed': 'Start from the value', 'n-merged': 'in its first month' }
+  const reply = 'Start from the value a team gets in its first month.'
+  const annotations = Object.entries(quotes).map(([nodeId, quote]) => {
+    const start = reply.indexOf(quote)
+    const at = new Date(Date.UTC(2026, 0, 2)).toISOString()
+    return {
+      id: `e2e-${nodeId}`,
+      messageId: BRANCHED_REPLY_ID,
+      leadsToNodeId: nodeId,
+      kind: 'branch',
+      quote,
+      startOffset: start,
+      endOffset: start + quote.length,
+      selectorJson: { selector: [{ quote, start, end: start + quote.length }] },
+      createdByUserId: 'e2e-user',
+      createdAt: at,
+      updatedAt: at,
+      deletedAt: null,
+    }
+  })
+  const fixtures: TrpcFixtures = { ...backend.fixtures, messageAnnotationsByMessage: () => annotations }
+  const { panel } = await openRootForBranching(page, DESKTOP, { ...backend, fixtures })
+
+  const underline = (nodeId: string) => panel.locator(`.r6o-annotation[data-annotation="e2e-${nodeId}"]`).first()
+  await expect(underline('n-closed')).toHaveCSS('border-bottom-color', 'rgb(245, 158, 11)')
+  await expect(underline('n-merged')).toHaveCSS('border-bottom-color', 'rgb(168, 85, 247)')
+})
+
 /**
  * A13 stage 2, 7a (A12a R2-29): between Branch and the new branch's panel, the
  * child is open but not yet in the tree, so no panel renders and the parent's
