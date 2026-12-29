@@ -23,7 +23,7 @@ import { trpc } from '../../trpc'
 import { AssistantSelectionMenu } from './AssistantSelectionMenu'
 import { BranchOriginPopup } from './BranchOriginPopup'
 import { describeBranchFailure, describeHighlightActionFailure } from './branchFailureReason'
-import { createAnnotationHighlightStyle, readCssToken } from './annotationHighlightStyle'
+import { BLOCK_LINE_STYLE, createAnnotationHighlightStyle, readCssToken } from './annotationHighlightStyle'
 import {
   attemptAfterFailure,
   clearFollowupDraft,
@@ -54,6 +54,9 @@ import {
   type AssistantAnnotationKind,
 } from './assistantAnnotationLogic'
 import { useAssistantAnnotationSession } from './assistantAnnotationSession'
+import { buildRangeFromOffsets } from './annotationRange'
+import { BlockHighlights } from './BlockHighlights'
+import { isBlockHighlight } from './blockHighlight'
 import { useAnnotationHydration } from './assistantAnnotationHydration'
 import { trackSelectionInput } from './selectionInputSource'
 import { useConfirmBranchSources } from './useConfirmBranchSources'
@@ -219,6 +222,13 @@ const getAnnotationKind = (
   })
 }
 
+/** Whether an annotation is drawn as one block (`BlockHighlights`) rather than line by line. */
+const isBlock = (annotation: TextAnnotation): boolean =>
+  isBlockHighlight(
+    getAnnotationKind(annotation),
+    annotation.target.selector.map(({ quote }) => quote),
+  )
+
 const setAnnotationKind = (
   annotator: RecogitoTextAnnotator<TextAnnotation, W3CTextAnnotation>,
   annotation: TextAnnotation,
@@ -235,54 +245,6 @@ const setAnnotationKind = (
 
 const isWordCharacter = (value: string): boolean =>
   /[\p{L}\p{N}_]/u.test(value)
-
-const buildRangeFromOffsets = (
-  offsetReference: HTMLElement,
-  start: number,
-  end: number,
-): Range | null => {
-  const doc = offsetReference.ownerDocument
-  if (!doc) {
-    return null
-  }
-
-  const walker = doc.createTreeWalker(offsetReference, NodeFilter.SHOW_TEXT)
-
-  let currentOffset = 0
-  let startNode: Node | null = null
-  let endNode: Node | null = null
-  let startNodeOffset = 0
-  let endNodeOffset = 0
-
-  let textNode = walker.nextNode()
-  while (textNode) {
-    const text = textNode.textContent ?? ''
-    const nextOffset = currentOffset + text.length
-
-    if (!startNode && start <= nextOffset) {
-      startNode = textNode
-      startNodeOffset = Math.max(0, start - currentOffset)
-    }
-
-    if (!endNode && end <= nextOffset) {
-      endNode = textNode
-      endNodeOffset = Math.max(0, end - currentOffset)
-      break
-    }
-
-    currentOffset = nextOffset
-    textNode = walker.nextNode()
-  }
-
-  if (!startNode || !endNode) {
-    return null
-  }
-
-  const nextRange = doc.createRange()
-  nextRange.setStart(startNode, startNodeOffset)
-  nextRange.setEnd(endNode, endNodeOffset)
-  return nextRange
-}
 
 const snapSelectorToWholeWord = (
   selector: TextAnnotation['target']['selector'][number],
@@ -1310,9 +1272,10 @@ export const AssistantMessageAnnotationWrapper = ({
               return UserSelectAction.EDIT
           }
         }}
-        style={highlightStyleOf}
+        style={(annotation) => (isBlock(annotation) ? BLOCK_LINE_STYLE : highlightStyleOf(annotation))}
       >
         {children}
+        <BlockHighlights isBlock={isBlock} styleOf={highlightStyleOf} />
         <AssistantAnnotationLoadAnimator
           shouldAnimateOnLoad={initialAnnotations.length > 0}
         />

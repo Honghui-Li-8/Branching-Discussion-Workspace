@@ -1388,6 +1388,35 @@ test.describe('Save as suggestion and Remove highlight (A11e, R-07)', () => {
     expect(painted.suggestionUnderline).toBe('0px')
   })
 
+  // P4: a branch from the whole reply is one block; its lines are unpainted, but still take the click.
+  test('a whole-reply branch is drawn as one block, a phrase is not', async ({ page }) => {
+    seed([
+      { id: BRANCH_ID, kind: 'branch', quote: 'Bold lead. Two items:\n\nFirst item\nSecond item', start: 0 },
+      { id: SUGGESTION_ID, kind: 'branch', quote: 'Two items', start: 11 },
+    ])
+    await open(page)
+    const blocks = wholeReplySection(page).locator('[data-block-highlight]')
+    await expect(blocks).toHaveCount(1)
+    await expect(blocks).toHaveAttribute('data-block-highlight', BRANCH_ID)
+
+    const block = (await blocks.boundingBox())!
+    for (const text of ['Bold lead.', 'Second item']) {
+      const line = (await wholeReplySection(page).getByText(text, { exact: true }).boundingBox())!
+      expect(line.y).toBeGreaterThanOrEqual(block.y)
+      expect(line.y + line.height).toBeLessThanOrEqual(block.y + block.height)
+    }
+
+    const styleOf = (id: string) =>
+      highlightOf(page, id).evaluate((span) => {
+        const { backgroundColor, borderBottomWidth } = getComputedStyle(span)
+        return { backgroundColor, borderBottomWidth }
+      })
+    expect(await styleOf(BRANCH_ID)).toEqual({ backgroundColor: 'rgba(0, 128, 255, 0)', borderBottomWidth: '0px' })
+    expect((await styleOf(SUGGESTION_ID)).borderBottomWidth).toBe('1px')
+
+    await openMenuOnHighlight(page, BRANCH_ID)
+  })
+
   test.describe('by touch', () => {
     test.use({
       hasTouch: true,

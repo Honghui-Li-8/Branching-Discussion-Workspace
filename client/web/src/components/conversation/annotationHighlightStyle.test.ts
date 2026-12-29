@@ -104,7 +104,7 @@ describe('annotation highlight style (A11e, F7)', () => {
   it('no hex colour is left in the annotation layer or the follow-up menu', () => {
     const stripComments = (source: string) =>
       source.replace(/\{\/\*[\s\S]*?\*\/\}/g, '').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
-    for (const file of ['AssistantMessageAnnotations.tsx', 'AssistantSelectionMenu.tsx', 'BranchOriginPopup.tsx', 'annotationHighlightStyle.ts']) {
+    for (const file of ['AssistantMessageAnnotations.tsx', 'AssistantSelectionMenu.tsx', 'BranchOriginPopup.tsx', 'BlockHighlights.tsx', 'annotationHighlightStyle.ts']) {
       const code = stripComments(readFileSync(join(__dirname, file), 'utf8'))
       expect({ file, hex: code.match(/#[0-9a-f]{3,8}\b/gi) ?? [] }).toEqual({ file, hex: [] })
     }

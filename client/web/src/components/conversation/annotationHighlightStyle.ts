@@ -31,6 +31,15 @@ export const BRANCH_LOOK = {
   underlineOffset: 2,
 } as const satisfies HighlightStyle
 
+/**
+ * A large selection is drawn as one block with a bar at its left (P4), fainter
+ * than a phrase because it covers far more. The bar takes the underline's style.
+ */
+export const BLOCK_LOOK = { fillOpacity: 0.06, barWidth: 2 } as const
+
+/** The lines under a block: invisible, but still there to be clicked. */
+export const BLOCK_LINE_STYLE: HighlightStyle = { fillOpacity: 0 }
+
 type HighlightToken = (typeof HIGHLIGHT_TOKENS)[keyof typeof HIGHLIGHT_TOKENS]
 
 /**
