@@ -19,6 +19,18 @@ export const HIGHLIGHT_TOKENS = {
   origin: '--color-accent-default',
 } as const
 
+/**
+ * How a branch's highlight looks, whatever its colour: a soft tint and a thin
+ * underline, so the text reads first. The one place to change it. The
+ * stylesheet's `::before` paints the fill a second time, at 0.7.
+ */
+export const BRANCH_LOOK = {
+  fillOpacity: 0.1,
+  underlineStyle: 'solid',
+  underlineThickness: 1,
+  underlineOffset: 2,
+} as const satisfies HighlightStyle
+
 type HighlightToken = (typeof HIGHLIGHT_TOKENS)[keyof typeof HIGHLIGHT_TOKENS]
 
 /**
@@ -77,12 +89,9 @@ export const createAnnotationHighlightStyle = (readToken: (name: string) => stri
 
     const branch = color(branchHighlightToken(branchStatus))
     return {
+      ...BRANCH_LOOK,
       fill: branch,
-      fillOpacity: 0.3,
-      underlineStyle: 'solid',
       underlineColor: branch,
-      underlineThickness: 2,
-      underlineOffset: 2,
     }
   }
 }

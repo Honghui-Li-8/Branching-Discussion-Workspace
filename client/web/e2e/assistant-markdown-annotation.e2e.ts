@@ -1382,9 +1382,9 @@ test.describe('Save as suggestion and Remove highlight (A11e, R-07)', () => {
       { suggestionId: SUGGESTION_ID, branchId: BRANCH_ID },
     )
 
-    expect(painted.branchFill).toBe(`rgba(${painted.branchToken}, 0.3)`)
+    expect(painted.branchFill).toBe(`rgba(${painted.branchToken}, 0.1)`)
     expect(painted.suggestionFill).toBe(`rgba(${painted.washToken}, 0.25)`)
-    expect(painted.branchUnderline).toBe('solid 2px')
+    expect(painted.branchUnderline).toBe('solid 1px')
     expect(painted.suggestionUnderline).toBe('0px')
   })
 

@@ -7,7 +7,8 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { branchHighlightToken, createAnnotationHighlightStyle, HIGHLIGHT_TOKENS } from './annotationHighlightStyle'
+import { BARS, composite, contrastRatio, parseTheme, resolveColour } from '../../testing/contrast'
+import { BRANCH_LOOK, branchHighlightToken, createAnnotationHighlightStyle, HIGHLIGHT_TOKENS } from './annotationHighlightStyle'
 
 const TOKEN_VALUES: Record<string, string> = {
   '--color-warning-default': '#f59e0b',
@@ -85,6 +86,18 @@ describe('annotation highlight style (A11e, F7)', () => {
     const css = readFileSync(join(__dirname, '../../index.css'), 'utf8')
     for (const token of Object.values(HIGHLIGHT_TOKENS)) {
       expect(css).toMatch(new RegExp(`^\\s*${token}:\\s*\\S`, 'm'))
+    }
+  })
+
+  it.each(['branch', 'mergedBranch'] as const)('body text on the %s tint clears WCAG AA', (name) => {
+    const css = readFileSync(join(__dirname, '../../index.css'), 'utf8')
+    const theme = parseTheme(css, '')
+    const hue = resolveColour(theme, HIGHLIGHT_TOKENS[name].replace('--color-', ''))
+    // The fill, then the stylesheet's ::before copy of it at 0.7.
+    const once = composite(hue, BRANCH_LOOK.fillOpacity, resolveColour(theme, 'bg-default'))
+    const tint = composite(hue, BRANCH_LOOK.fillOpacity * 0.7, once)
+    for (const text of ['text-default', 'text-secondary']) {
+      expect(contrastRatio(resolveColour(theme, text), tint)).toBeGreaterThanOrEqual(BARS.text)
     }
   })
 
