@@ -101,6 +101,19 @@ describe('annotation highlight style (A11e, F7)', () => {
     }
   })
 
+  // On the page, and on the inherited history's surface.
+  it.each(
+    (['branch', 'mergedBranch'] as const).flatMap((name) =>
+      (['bg-default', 'bg-subtle'] as const).map((surface) => ({ name, surface })),
+    ),
+  )('a link on the $name tint over $surface clears WCAG AA', ({ name, surface }) => {
+    const theme = parseTheme(readFileSync(join(__dirname, '../../index.css'), 'utf8'), '')
+    const hue = resolveColour(theme, HIGHLIGHT_TOKENS[name].replace('--color-', ''))
+    const once = composite(hue, BRANCH_LOOK.fillOpacity, resolveColour(theme, surface))
+    const tint = composite(hue, BRANCH_LOOK.fillOpacity * 0.7, once)
+    expect(contrastRatio(resolveColour(theme, 'text-link-on-highlight'), tint)).toBeGreaterThanOrEqual(BARS.text)
+  })
+
   it('no hex colour is left in the annotation layer or the follow-up menu', () => {
     const stripComments = (source: string) =>
       source.replace(/\{\/\*[\s\S]*?\*\/\}/g, '').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')

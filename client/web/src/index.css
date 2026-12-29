@@ -121,6 +121,8 @@
      accent-hover (#007e97) is 4.74:1 and already in the palette, so this
      is a repoint rather than a new value. */
   --color-text-link: var(--color-accent-hover);
+  /* The same link on a highlight's tint, which takes text-link below 4.5:1. */
+  --color-text-link-on-highlight: var(--color-accent-active);
 
   --color-border-subtle: var(--color-gray-75);
   --color-border-default: var(--color-gray-100);
@@ -368,6 +370,12 @@
   ::selection {
     background: rgba(37, 99, 235, 0.18);
   }
+}
+
+/* The annotator draws highlights in a layer of their own, so CSS cannot tell
+   which links are under one: every link in a highlighted reply takes the colour. */
+.assistant-annotation-scope:has(.r6o-annotation) .model-markdown a {
+  color: var(--color-text-link-on-highlight);
 }
 
 .assistant-annotation-scope .r6o-span-highlight-layer .r6o-annotation {
