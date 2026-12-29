@@ -188,7 +188,7 @@ const InheritedHistorySection = ({
   // A11d (P2.1, P2.2, R1-3): context, not this branch's own thread. It reads as
   // secondary through its surface and spacing; its text keeps full contrast (no
   // opacity). A11b's S19 pins the markup: an unnamed section with no heading and
-  // no controls of its own. Its toggle follows it (`InheritedHistoryToggle`).
+  // no controls of its own. Its toggle is under the list (`InheritedHistoryToggle`).
   return (
     <section id={id} hidden={!isExpanded} className="rounded-lg bg-bg-subtle p-3">
       {isExpanded ? (
@@ -214,9 +214,8 @@ const InheritedHistorySection = ({
 }
 
 /**
- * Hides or shows the inherited history. It sits where the history ends and the
- * branch's own messages start, and sticks to whichever edge of the list that
- * point has scrolled past, so it is always reachable without scrolling.
+ * Hides or shows the inherited history. A row of its own under the message
+ * list, so it is in reach at the latest messages and never covers any text.
  */
 const InheritedHistoryToggle = ({
   controls,
@@ -229,13 +228,13 @@ const InheritedHistoryToggle = ({
 }) => (
   <button
     type="button"
-    className="sticky -top-2 -bottom-2 z-10 -scroll-mt-10 flex min-h-6 max-w-full shrink-0 items-center gap-2 self-end rounded-full border border-border-default bg-bg-subtle px-3 py-0.5 text-caption font-semibold text-text-muted transition-colors duration-150 hover:bg-bg-muted hover:text-text-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+    className="flex min-h-8 w-full shrink-0 items-center justify-between gap-3 border-t border-border-default bg-bg-subtle px-4 py-1.5 text-left text-caption text-text-muted transition-colors duration-150 hover:bg-bg-muted hover:text-text-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus"
     onClick={onToggle}
     aria-expanded={isExpanded}
     aria-controls={controls}
   >
     <span>Inherited history</span>
-    <span>{isExpanded ? 'Hide' : 'Show'}</span>
+    <span className="font-semibold">{isExpanded ? 'Hide' : 'Show'}</span>
   </button>
 )
 
@@ -307,85 +306,85 @@ export const ConversationMessageList = ({
   const hasInheritedHistory = inheritedMessages.length > 0
 
   return (
-    <div
-      ref={conversationScrollRef}
-      // Scroll padding: what is scrolled or focused into view clears the sticky toggle
-      // (which cancels it for itself, or focusing it would scroll the thread).
-      className={`@container min-h-0 flex-1 overflow-y-auto bg-bg-default px-4 py-3 ${hasInheritedHistory ? 'scroll-pt-10' : ''}`}
-      style={{ minHeight: 0 }}
-    >
-      <div className="flex min-h-full flex-col justify-end gap-2">
-        {isLoading ? (
-          <p className="m-0 self-stretch rounded-md border border-dashed border-border-strong p-3 text-label text-text-muted">
-            Loading messages...
-          </p>
-        ) : errorMessage ? (
-          // A11d (P1.6, C1): the failure says what failed and offers Retry in place.
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 self-stretch rounded-md border border-error-wash bg-error-tint p-3">
-            <p className="m-0 min-w-0 flex-1 text-label text-error-strong [overflow-wrap:anywhere]">
-              Failed to load messages: {errorMessage}
+    <>
+      <div
+        ref={conversationScrollRef}
+        className="@container min-h-0 flex-1 overflow-y-auto bg-bg-default px-4 py-3"
+        style={{ minHeight: 0 }}
+      >
+        <div className="flex min-h-full flex-col justify-end gap-2">
+          {isLoading ? (
+            <p className="m-0 self-stretch rounded-md border border-dashed border-border-strong p-3 text-label text-text-muted">
+              Loading messages...
             </p>
-            {onRetryLoad ? (
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                className="focus-visible:ring-focus"
-                onClick={onRetryLoad}
-              >
-                <ICONS.retry className="h-4 w-4" aria-hidden="true" />
-                Retry
-              </Button>
-            ) : null}
-          </div>
-        ) : messages.length || inheritedMessages.length || branchEventMessage ? (
-          <>
-            <InheritedHistorySection
-              id={historyId}
-              nodeId={nodeId}
-              messages={inheritedMessages}
-              isExpanded={history.isExpanded}
-              conversationModel={conversationModel}
-              errorMessage={inheritedErrorMessage}
-              onRetryFailedMessage={onRetryFailedMessage}
-              onDismissFailedMessage={onDismissFailedMessage}
-              onBranchFollowupCreated={onBranchFollowupCreated}
-              onNodeIsMerged={onNodeIsMerged}
-            />
-            {hasInheritedHistory ? (
-              <InheritedHistoryToggle controls={historyId} isExpanded={history.isExpanded} onToggle={history.toggle} />
-            ) : null}
+          ) : errorMessage ? (
+            // A11d (P1.6, C1): the failure says what failed and offers Retry in place.
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 self-stretch rounded-md border border-error-wash bg-error-tint p-3">
+              <p className="m-0 min-w-0 flex-1 text-label text-error-strong [overflow-wrap:anywhere]">
+                Failed to load messages: {errorMessage}
+              </p>
+              {onRetryLoad ? (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  className="focus-visible:ring-focus"
+                  onClick={onRetryLoad}
+                >
+                  <ICONS.retry className="h-4 w-4" aria-hidden="true" />
+                  Retry
+                </Button>
+              ) : null}
+            </div>
+          ) : messages.length || inheritedMessages.length || branchEventMessage ? (
+            <>
+              <InheritedHistorySection
+                id={historyId}
+                nodeId={nodeId}
+                messages={inheritedMessages}
+                isExpanded={history.isExpanded}
+                conversationModel={conversationModel}
+                errorMessage={inheritedErrorMessage}
+                onRetryFailedMessage={onRetryFailedMessage}
+                onDismissFailedMessage={onDismissFailedMessage}
+                onBranchFollowupCreated={onBranchFollowupCreated}
+                onNodeIsMerged={onNodeIsMerged}
+              />
 
-            {branchEventMessage || hasInheritedHistory ? (
-              <BranchPointRow label={branchSummaryLabel} />
-            ) : null}
+              {branchEventMessage || hasInheritedHistory ? (
+                <BranchPointRow label={branchSummaryLabel} />
+              ) : null}
 
-            {messages.map((message) =>
-              renderMessageRow({
-                message,
-                nodeId,
-                isFailed: failedMessageIds.has(message.id),
-                replyFailedNote: replyFailedNote?.messageId === message.id ? replyFailedNote.text : null,
-                conversationModel,
-                onRetryFailedMessage,
-                onDismissFailedMessage,
-                onBranchFollowupCreated,
-                onNodeIsMerged,
-                onMergeActionPending,
-                onMergeActionSettled,
-                mergeArrivalMessageId,
-                isMergeJustApproved,
-              }),
-            )}
-          </>
-        ) : (
-          <div className="flex flex-col items-center justify-center gap-3 py-12 text-center">
-            <span className="text-3xl text-text-disabled" aria-hidden="true">✦</span>
-            <p className="m-0 text-label text-text-muted">What would you like to explore?</p>
-          </div>
-        )}
-        <div ref={bottomAnchorRef} className="h-px w-full shrink-0" aria-hidden="true" />
+              {messages.map((message) =>
+                renderMessageRow({
+                  message,
+                  nodeId,
+                  isFailed: failedMessageIds.has(message.id),
+                  replyFailedNote: replyFailedNote?.messageId === message.id ? replyFailedNote.text : null,
+                  conversationModel,
+                  onRetryFailedMessage,
+                  onDismissFailedMessage,
+                  onBranchFollowupCreated,
+                  onNodeIsMerged,
+                  onMergeActionPending,
+                  onMergeActionSettled,
+                  mergeArrivalMessageId,
+                  isMergeJustApproved,
+                }),
+              )}
+            </>
+          ) : (
+            <div className="flex flex-col items-center justify-center gap-3 py-12 text-center">
+              <span className="text-3xl text-text-disabled" aria-hidden="true">✦</span>
+              <p className="m-0 text-label text-text-muted">What would you like to explore?</p>
+            </div>
+          )}
+          <div ref={bottomAnchorRef} className="h-px w-full shrink-0" aria-hidden="true" />
+        </div>
       </div>
-    </div>
+      {hasInheritedHistory && !isLoading && !errorMessage ? (
+        <InheritedHistoryToggle controls={historyId} isExpanded={history.isExpanded} onToggle={history.toggle} />
+      ) : null}
+    </>
   )
 }

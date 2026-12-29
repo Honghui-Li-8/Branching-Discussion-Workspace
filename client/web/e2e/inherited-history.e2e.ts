@@ -37,7 +37,6 @@ const openBranch = async (page: Page, size: { width: number; height: number }) =
   await openNode(page, size.width, 'Pricing branch')
   const panel = page.getByRole('region', PANEL_LOCATOR)
   const latest = panel.locator('.r6o-annotatable').last()
-  await expect(latest).toBeInViewport()
   return { panel, latest, toggle: panel.getByRole('button', { name: /^Inherited history/ }) }
 }
 
@@ -60,7 +59,11 @@ test.describe('inherited history toggle', () => {
     }) => {
       const { panel, latest, toggle } = await openBranch(page, size)
       const before = await settledBottom(page, latest)
+      await expect(latest).toBeInViewport()
       await expect(toggle).toBeInViewport({ ratio: 1 })
+      // Under the messages, over none of them.
+      const list = (await toggle.locator('xpath=preceding-sibling::*[1]').boundingBox())!
+      expect((await toggle.boundingBox())!.y).toBeGreaterThanOrEqual(list.y + list.height)
 
       // From the keyboard: focusing the toggle must not scroll the thread either.
       await toggle.focus()
@@ -80,4 +83,18 @@ test.describe('inherited history toggle', () => {
       }
     })
   }
+
+  // The chrome outgrows the region, so the panel scrolls as one column, toggle included.
+  test('in one scrolling column, hiding or showing does not move the latest messages, 844 × 300', async ({ page }) => {
+    const { panel, latest, toggle } = await openBranch(page, { width: 844, height: 300 })
+    await expect(panel).toHaveAttribute('data-compact', 'true')
+    await toggle.scrollIntoViewIfNeeded()
+    const before = await settledBottom(page, latest)
+    for (const expanded of ['false', 'true']) {
+      await toggle.click()
+      await expect(toggle).toHaveAttribute('aria-expanded', expanded)
+      expect(Math.abs((await settledBottom(page, latest)) - before)).toBeLessThanOrEqual(1)
+      await expect(toggle).toBeInViewport({ ratio: 1 })
+    }
+  })
 })

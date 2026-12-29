@@ -408,7 +408,7 @@ describe('branch point and inherited history (A11d, P1.3, P2.1)', () => {
     expect(branchPointRows()).toHaveLength(0)
   })
 
-  test('inherited history is an unnamed section, expanded by default, with its toggle right after it', async () => {
+  test('inherited history is an unnamed section, expanded by default, with its toggle under the message list', async () => {
     const { container } = renderMessages({
       messages: [OWN_REPLY_A],
       inheritedMessages: [USER_MESSAGE, INHERITED_REPLY],
@@ -423,11 +423,10 @@ describe('branch point and inherited history (A11d, P1.3, P2.1)', () => {
     expect(screen.queryByRole('region')).toBeNull()
     expect(within(section).queryByRole('heading')).toBeNull()
     expect(within(section).queryByRole('button')).toBeNull()
-    // At the boundary: after the history, before the branch's own thread.
-    expect(section.nextElementSibling).toBe(toggle)
-    expect(toggle.compareDocumentPosition(screen.getByText(OWN_REPLY_A.content))).toBe(
-      Node.DOCUMENT_POSITION_FOLLOWING,
-    )
+    // Outside the list that scrolls, right after it: it covers no message.
+    const list = toggle.previousElementSibling!
+    expect(list.contains(section)).toBe(true)
+    expect(list.contains(screen.getByText(OWN_REPLY_A.content))).toBe(true)
     expect(toggle.textContent).toBe('Inherited historyHide')
     expect(toggle.getAttribute('aria-expanded')).toBe('true')
     expect(within(section).getByText(INHERITED_REPLY.content)).toBeTruthy()
