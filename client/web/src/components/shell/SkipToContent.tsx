@@ -49,7 +49,7 @@ export const SkipToContent = () => {
     <Link
       href="#main"
       onClick={handleClick}
-      className="fixed left-4 top-0 -translate-y-full rounded-md bg-bg-default px-4 py-2 text-label text-text-default no-underline shadow-card transition-transform hover:no-underline focus:translate-y-4 motion-reduce:transition-none"
+      className="fixed left-4 top-0 -translate-y-full rounded-md bg-bg-default px-4 py-2 text-label text-text-default no-underline transition-transform hover:no-underline focus:translate-y-4 focus:shadow-card motion-reduce:transition-none"
       style={{ zIndex: zIndex.skipLink }}
     >
       Skip to content
