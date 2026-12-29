@@ -1417,6 +1417,27 @@ test.describe('Save as suggestion and Remove highlight (A11e, R-07)', () => {
     await openMenuOnHighlight(page, BRANCH_ID)
   })
 
+  // The whole-reply branch marks the reply as branched, which renders it again after its
+  // highlights are drawn: a highlight over two paragraphs must keep both.
+  test('a highlight over two paragraphs keeps both when the reply renders again', async ({ page }) => {
+    seed([
+      { id: BRANCH_ID, kind: 'branch', quote: 'Bold lead. Two items:\n\nFirst item\nSecond item', start: 0 },
+      { id: SUGGESTION_ID, kind: 'branch', quote: 'Two items:\n\nFirst item', start: 11 },
+    ])
+    await open(page)
+    await expect(wholeReplySection(page).getByText('This reply already has a branch.')).toBeAttached()
+    // Lays the highlights out again, from the ranges they hold by now.
+    await page.setViewportSize({ width: 1000, height: 700 })
+    await page.waitForTimeout(300)
+
+    const lines = await wholeReplySection(page)
+      .locator(`.r6o-annotation[data-annotation="${SUGGESTION_ID}"]`)
+      .evaluateAll((spans) => spans.map((span) => span.getBoundingClientRect().top))
+    expect(lines).toHaveLength(2)
+    const lastLine = (await wholeReplySection(page).getByText('First item', { exact: true }).boundingBox())!
+    expect(Math.abs(Math.max(...lines) - lastLine.y)).toBeLessThan(lastLine.height)
+  })
+
   test.describe('by touch', () => {
     test.use({
       hasTouch: true,

@@ -1,7 +1,7 @@
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import rehypeHighlight from 'rehype-highlight'
-import type { ReactNode } from 'react'
+import { memo, type ReactNode } from 'react'
 import { TOP_REPLY_HEADING_LEVEL, markdownHeadingLevels, type HeadingLevel } from './markdownHeadingLevels'
 
 type ModelMarkdownProps = {
@@ -36,7 +36,12 @@ const ModelHeading = ({ level, children }: { level: HeadingLevel; children: Reac
 
 const LINK_CLASS = 'text-text-link underline underline-offset-2'
 
-export const ModelMarkdown = ({ content }: ModelMarkdownProps) => {
+/**
+ * Rendered again only when the content changes. The component overrides below are
+ * new functions each time, so a second render replaces every element, and the
+ * annotator's highlights lose the text they were drawn over.
+ */
+export const ModelMarkdown = memo(({ content }: ModelMarkdownProps) => {
   // A reply's own heading levels, demoted under the panel's title (A11d, P3.1).
   const headingLevels = markdownHeadingLevels(content)
   return (
@@ -167,4 +172,5 @@ export const ModelMarkdown = ({ content }: ModelMarkdownProps) => {
       </ReactMarkdown>
     </div>
   )
-}
+})
+ModelMarkdown.displayName = 'ModelMarkdown'

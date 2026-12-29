@@ -20,8 +20,8 @@ type BlockHighlightsProps = {
  * underline line by line (P4). Decoration only: the annotator still lays its
  * own lines over the text, unpainted, and they take the clicks.
  *
- * Measured from the saved offsets, not the annotator's live ranges, which lose
- * their last paragraph when the reply's Markdown is rendered again.
+ * Measured from the saved offsets, not the annotator's live ranges, which would
+ * lose their last paragraph if the reply's Markdown were rendered again.
  */
 export const BlockHighlights = ({ isBlock, styleOf }: BlockHighlightsProps) => {
   const annotator = useAnnotator<RecogitoTextAnnotator<TextAnnotation, W3CTextAnnotation> | undefined>()
