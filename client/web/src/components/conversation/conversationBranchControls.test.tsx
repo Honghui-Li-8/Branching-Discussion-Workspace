@@ -173,9 +173,7 @@ describe('"Branch from this reply"', () => {
     expect(screen.getByText(INHERITED_REPLY.content)).toBeTruthy()
     expect(branchButtons()).toHaveLength(2)
 
-    const inheritedSection = screen
-      .getByRole('button', { name: /Inherited history/ })
-      .closest('section')
+    const inheritedSection = screen.getByText(INHERITED_REPLY.content).closest('section')
     expect(inheritedSection).not.toBeNull()
     expect(
       within(inheritedSection as HTMLElement).queryByRole('button', { name: BRANCH_FROM_REPLY }),
@@ -410,7 +408,7 @@ describe('branch point and inherited history (A11d, P1.3, P2.1)', () => {
     expect(branchPointRows()).toHaveLength(0)
   })
 
-  test('inherited history is an unnamed section, expanded by default, whose only button is its toggle', async () => {
+  test('inherited history is an unnamed section, expanded by default, with its toggle right after it', async () => {
     const { container } = renderMessages({
       messages: [OWN_REPLY_A],
       inheritedMessages: [USER_MESSAGE, INHERITED_REPLY],
@@ -419,12 +417,17 @@ describe('branch point and inherited history (A11d, P1.3, P2.1)', () => {
     })
 
     const toggle = screen.getByRole('button', { name: /Inherited history/ })
-    const section = toggle.closest('section') as HTMLElement
-    expect(section).not.toBeNull()
+    const section = document.getElementById(toggle.getAttribute('aria-controls')!) as HTMLElement
+    expect(section.tagName).toBe('SECTION')
     // Unnamed: a named section would become a region landmark.
     expect(screen.queryByRole('region')).toBeNull()
     expect(within(section).queryByRole('heading')).toBeNull()
-    expect(within(section).getAllByRole('button')).toEqual([toggle])
+    expect(within(section).queryByRole('button')).toBeNull()
+    // At the boundary: after the history, before the branch's own thread.
+    expect(section.nextElementSibling).toBe(toggle)
+    expect(toggle.compareDocumentPosition(screen.getByText(OWN_REPLY_A.content))).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    )
     expect(toggle.textContent).toBe('Inherited historyHide')
     expect(toggle.getAttribute('aria-expanded')).toBe('true')
     expect(within(section).getByText(INHERITED_REPLY.content)).toBeTruthy()
@@ -434,11 +437,58 @@ describe('branch point and inherited history (A11d, P1.3, P2.1)', () => {
 
     expect(toggle.textContent).toBe('Inherited historyShow')
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
-    expect(within(section).queryByText(INHERITED_REPLY.content)).toBeNull()
+    expect(screen.queryByText(INHERITED_REPLY.content)).toBeNull()
     // Collapsing the context leaves the branch point and the branch's own thread.
     expect(branchPointRows()).toHaveLength(1)
     expect(screen.getByText(OWN_REPLY_A.content)).toBeTruthy()
     expect(await seriousViolations(container)).toEqual([])
+  })
+
+  // jsdom has no layout, so the case states it: the thread's end is 300px further
+  // down the content while the history shows, and moves up as the list scrolls.
+  test.each([
+    { scrollsIn: 'the list', listOverflows: true },
+    { scrollsIn: 'the panel, as one column', listOverflows: false },
+  ])('toggling keeps the latest messages where they were, scrolling $scrollsIn', ({ listOverflows }) => {
+    const conversationScrollRef = createRef<HTMLDivElement>()
+    const bottomAnchorRef = createRef<HTMLDivElement>()
+    renderWithProviders(
+      <div data-conversation-panel="" data-testid="panel">
+        <ConversationMessageList
+          nodeId="node-1"
+          messages={[OWN_REPLY_A]}
+          inheritedMessages={[INHERITED_REPLY]}
+          branchEventMessage={BRANCH_EVENT}
+          branchSummaryLabel={SOURCE_TEXT}
+          conversationModel="gpt-5"
+          isLoading={false}
+          errorMessage={null}
+          inheritedErrorMessage={null}
+          failedMessageIds={new Set()}
+          onRetryFailedMessage={() => {}}
+          onDismissFailedMessage={() => {}}
+          onBranchFollowupCreated={() => {}}
+          conversationScrollRef={conversationScrollRef}
+          bottomAnchorRef={bottomAnchorRef}
+        />
+      </div>,
+    )
+    const list = conversationScrollRef.current!
+    const scroller = listOverflows ? list : screen.getByTestId('panel')
+    Object.defineProperty(list, 'clientHeight', { configurable: true, value: 400 })
+    Object.defineProperty(list, 'scrollHeight', { configurable: true, value: listOverflows ? 1000 : 400 })
+    const endTop = () => (screen.queryByText(INHERITED_REPLY.content) ? 900 : 600) - scroller.scrollTop
+    bottomAnchorRef.current!.getBoundingClientRect = () => new DOMRect(0, endTop(), 1, 1)
+    scroller.scrollTop = 500
+    const toggle = screen.getByRole('button', { name: /Inherited history/ })
+
+    fireEvent.click(toggle)
+    expect(scroller.scrollTop).toBe(200)
+    expect(endTop()).toBe(400)
+
+    fireEvent.click(toggle)
+    expect(scroller.scrollTop).toBe(500)
+    expect(endTop()).toBe(400)
   })
 })
 

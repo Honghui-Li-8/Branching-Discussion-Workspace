@@ -1042,13 +1042,12 @@ describe('merge-loop seam (A11c)', () => {
       const { container, openBranch } = renderLoop(INHERITED_PROPOSAL_BRANCH)
       await openBranch()
 
-      const history = within(panel()).getByRole('button', { name: /Inherited history/ }).closest('section')
-      if (!(history instanceof HTMLElement)) throw new Error('no inherited history section')
+      const toggle = within(panel()).getByRole('button', { name: /Inherited history/ })
+      const history = document.getElementById(toggle.getAttribute('aria-controls')!)
+      if (!history) throw new Error('no inherited history section')
       expect(await within(history).findByText(INHERITED_PENDING_TEXT)).toBeTruthy()
       expect(within(history).getByText('Merged — conclusion approved')).toBeTruthy()
-      expect(within(history).getAllByRole('button').map((button) => button.textContent)).toEqual([
-        'Inherited historyHide',
-      ])
+      expect(within(history).queryByRole('button')).toBeNull()
       expect(within(history).queryByRole('group', { name: 'Merge proposal' })).toBeNull()
       expect(within(panel()).queryByRole('button', { name: APPROVE })).toBeNull()
       expect(await seriousViolations(container)).toHaveLength(0)

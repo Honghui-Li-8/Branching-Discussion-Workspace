@@ -1,4 +1,4 @@
-import { useState, type RefObject } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { STRUCTURAL_MESSAGE_TYPES } from '@branching/shared'
 import type { BranchFollowupBootstrap } from '../discussion-tree/hooks/useDiscussionTreeUiState'
 import type { TreeMessage } from '../../types/tree'
@@ -142,8 +142,10 @@ const BranchPointRow = ({ label }: { label: string | null }) => (
 const LOAD_ERROR_CLASS = 'm-0 rounded-md border border-error-wash bg-error-tint p-3 text-label text-error-strong'
 
 const InheritedHistorySection = ({
+  id,
   nodeId,
   messages,
+  isExpanded,
   conversationModel,
   errorMessage,
   onRetryFailedMessage,
@@ -151,8 +153,11 @@ const InheritedHistorySection = ({
   onBranchFollowupCreated,
   onNodeIsMerged,
 }: {
+  /** What the toggle controls. */
+  id: string
   nodeId: string
   messages: TreeMessage[]
+  isExpanded: boolean
   conversationModel: string
   errorMessage: string | null
   onRetryFailedMessage: (messageId: string) => void
@@ -163,8 +168,6 @@ const InheritedHistorySection = ({
   ) => void
   onNodeIsMerged?: () => void
 }) => {
-  const [isExpanded, setIsExpanded] = useState(true)
-
   if (messages.length === 0) {
     if (errorMessage) {
       return (
@@ -178,24 +181,13 @@ const InheritedHistorySection = ({
   }
 
   // A11d (P2.1, P2.2, R1-3): context, not this branch's own thread. It reads as
-  // secondary through its surface, the toggle's caption style and spacing; its
-  // text keeps full contrast (no opacity). A11b's S19 pins the markup: an
-  // unnamed section, the toggle its only button, whose text is exactly
-  // "Inherited history" then "Hide"/"Show", expanded by default, no heading.
+  // secondary through its surface and spacing; its text keeps full contrast (no
+  // opacity). A11b's S19 pins the markup: an unnamed section with no heading and
+  // no controls of its own. Its toggle follows it (`InheritedHistoryToggle`).
   return (
-    <section className="mb-3 rounded-lg bg-bg-subtle px-3 pt-2 pb-3">
-      <button
-        type="button"
-        className="flex min-h-6 w-full items-center justify-between gap-3 rounded-md px-1 text-left text-caption font-semibold uppercase tracking-wide text-text-muted transition-colors duration-150 hover:bg-bg-muted hover:text-text-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-bg-subtle"
-        onClick={() => setIsExpanded((current) => !current)}
-        aria-expanded={isExpanded}
-      >
-        <span>Inherited history</span>
-        <span>{isExpanded ? 'Hide' : 'Show'}</span>
-      </button>
-
+    <section id={id} hidden={!isExpanded} className="rounded-lg bg-bg-subtle p-3">
       {isExpanded ? (
-        <div className="mt-3 flex flex-col gap-2">
+        <div className="flex flex-col gap-2">
           {errorMessage ? <p className={LOAD_ERROR_CLASS}>Failed to load inherited history: {errorMessage}</p> : null}
 
           {messages.map((message) =>
@@ -214,6 +206,71 @@ const InheritedHistorySection = ({
       ) : null}
     </section>
   )
+}
+
+/**
+ * Hides or shows the inherited history. It sits where the history ends and the
+ * branch's own messages start, and sticks to whichever edge of the list that
+ * point has scrolled past, so it is always reachable without scrolling.
+ */
+const InheritedHistoryToggle = ({
+  controls,
+  isExpanded,
+  onToggle,
+}: {
+  controls: string
+  isExpanded: boolean
+  onToggle: () => void
+}) => (
+  <button
+    type="button"
+    className="sticky -top-2 -bottom-2 z-10 -scroll-mt-10 flex min-h-6 max-w-full shrink-0 items-center gap-2 self-end rounded-full border border-border-default bg-bg-subtle px-3 py-0.5 text-caption font-semibold text-text-muted transition-colors duration-150 hover:bg-bg-muted hover:text-text-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+    onClick={onToggle}
+    aria-expanded={isExpanded}
+    aria-controls={controls}
+  >
+    <span>Inherited history</span>
+    <span>{isExpanded ? 'Hide' : 'Show'}</span>
+  </button>
+)
+
+/**
+ * Scrolls the thread so that its end is back at `top` in the viewport. The
+ * thread scrolls in the list, or in the panel around it when that is one column
+ * (A12a spec §8).
+ */
+const restoreThreadEnd = (list: HTMLElement, threadEnd: HTMLElement, top: number) => {
+  const scroller =
+    list.scrollHeight > list.clientHeight ? list : list.closest<HTMLElement>('[data-conversation-panel]')
+  if (scroller) scroller.scrollTop += threadEnd.getBoundingClientRect().top - top
+}
+
+/**
+ * The inherited history's open state, whose toggle leaves the reader where they
+ * were: the end of the thread stays at the same height on screen, so the
+ * branch's own messages do not move while the history above them comes or goes.
+ */
+const useInheritedHistoryToggle = (
+  listRef: RefObject<HTMLDivElement | null>,
+  threadEndRef: RefObject<HTMLDivElement | null>,
+) => {
+  const [isExpanded, setIsExpanded] = useState(true)
+  const endBeforeToggleRef = useRef<number | null>(null)
+
+  const toggle = () => {
+    endBeforeToggleRef.current = threadEndRef.current?.getBoundingClientRect().top ?? null
+    setIsExpanded((current) => !current)
+  }
+
+  useLayoutEffect(() => {
+    const before = endBeforeToggleRef.current
+    endBeforeToggleRef.current = null
+    if (before !== null && listRef.current && threadEndRef.current) {
+      restoreThreadEnd(listRef.current, threadEndRef.current, before)
+    }
+  }, [isExpanded, listRef, threadEndRef])
+
+  return { isExpanded, toggle }
 }
 
 export const ConversationMessageList = ({
@@ -239,10 +296,16 @@ export const ConversationMessageList = ({
   conversationScrollRef,
   bottomAnchorRef,
 }: ConversationMessageListProps) => {
+  const historyId = useId()
+  const history = useInheritedHistoryToggle(conversationScrollRef, bottomAnchorRef)
+  const hasInheritedHistory = inheritedMessages.length > 0
+
   return (
     <div
       ref={conversationScrollRef}
-      className="@container min-h-0 flex-1 overflow-y-auto bg-bg-default px-4 py-3"
+      // Scroll padding: what is scrolled or focused into view clears the sticky toggle
+      // (which cancels it for itself, or focusing it would scroll the thread).
+      className={`@container min-h-0 flex-1 overflow-y-auto bg-bg-default px-4 py-3 ${hasInheritedHistory ? 'scroll-pt-10' : ''}`}
       style={{ minHeight: 0 }}
     >
       <div className="flex min-h-full flex-col justify-end gap-2">
@@ -272,8 +335,10 @@ export const ConversationMessageList = ({
         ) : messages.length || inheritedMessages.length || branchEventMessage ? (
           <>
             <InheritedHistorySection
+              id={historyId}
               nodeId={nodeId}
               messages={inheritedMessages}
+              isExpanded={history.isExpanded}
               conversationModel={conversationModel}
               errorMessage={inheritedErrorMessage}
               onRetryFailedMessage={onRetryFailedMessage}
@@ -281,8 +346,11 @@ export const ConversationMessageList = ({
               onBranchFollowupCreated={onBranchFollowupCreated}
               onNodeIsMerged={onNodeIsMerged}
             />
+            {hasInheritedHistory ? (
+              <InheritedHistoryToggle controls={historyId} isExpanded={history.isExpanded} onToggle={history.toggle} />
+            ) : null}
 
-            {branchEventMessage || inheritedMessages.length > 0 ? (
+            {branchEventMessage || hasInheritedHistory ? (
               <BranchPointRow label={branchSummaryLabel} />
             ) : null}
 
