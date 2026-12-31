@@ -77,6 +77,7 @@ import {
   toTree,
 } from './support/reflow'
 import { auditAfterEach, auditMoment } from './support/axe'
+import { runOutRetries } from './support/clock'
 
 const FOLLOWUP_PLACEHOLDER = 'Ask a follow-up question to explore this further…'
 const M1_FOLLOWUP = 'What would usage tiers look like?'
@@ -507,20 +508,10 @@ test.describe('responsive sweep — signed-in states', () => {
     const narrow = isNarrow(width)
 
     test(`workspaces failed to load (S2) at ${at}`, async ({ page }) => {
-      // The client retries a failed list three times with back-off (1 s, 2 s, 4 s):
-      // the page's clock runs those timers out instead of the case waiting 7 s.
       await page.clock.install()
       await signIn(page, size, { fixtures: { workspacesList: () => trpcError('Network down.') } }, { idle: false })
       const note = page.getByRole('heading', { level: 1, name: 'Your workspaces didn’t load' })
-      await expect
-        .poll(
-          async () => {
-            await page.clock.runFor(4000)
-            return note.isVisible()
-          },
-          { message: 'the list gave up and named the failure', timeout: 20_000 },
-        )
-        .toBe(true)
+      await runOutRetries(page, note, 'the list gave up and named the failure')
       // At every size the main region names the failure with its retry; below `lg` it
       // is what the narrow shell shows (the list's own note is one tap away, behind ‹ Workspaces).
       await expect(page.getByRole('heading', { level: 1, name: 'Your workspaces didn’t load' })).toBeVisible()

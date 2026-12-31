@@ -106,6 +106,7 @@ import {
   treeLegibilityOffenders,
 } from './support/reflow'
 import { AXE_VERSION, BROWSER_AXE, auditAfterEach, auditPage, resolveAxeScript } from './support/axe'
+import { runOutRetries } from './support/clock'
 
 /**
  * A09: the same populated tree under the login-seeded intro workspace's title,
@@ -1934,6 +1935,7 @@ test.describe('reflow contract (ADR-0004) — conversation (A11d)', () => {
 
   test('target sizes: the reply and inherited controls, Send, the load Retry (24×24)', async ({ page }) => {
     test.setTimeout(90_000)
+    await page.clock.install()
     for (const width of [390, 1440]) {
       const { panel, send } = await openBranchWithTurn(page, width, 'generating')
       await expectTargetSize(panel.getByRole('button', { name: 'Branch from this reply', exact: true }), `Branch from this reply at ${width}px`)
@@ -1942,8 +1944,7 @@ test.describe('reflow contract (ADR-0004) — conversation (A11d)', () => {
       await page.unrouteAll({ behavior: 'ignoreErrors' })
 
       const failed = await openBranchWithTurn(page, width, 'generating', { loadFails: true })
-      // The client retries a failed query (with back-off) before it shows the failure.
-      await expect(panelText(failed.panel, /^Failed to load messages:/)).toBeVisible({ timeout: 20_000 })
+      await runOutRetries(page, panelText(failed.panel, /^Failed to load messages:/), 'the conversation gave up and named the failure')
       await expectTargetSize(failed.panel.getByRole('button', { name: 'Retry', exact: true }), `load Retry at ${width}px`)
       await expectNoShellOverflow(page, `load failed (C1) ${width}px`)
       await evidenceScreenshot(page, width, 'a11d-c1-load-failed')
@@ -1955,10 +1956,9 @@ test.describe('reflow contract (ADR-0004) — conversation (A11d)', () => {
   // size. The combined case above keeps its 390 and 1440 target sizes.
   for (const { name, width, height } of MEASURED_SIZES) {
     test(`load failed (C1) at ${name} (${width}px)`, async ({ page }) => {
-      test.setTimeout(60_000)
+      await page.clock.install()
       const failed = await openBranchWithTurn(page, width, 'generating', { loadFails: true, height })
-      // The client retries a failed query (with back-off) before it shows the failure.
-      await expect(panelText(failed.panel, /^Failed to load messages:/)).toBeVisible({ timeout: 20_000 })
+      await runOutRetries(page, panelText(failed.panel, /^Failed to load messages:/), 'the conversation gave up and named the failure')
       await expectTargetSize(failed.panel.getByRole('button', { name: 'Retry', exact: true }), `load Retry at ${name}`)
       await expectNoShellOverflow(page, `load failed (C1) ${name} ${width} × ${height}`)
       await evidenceScreenshot(page, width, 'a12-c1-load-failed')
@@ -2006,8 +2006,9 @@ test.describe('reflow contract (ADR-0004) — conversation (A11d)', () => {
     await expectContrast(panelText(lost.panel, COMPOSER_COPY.streamLost), 'status line (C13)')
     await page.unrouteAll({ behavior: 'ignoreErrors' })
 
+    await page.clock.install()
     const loadFailed = await openBranchWithTurn(page, 1440, 'hold', { loadFails: true })
-    await expect(panelText(loadFailed.panel, /^Failed to load messages:/)).toBeVisible({ timeout: 20_000 })
+    await runOutRetries(page, panelText(loadFailed.panel, /^Failed to load messages:/), 'the conversation gave up and named the failure')
     await expectContrast(panelText(loadFailed.panel, /^Failed to load messages:/), 'load failure (C1)')
   })
 
@@ -3137,6 +3138,7 @@ test.describe('contrast: the tree canvas load failure over its grid (CR-1, A10)'
         fixtures: { ...TREE_FIXTURES, nodesByWorkspace: () => trpcError('Network down.') },
       })
       await page.setViewportSize({ width, height: 900 })
+      await page.clock.install()
       await page.goto(PATHS.root)
       // Below lg the list is the region shown first (A12a): wait for it, then
       // choose the workspace so the tree region is the one on screen.
@@ -3145,9 +3147,8 @@ test.describe('contrast: the tree canvas load failure over its grid (CR-1, A10)'
         await page.getByRole('button', POPULATED_ROW).click()
         await expectRegionModel(page, 'tree', `${width}px, tree with a load failure`)
       }
-      // The tree query retries three times before the failure shows.
       const failure = page.getByText('Failed to load workspace tree: Network down.', { exact: true })
-      await expect(failure).toBeVisible({ timeout: 20_000 })
+      await runOutRetries(page, failure, 'the tree gave up and named the failure')
       await expectContrast(failure, `canvas load failure at ${width}px`, { overBackgroundImages: true })
     })
   }
