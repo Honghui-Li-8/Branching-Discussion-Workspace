@@ -88,7 +88,8 @@ try {
   await page.getByRole('button', { name: /Inherited history/ }).click()
   await page.waitForTimeout(300)
   const divider = page.getByText(/^Branched from “whether current staff/).first()
-  const approved = page.getByText('Merged — conclusion approved').first()
+  // The whole badge, not just its text: it also holds the "Go to parent" link.
+  const approved = page.getByText('Merged — conclusion approved').first().locator('..')
   await approved.scrollIntoViewIfNeeded()
   await shot(page, 'step-2-approve.png', await panelBand(page, [divider, approved]))
 
