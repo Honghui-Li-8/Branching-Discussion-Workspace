@@ -19,10 +19,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  test:
-    name: Test
-    runs-on: ubuntu-24.04 # pinned: Playwright 1.59 has no chromium build for ubuntu 26.04
-    timeout-minutes: 45 # the e2e suite runs serially (workers: 1) and needs more than 15 on a hosted runner
+  checks:
+    name: Checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     env:
       CI: true
 
@@ -30,32 +30,29 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
+      - name: Set up workspace
+        uses: ./.github/actions/setup
 
-      - name: Enable Corepack
-        run: |
-          corepack enable
-          corepack prepare yarn@4.12.0 --activate
-          node --version
-          yarn --version
+      - name: Run everything except e2e
+        run: yarn test:checks
 
-      - name: Resolve Yarn cache folder
-        id: yarn-cache-dir
-        run: echo "dir=$(yarn config get cacheFolder)" >> "$GITHUB_OUTPUT"
+  e2e:
+    name: E2E ${{ matrix.shard }}/4
+    runs-on: ubuntu-24.04 # pinned: Playwright 1.59 has no chromium build for ubuntu 26.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false # one failing shard must not hide failures in the others
+      matrix:
+        shard: [1, 2, 3, 4] # a change of count also changes the /4 in this job's name and command
+    env:
+      CI: true
 
-      - name: Cache Yarn artifacts
-        uses: actions/cache@v4
-        with:
-          path: ${{ steps.yarn-cache-dir.outputs.dir }}
-          key: ${{ runner.os }}-yarn4-${{ hashFiles('yarn.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-yarn4-
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
 
-      - name: Install dependencies
-        run: yarn install --immutable
+      - name: Set up workspace
+        uses: ./.github/actions/setup
 
       - name: Resolve Playwright version
         id: playwright-version
@@ -70,5 +67,23 @@ jobs:
       - name: Install Playwright browser
         run: yarn playwright install --with-deps chromium
 
-      - name: Run all tests
-        run: yarn test
+      - name: Run e2e shard
+        run: yarn test:e2e --shard=${{ matrix.shard }}/4 --workers=2 --reporter=list,github
+
+  # The one check to watch or require. It keeps the name the single job had, so the check on a pull
+  # request is still "Test". always(): without it a failed dependency skips this job, and GitHub
+  # counts a skipped required check as passed.
+  test:
+    name: Test
+    if: ${{ always() }}
+    needs: [checks, e2e]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every job to have passed
+        env:
+          CHECKS: ${{ needs.checks.result }}
+          E2E: ${{ needs.e2e.result }}
+        run: |
+          echo "checks: $CHECKS, e2e: $E2E"
+          [[ "$CHECKS" == success && "$E2E" == success ]]

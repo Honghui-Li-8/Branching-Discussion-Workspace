@@ -10,7 +10,10 @@ export default defineConfig({
   testDir: './client/web/e2e',
   testMatch: '*.e2e.ts',
   timeout: 30_000,
-  fullyParallel: false,
+  // Every test opens its own page and mocks its own API, so none depends on another. Declaring it
+  // lets `--shard` split single tests: most of the suite is in two files, and whole-file shards
+  // would leave CI waiting on those. CI passes its own --shard and --workers (see ci.yml).
+  fullyParallel: true,
   workers: 1,
   use: {
     baseURL,

@@ -15,6 +15,7 @@
     "build": "yarn workspace web build",
     "test": "bash ./scripts/test-all.sh",
     "test:all": "bash ./scripts/test-all.sh",
+    "test:checks": "bash ./scripts/test-all.sh --skip-e2e",
     "test:unit": "jest --config jest.config.cjs --watchman=false",
     "test:e2e": "playwright test",
     "test:scripts": "node --test scripts/check-client-secrets.test.mjs",

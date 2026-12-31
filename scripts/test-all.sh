@@ -2,6 +2,15 @@
 
 set -u
 
+# --skip-e2e runs every task but the e2e suite, which CI runs as its own sharded job.
+skip_e2e=0
+for arg in "$@"; do
+  case "$arg" in
+    --skip-e2e) skip_e2e=1 ;;
+    *) echo "Unknown option: $arg" >&2; exit 2 ;;
+  esac
+done
+
 TASKS=(
   "unit tests|yarn test:unit|required"
   "script unit tests|yarn test:scripts|required"
@@ -24,6 +33,10 @@ echo "==========="
 
 for task in "${TASKS[@]}"; do
   IFS='|' read -r name cmd mode <<< "$task"
+  if (( skip_e2e )) && [[ "$name" == "e2e tests" ]]; then
+    echo "$name: skipped (--skip-e2e)"
+    continue
+  fi
   echo "Running $name..."
 
   output_file=$(mktemp)
