@@ -22,6 +22,13 @@ test('the walkthrough guide is titled as the example menu names it', async () =>
   expect(workspace.title).toBe('Project Walkthrough Guide')
 })
 
+test('the database example opens on a question and a reply in its main topic', async () => {
+  const { workspace, messages } = await loadSeed('database-selection.json')
+  const opening = messages.filter((message) => message.nodeSourceId === workspace.rootNodeSourceId)
+
+  expect(opening.map((message) => message.role)).toEqual(['user', 'assistant'])
+})
+
 describe.each(EXAMPLE_SEEDS)('%s', (fileName, title) => {
   test('loads as a root topic with three branches', async () => {
     const { workspace, nodes, messages } = await loadSeed(fileName)
