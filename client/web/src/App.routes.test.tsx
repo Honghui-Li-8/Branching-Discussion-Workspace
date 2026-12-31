@@ -10,6 +10,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import App from './App'
 import { LandingRoute } from './components/public/LandingRoute'
 import { LANDING_BLOCKS } from './components/public/landing/sections'
+import { EXAMPLE_WORKSPACES } from './components/useCreateWorkspaceActions'
 import * as supabaseClient from './lib/supabaseClient'
 import { failingFetch, pendingFetch, renderWithProviders } from './testing/renderWithProviders'
 
@@ -271,6 +272,9 @@ describe('landing content (A07)', () => {
     const features = document.getElementById('features')!
     const steps = within(features).getAllByRole('heading', { level: 3 }).map((h) => h.textContent)
     expect(steps).toEqual(['Branch', 'Explore', 'Approve and bring back', 'Resume'])
+    // VP-01 (D7): Resume says what a merged branch still allows, not "read-only".
+    expect(features.textContent).toMatch(/The branch takes no new messages, but you can still branch from its replies\./)
+    expect(features.textContent).not.toMatch(/read-only/)
     // A08b — the number is visible text on the card, not a decorative badge, so
     // the order survives for a reader who meets the cards one at a time.
     expect(within(features).getAllByText(/^Step \d$/).map((n) => n.textContent)).toEqual([
@@ -284,20 +288,19 @@ describe('landing content (A07)', () => {
     expect(useCases.id).toBe('')
     expect(useCases.getAttribute('tabindex')).toBeNull()
     expect(within(useCases).getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual([
-      'Project decision',
-      'Database selection',
-      'Project walkthrough',
+      'Museum Evening Hours',
+      'Choose a Database',
+      'Project Walkthrough',
     ])
   })
 
   it('hero shows the product visual with its alt text and the CTA per auth state', () => {
     renderWithProviders(<App />, { route: '/', authStatus: 'unauthenticated' })
-    const img = screen.getByRole('img', { name: /project decision/i })
+    const img = screen.getByRole('img', { name: /museum evening hours/i })
     expect(img.getAttribute('src')).toBe('/landing/intro-workspace-tree.png')
-    // A08b — the capture is cropped to five named topics, so the alt text names
-    // those and no longer describes the root card the crop leaves out.
-    expect(img.getAttribute('alt')).toContain('Will this create strong interview signal?')
-    expect(img.getAttribute('alt')).not.toContain('Should I build this project now?')
+    // The capture frames the whole sample tree, so the alt text names its root and branches.
+    expect(img.getAttribute('alt')).toContain('Should our town museum stay open late two evenings a week?')
+    expect(img.getAttribute('alt')).toContain('Can current staff cover late evenings?')
     expect(screen.getByRole('link', { name: 'Sign in with Google' }).getAttribute('href')).toBe('/login')
     expect(screen.getByRole('link', { name: 'See how it works' }).getAttribute('href')).toBe('/#features')
     // A08b — the descriptor claims only what the product does: branching starts at a reply.
@@ -318,20 +321,22 @@ describe('landing content (A07)', () => {
     expect(within(main).getAllByRole('link', { name: 'See where things stand' })).toHaveLength(1)
   })
 
-  it('Where things stand lists what works now and all five limitations', () => {
+  it('Where things stand lists what works now and the five design-scope items', () => {
     renderWithProviders(<App />, { route: '/', authStatus: 'unauthenticated' })
 
     const section = document.getElementById('roadmap')!
     const headings = within(section).getAllByRole('heading', { level: 3 })
-    expect(headings.map((h) => h.textContent)).toEqual(['What works now', 'Limitations'])
+    expect(headings.map((h) => h.textContent)).toEqual(['What works now', 'Design scope'])
     // A08b — one card per list, each item marked rather than bulleted. The
     // markers are aria-hidden, so the count is still the five items themselves.
-    const [worksNow, limitations] = headings.map((h) => h.closest('li')!)
+    const [worksNow, designScope] = headings.map((h) => h.closest('li')!)
     expect(within(worksNow).getAllByRole('listitem')).toHaveLength(5)
-    expect(within(limitations).getAllByRole('listitem')).toHaveLength(5)
-    expect(section.textContent).toMatch(/read-only history/)
+    expect(within(designScope).getAllByRole('listitem')).toHaveLength(5)
+    // VP-01 (D7): a merged branch takes no new messages but can still be branched from.
+    expect(section.textContent).toMatch(/Merged branches stay in the tree; they take no new messages, but you can still branch from their replies\./)
+    expect(section.textContent).not.toMatch(/read-only/)
     expect(section.textContent).toMatch(/private to the account/)
-    expect(section.textContent).toMatch(/Safari is not supported/)
+    expect(section.textContent).toMatch(/Safari blocks it/)
     expect(section.textContent).toMatch(/signs everyone out/)
   })
 
@@ -358,6 +363,37 @@ describe('landing content (A07)', () => {
     expect(entries.join(' ')).not.toMatch(/planned/i)
     expect(section.textContent).not.toMatch(/email sign-in/i)
     expect(document.getElementById('roadmap')!.textContent).not.toContain('MVP 1.5')
+  })
+
+  it('names the starting examples as the app does, and says where they are (FA-11)', () => {
+    renderWithProviders(<App />, { route: '/', authStatus: 'unauthenticated' })
+
+    // Every use case is an example the signed-in app offers, by the app's own title.
+    const appTitles = EXAMPLE_WORKSPACES.map((example) => example.title)
+    const useCases = screen.getByRole('heading', { level: 2, name: 'Use cases' }).closest('section')!
+    for (const heading of within(useCases).getAllByRole('heading', { level: 3 })) {
+      expect(appTitles).toContain(heading.textContent)
+    }
+    // Where they are: the sample workspace in the sidebar, and every example in the create menu.
+    const main = screen.getByRole('main')
+    expect(main.textContent).not.toMatch(/available (as starting examples )?after sign-in/i)
+    // The intro workspace's title is a placeholder (FA-01); the public page names no title for it.
+    expect(main.textContent).not.toMatch(/dummy example/i)
+    expect(useCases.textContent).not.toContain('a sample copy')
+    expect(useCases.textContent).not.toContain('the rest are under')
+    expect(useCases.textContent).toContain('a sample workspace is in your sidebar, and more are under')
+    expect(useCases.textContent).toContain('all examples are under New workspace › Start from example')
+    expect(useCases.textContent).toContain('New workspace › Start from example')
+    expect(document.getElementById('roadmap')!.textContent).toContain('New workspace › Start from example')
+  })
+
+  it('names the merge card actions as the app does: request a revision, not reject (FA-09)', () => {
+    renderWithProviders(<App />, { route: '/', authStatus: 'unauthenticated' })
+
+    const main = screen.getByRole('main')
+    expect(main.textContent).not.toMatch(/reject/i)
+    expect(document.getElementById('features')!.textContent).toMatch(/request a revision/)
+    expect(document.getElementById('roadmap')!.textContent).toMatch(/revision requests/)
   })
 
   it('hero offers no action while auth is unknown', () => {

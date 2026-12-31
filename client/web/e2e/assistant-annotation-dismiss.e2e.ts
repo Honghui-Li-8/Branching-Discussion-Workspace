@@ -303,8 +303,19 @@ const selectTextAndWaitForMenu = async (page: Page) => {
 // Branch now sends a follow-up question with the branch request: branchAndSendFollowup
 // requires a non-empty `text`, and handleConfirmSelection returns early on empty input.
 // The follow-up must therefore be typed before Branch does anything at all.
+//
+// Click the box before typing, as a mouse user does. The menu renders inside the reply
+// (`asPortal={false}`), so focusing the box collapses the document selection there, and
+// @recogito/text-annotator 3.4.9's selectionchange handler deletes the just-dragged
+// annotation (closing the menu) unless a pointerdown came within 300 ms. `fill()` alone
+// focuses with no pointerdown, so on a loaded machine, 300 ms after the drag, the menu
+// closed under the Branch click. A Tab into the box does the same; A11e (1e7f170b) fixes
+// that path in the menu by moving the selection off the reply before focusing.
 const branchWithFollowup = async (page: Page, followupText: string) => {
-  await page.getByRole('textbox').fill(followupText)
+  const followup = page.getByRole('textbox', { name: 'Follow-up question' })
+  await followup.click()
+  await followup.fill(followupText)
+  await expect(followup).toHaveValue(followupText)
   await page.getByRole('button', { name: 'Branch' }).click()
 }
 
@@ -338,6 +349,12 @@ test.describe('assistant annotation dismiss behavior', () => {
     backendState = createMockBackendState()
     await installMockTrpcBackend(page, backendState)
     await page.goto('/e2e.html')
+    // @annotorious/core 3.8.0's undo stack (createUndoStack) merges a change made
+    // within 250 ms of the last into the newest history entry, and its "last" starts
+    // at 0, so a change in the page's first 250 ms merges into an empty history and
+    // throws "reading 'created'". A person cannot drag that soon; this script's first
+    // drag lands at about 150 ms. Wait past it, so the case meets the page as a user does.
+    await page.waitForFunction(() => performance.now() > 300)
     await expect(page.getByTestId('e2e-page-title')).toBeVisible()
     await expect(page.getByTestId('e2e-backend-annotation-count')).toContainText(
       'Backend annotation count: 0',
@@ -347,18 +364,31 @@ test.describe('assistant annotation dismiss behavior', () => {
   test('initial selection opens menu and X dismiss removes transient annotation', async ({
     page,
   }) => {
+    // A11e final review L5: any page error fails the case, the library's own included.
+    const pageErrors: Error[] = []
+    page.on('pageerror', (err) => pageErrors.push(err))
     const annotationCount = page.getByTestId('e2e-annotation-count')
     const backendAnnotationCount = page.getByTestId('e2e-backend-annotation-count')
 
+    const highlights = page.locator('.r6o-span-highlight-layer .r6o-annotation')
+
     await selectTextAndWaitForMenu(page)
-    await expect(annotationCount).toContainText('Annotation count: 1')
+    // The drawn highlight, not the harness's `useAnnotations` count: a drag inside the
+    // page's first 250 ms makes the annotator's undo-stack observer throw ("reading
+    // 'created'", see beforeEach) and the hook miss the add. Since A11e the drag moves
+    // the selection off the text, so no later selectionchange re-syncs it; the store
+    // (what the app reads) has the annotation.
+    await expect(highlights.first()).toBeVisible()
     await expect(getSelectionMenu(page)).toBeVisible()
     await getSelectionMenu(page).click()
     await expect(getSelectionMenu(page)).toHaveCount(0)
+    await expect(highlights).toHaveCount(0)
     await expect(annotationCount).toContainText('Annotation count: 0')
     await expect(backendAnnotationCount).toContainText('Backend annotation count: 0')
     expect(backendState.branchRequests).toBe(0)
     expect(backendState.unhandledProcedures).toEqual([])
+
+    expect(pageErrors).toEqual([])
   })
 
   test('branch persists across reload and rehydrates from backend query', async ({ page }) => {

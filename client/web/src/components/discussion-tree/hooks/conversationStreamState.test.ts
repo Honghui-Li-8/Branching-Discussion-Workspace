@@ -267,7 +267,7 @@ describe('conversationStreamState', () => {
     const generating = conversationStreamReducer(initialConversationStreamState, {
       type: 'sendRequested',
     })
-    expect(getConversationStreamStatusLabel(generating)).toBe('Loading context...')
+    expect(getConversationStreamStatusLabel(generating)).toBe('Loading context…')
 
     const awaitingModel = conversationStreamReducer(generating, {
       type: 'eventReceived',
@@ -279,7 +279,7 @@ describe('conversationStreamState', () => {
         payload: { status: 'awaiting_model' },
       },
     })
-    expect(getConversationStreamStatusLabel(awaitingModel)).toBe('Waiting for model service...')
+    expect(getConversationStreamStatusLabel(awaitingModel)).toBe('Waiting for model service…')
 
     const failed = conversationStreamReducer(generating, {
       type: 'sendFailed',
@@ -311,7 +311,7 @@ describe('conversationStreamState', () => {
 
     expect(state.phase).toBe('generating')
     expect(state.stage).toBe('generating')
-    expect(getConversationStreamStatusLabel(state)).toBe('Generating response...')
+    expect(getConversationStreamStatusLabel(state)).toBe('Generating response…')
   })
 
   test('ignores late events after terminal completion/error states', () => {

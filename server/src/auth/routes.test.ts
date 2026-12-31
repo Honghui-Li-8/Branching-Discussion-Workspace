@@ -40,7 +40,7 @@ jest.mock('../db/index.js', () => ({
   insertCreditTransaction: jest.fn(async () => undefined),
   seedIntroWorkspace: jest.fn(async () => ({
     id: '10000000-0000-4000-8000-000000000001',
-    title: 'Project Decision (dummy example)',
+    title: 'Museum Evening Hours',
     summary: 'Intro workspace root summary',
     authorUserId: '00000000-0000-4000-8000-000000000001',
     rootNodeId: '20000000-0000-4000-8000-000000000001',
@@ -120,6 +120,7 @@ describe('auth handlers', () => {
     delete process.env.DEV_AUTH_TOKEN
     delete process.env.APP_ENV
     delete process.env.DEV_AUTH_ENABLED
+    delete process.env.AUTH_ALLOWED_EMAILS
     jest.restoreAllMocks()
   })
 
@@ -234,6 +235,89 @@ describe('auth handlers', () => {
     expect(res.body?.error).toBe('Authentication service unavailable. Please try again.')
     expect(getOrCreateUserByAuthIdentityMock).not.toHaveBeenCalled()
     expect(seedIntroWorkspaceMock).not.toHaveBeenCalled()
+  })
+
+  describe('sign-in allowlist', () => {
+    const verifiedSupabaseUser = (email: string | null, emailConfirmed = true) => ({
+      data: {
+        user: {
+          id: 'supabase-user-1',
+          email: email ?? undefined,
+          email_confirmed_at: emailConfirmed ? '2026-12-24T00:00:00Z' : undefined,
+          user_metadata: {},
+        },
+      },
+      error: null,
+    })
+    const supabaseLogin = () => requestWithBody({ token: 'supabase-token', provider: 'supabase' })
+
+    test('lets any verified identity in while AUTH_ALLOWED_EMAILS is unset', async () => {
+      mockGetUser.mockResolvedValue(verifiedSupabaseUser('stranger@example.net'))
+      const res = createMockResponse()
+
+      await handleLogin(supabaseLogin(), res as unknown as Response)
+
+      expect(res.statusCode).toBe(200)
+      expect(getOrCreateUserByAuthIdentityMock).toHaveBeenCalledWith(
+        expect.objectContaining({ authUserId: 'supabase:supabase-user-1' }),
+      )
+    })
+
+    test('lets a listed email in, ignoring case', async () => {
+      process.env.AUTH_ALLOWED_EMAILS = 'reviewer@example.com'
+      mockGetUser.mockResolvedValue(verifiedSupabaseUser('Reviewer@Example.com'))
+      const res = createMockResponse()
+
+      await handleLogin(supabaseLogin(), res as unknown as Response)
+
+      expect(res.statusCode).toBe(200)
+      expect(res.headers['set-cookie']).toContain('bdw_session=')
+    })
+
+    test('refuses an unlisted email with 403, before any user row or session exists', async () => {
+      process.env.AUTH_ALLOWED_EMAILS = 'reviewer@example.com'
+      mockGetUser.mockResolvedValue(verifiedSupabaseUser('stranger@example.net'))
+      const res = createMockResponse()
+
+      await handleLogin(supabaseLogin(), res as unknown as Response)
+
+      expect(res.statusCode).toBe(403)
+      expect(res.body?.error).toMatch(/invite-only/)
+      expect(res.headers['set-cookie']).toBeUndefined()
+      expect(getOrCreateUserByAuthIdentityMock).not.toHaveBeenCalled()
+      expect(seedIntroWorkspaceMock).not.toHaveBeenCalled()
+    })
+
+    test('refuses a listed but unconfirmed email while the allowlist is on', async () => {
+      process.env.AUTH_ALLOWED_EMAILS = 'reviewer@example.com'
+      mockGetUser.mockResolvedValue(verifiedSupabaseUser('reviewer@example.com', false))
+      const res = createMockResponse()
+
+      await handleLogin(supabaseLogin(), res as unknown as Response)
+
+      expect(res.statusCode).toBe(403)
+      expect(getOrCreateUserByAuthIdentityMock).not.toHaveBeenCalled()
+    })
+
+    test('refuses an identity with no email while the allowlist is on', async () => {
+      process.env.AUTH_ALLOWED_EMAILS = 'reviewer@example.com'
+      mockGetUser.mockResolvedValue(verifiedSupabaseUser(null))
+      const res = createMockResponse()
+
+      await handleLogin(supabaseLogin(), res as unknown as Response)
+
+      expect(res.statusCode).toBe(403)
+      expect(getOrCreateUserByAuthIdentityMock).not.toHaveBeenCalled()
+    })
+
+    test('does not apply to the local developer bypass', async () => {
+      process.env.AUTH_ALLOWED_EMAILS = 'reviewer@example.com'
+      const res = createMockResponse()
+
+      await handleLogin(requestWithBody({ token: 'dev-token-123' }), res as unknown as Response)
+
+      expect(res.statusCode).toBe(200)
+    })
   })
 
   test('handleLogout clears session and invalidates auth/me', async () => {

@@ -2,6 +2,7 @@ import { QueryClient } from '@tanstack/react-query'
 import { store } from './store'
 import { setAuthState } from './store/slices/authSlice'
 import { setActiveWorkspaceId, setWorkspaces, setWorkspacesLoading } from './store/slices/appShellSlice'
+import { readFollowupDraft, updateFollowupDraft } from './components/conversation/followupDrafts'
 import {
   clearClientSessionState,
   isUnauthorizedTrpcError,
@@ -68,6 +69,24 @@ describe('trpc client auth handling', () => {
     expect(state.appShell.activeWorkspaceId).toBeNull()
     expect(state.appShell.isWorkspacesLoading).toBe(false)
     expect(localQueryClient.getQueryData([['workspacesList']])).toBeUndefined()
+  })
+
+  test('clearClientSessionState drops the follow-up drafts (A11e review L)', () => {
+    store.dispatch(
+      setAuthState({
+        status: 'authenticated',
+        user: { id: 'u1', authUserId: 'auth:u1', email: 'u1@example.com', displayName: 'User One', creditBalance: 100_000 },
+      }),
+    )
+    updateFollowupDraft('m1', { text: 'Typed before the session ended' })
+
+    clearClientSessionState({
+      dispatch: store.dispatch,
+      getAuthStatus: () => store.getState().auth.status,
+      queryClient: localQueryClient,
+    })
+
+    expect(readFollowupDraft('m1').text).toBe('')
   })
 
   test('query retry policy disables retries for UNAUTHORIZED', () => {

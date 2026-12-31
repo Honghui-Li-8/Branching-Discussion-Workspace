@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { AssistantConversationMessage } from '../components/conversation/AssistantConversationMessage'
 import { AssistantMessageAnnotationWrapper } from '../components/conversation/AssistantMessageAnnotations'
 import { ModelMarkdown } from '../components/conversation/ModelMarkdown'
 import {
@@ -14,6 +15,8 @@ import {
   MD_DIVIDER,
   MD_EMPHASIS,
   MD_HEADINGS,
+  MD_HEADINGS_FROM_H2,
+  MD_HEADINGS_SKIPPED,
   MD_IMAGE,
   MD_INLINE_CODE,
   MD_LINKS,
@@ -30,6 +33,21 @@ import {
 // Non-UUID ids disable annotation queries; this value must remain stable across runs
 // so Commit 5 Playwright mocks can key off the same id.
 const ANNOTATION_FIXTURE_MESSAGE_ID = 'a1b2c3d4-e5f6-4890-abcd-ef1234567890'
+
+// A11a "Branch from this reply": a whole production assistant message, so the button, the
+// annotation layer and the Markdown renderer are composed exactly as the conversation panel
+// composes them. Kept in sync with WHOLE_REPLY_MESSAGE_ID in assistant-markdown-annotation.e2e.ts.
+const WHOLE_REPLY_MESSAGE_ID = 'b2c3d4e5-f6a7-4890-abcd-ef1234567891'
+const WHOLE_REPLY_CONTENT = '**Bold lead.** Two items:\n\n1. First item\n2. Second item'
+
+// A11a review: a whole reply far taller than the viewport, for where the follow-up menu
+// opens and takes focus (assistant-markdown-annotation.e2e.ts, tall-reply cases).
+const TALL_REPLY_MESSAGE_ID = 'c3d4e5f6-a7b8-4890-abcd-ef1234567892'
+const TALL_REPLY_CONTENT = Array.from(
+  { length: 80 },
+  (_, index) =>
+    `Paragraph ${index + 1} of a long reply. It runs on so that the whole reply is several screens tall.`,
+).join('\n\n')
 
 const Section = ({
   testId,
@@ -76,6 +94,14 @@ export const MarkdownE2EHarness = () => {
 
         <Section testId="fixture-headings" label="Headings h1–h6">
           <ModelMarkdown content={MD_HEADINGS} />
+        </Section>
+
+        <Section testId="fixture-headings-from-h2" label="Headings starting at ##">
+          <ModelMarkdown content={MD_HEADINGS_FROM_H2} />
+        </Section>
+
+        <Section testId="fixture-headings-skipped" label="Headings ## then ####">
+          <ModelMarkdown content={MD_HEADINGS_SKIPPED} />
         </Section>
 
         <Section testId="fixture-emphasis" label="Emphasis / strikethrough">
@@ -156,6 +182,26 @@ export const MarkdownE2EHarness = () => {
               <ModelMarkdown content={MD_ANNOTATION_TARGET} />
             </AssistantMessageAnnotationWrapper>
           </div>
+        </div>
+
+        <div data-testid="whole-reply-section" className="mb-6">
+          <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-[#6a8fa8]">
+            Whole-reply branch target (UUID message id: {WHOLE_REPLY_MESSAGE_ID})
+          </p>
+          <AssistantConversationMessage
+            message={{ id: WHOLE_REPLY_MESSAGE_ID, role: 'assistant', content: WHOLE_REPLY_CONTENT }}
+            conversationModel="gpt-5"
+          />
+        </div>
+
+        <div data-testid="tall-reply-section" className="mb-6">
+          <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-[#6a8fa8]">
+            Tall whole-reply branch target (UUID message id: {TALL_REPLY_MESSAGE_ID})
+          </p>
+          <AssistantConversationMessage
+            message={{ id: TALL_REPLY_MESSAGE_ID, role: 'assistant', content: TALL_REPLY_CONTENT }}
+            conversationModel="gpt-5"
+          />
         </div>
       </div>
     </div>

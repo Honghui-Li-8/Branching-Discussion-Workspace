@@ -52,8 +52,7 @@ step (`w-64`), a relative unit (`w-full`, `min-w-0`), or a semantic max-width in
 `min-*` and `max-*` are constraints rather than pins and are allowed. px stays correct inside
 shadows, blurs, and hairline borders.
 
-ESLint enforces this at `warn` — a ratchet on new code, not a gate, since the existing
-violations are tracked against their own tickets.
+ESLint enforces this at `error`.
 
 ### Landing visual
 
@@ -72,19 +71,27 @@ Re-run it after changing the mark, the palette or the descriptor, and review the
 
 ### Accessibility
 
-The target is WCAG 2.2 AA. Two harnesses cover different halves of it, and neither covers
+The target is WCAG 2.2 AA. These harnesses cover different parts of it, and none covers
 everything:
 
 | Harness | Runs | Covers |
 |---|---|---|
 | `src/components/ui/accessibility.test.tsx`, `src/App.a11y.test.tsx`, `src/components/public/PublicShell.test.tsx` (jest-axe) | `yarn test:unit`, and CI | Accessible names, ARIA validity, landmarks, heading order — over the ui primitives and every public route composition |
-| `e2e/a11y-reflow.e2e.ts` (Playwright) | `yarn test:e2e`, and CI via `yarn test` | No page-level horizontal overflow at sm/md/lg/xl/1440 and at 720px (the 200%-zoom equivalent) — over every public route (driven from `src/routePaths.ts`, sheet menu open below `lg`) and the signed-in workspace shell (auth and workspace-list requests intercepted, since CI runs no API); plus the cross-route section deep-link scroll-and-focus case |
+| `src/components/ui/ui-coverage.test.tsx`, `ui-keyboard.test.tsx`, `contrast.test.ts` (jest, jest-axe) | `yarn test:unit`, and CI | Every ui module: a required a11y fixture, open states opened and scanned; a keyboard contract; WCAG contrast arithmetic over every text/background token pair it paints; non-text pairs declared |
+| `e2e/a11y-reflow.e2e.ts` (Playwright) | `yarn test:e2e`, and CI | No page-level horizontal overflow — over every public route at eleven sizes (driven from `src/routePaths.ts`, sheet menu open below `lg`) and the signed-in workspace shell at five (auth and workspace-list requests intercepted, since CI runs no API; ADR-0004 lists the sizes); plus the cross-route section deep-link scroll-and-focus case |
+| `e2e/support/axe.ts` (Playwright, opt-in) | `A13_BROWSER_AXE=1 yarn test:e2e` only; not in CI | Browser axe over the reflow, narrow-region and sweep cases' states at 360, 390 and 1440, contrast as rendered included. Writes JSON lines (`A13_BROWSER_AXE_DIR`, default `test-results/`, which Playwright clears at each run start); asserts nothing |
 
-jsdom has no layout engine, so **contrast, target size, and reflow cannot be checked in the
-unit suite** — they are verified manually or in the Playwright harness. Treat a green unit run
-as evidence about structure only.
+**The root `axe-core` is the wrong one.** `node_modules/axe-core` is 3.5.6, hoisted from
+`@types/jest-axe`; it predates CSS Color 4 and reports "NaN" contrast on Tailwind v4 colours.
+jest-axe's own copy (4.12.1) is the one to use; `e2e/support/axe.ts` resolves it from
+jest-axe's directory and refuses any other version.
 
-Both harnesses ship with seeded failing cases that assert the harness itself can fail. Keep
+jsdom has no layout engine, so **contrast as rendered, target size, and reflow cannot be checked
+in the unit suite** — they are verified manually or in the Playwright harness. Contrast of token
+pairs is checked by arithmetic (`contrast.test.ts`). Treat a green unit run as evidence about
+structure and token contrast only.
+
+Each harness ships with seeded failing cases that assert the harness itself can fail. Keep
 them. They exist because a check that cannot go red is not evidence.
 
 Conventions worth knowing before building a surface:

@@ -69,7 +69,8 @@ const OutlineTree = ({ workspaceId }: { workspaceId: string }) => {
   }
   if (error && !tree) {
     return (
-      <p role="alert" className="m-0 px-3 py-2 text-caption text-error-default">
+      // LR-1 (A-T3e §6): not blocking (the canvas stays), so polite rather than an alert.
+      <p role="status" className="m-0 px-3 py-2 text-caption text-error-default">
         Could not load the outline: {error.message}
       </p>
     )
@@ -105,10 +106,10 @@ const OutlineTree = ({ workspaceId }: { workspaceId: string }) => {
           ))}
         </ul>
       ) : (
-        <p className="m-0 px-2 py-1 text-caption text-text-muted">No open, exploring or pending branches.</p>
+        <p className="m-0 px-2 py-1 text-caption text-text-muted">No open, exploring or needs-approval branches.</p>
       )}
       <p className="m-0 mt-2 px-2 pb-2 text-caption text-text-muted">
-        {view.shown} of {view.total} nodes · open, exploring and pending
+        {view.shown} of {view.total} nodes · open, exploring and needs approval
       </p>
     </div>
   )
@@ -116,7 +117,7 @@ const OutlineTree = ({ workspaceId }: { workspaceId: string }) => {
 
 /**
  * The sidebar's Outline view (A10b, A03 frame 302:682): the open workspace's
- * live nodes (open, exploring, pending — see `liveOutline`) as a folder-path
+ * live nodes (open, exploring, needs approval — see `liveOutline`) as a folder-path
  * list with a status dot per node, indentation guide lines, and the
  * stripe-and-tint highlight on the node whose conversation is open, which is
  * always listed. Selecting a row opens that node's conversation.

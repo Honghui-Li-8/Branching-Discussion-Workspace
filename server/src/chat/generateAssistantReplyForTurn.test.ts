@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, jest, test } from '@jest/globals'
+import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals'
 import {
   generateAssistantReplyForTurn,
   type TurnGenerationRuntime,
@@ -62,9 +62,39 @@ const makeProvider = (impl: AssistantProvider['generate']): AssistantProvider =>
   generate: impl,
 })
 
+const savedChatModel = process.env.CHAT_MODEL
+
 describe('generateAssistantReplyForTurn', () => {
   beforeEach(() => {
     jest.clearAllMocks()
+    delete process.env.CHAT_MODEL
+  })
+
+  afterEach(() => {
+    if (savedChatModel === undefined) {
+      delete process.env.CHAT_MODEL
+    } else {
+      process.env.CHAT_MODEL = savedChatModel
+    }
+  })
+
+  test('CHAT_MODEL=placeholder selects the provider by that name, not the requested model', async () => {
+    process.env.CHAT_MODEL = 'placeholder'
+    selectProviderMock.mockReturnValueOnce(
+      makeProvider(async () => ({
+        content: 'placeholder reply',
+        finishReason: 'stop',
+        providerResponseId: null,
+        usage: { inputTokens: null, outputTokens: null, totalTokens: null },
+      })),
+    )
+
+    await generateAssistantReplyForTurn({
+      runtime: { ...baseRuntime, publishTurnEvent: async () => {} },
+      retrievalState,
+    })
+
+    expect(selectProviderMock).toHaveBeenCalledWith({ model: 'placeholder' })
   })
 
   test('streams awaiting/generating statuses and token deltas while generating output', async () => {

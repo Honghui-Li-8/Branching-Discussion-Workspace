@@ -1,0 +1,330 @@
+{
+  "formatVersion": "workspace-export.v1",
+  "exportedAt": "2026-12-21T10:05:00.000Z",
+  "workspace": {
+    "sourceWorkspaceId": "de7a9e9a-e9e7-4c10-a95f-de87a11ebd33",
+    "title": "Slow Monthly Reports",
+    "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+    "rootNodeSourceId": "d0d36614-d53e-4362-b675-c8c8a6e9e3df",
+    "createdAt": "2026-12-21T10:00:00.000Z",
+    "updatedAt": "2026-12-21T10:04:01.000Z"
+  },
+  "nodes": [
+    {
+      "sourceNodeId": "d0d36614-d53e-4362-b675-c8c8a6e9e3df",
+      "sourceParentNodeId": "d0d36614-d53e-4362-b675-c8c8a6e9e3df",
+      "workspaceSourceId": "de7a9e9a-e9e7-4c10-a95f-de87a11ebd33",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "depth": 0,
+      "type": "decision",
+      "title": "Should slow reports move to a separate service?",
+      "status": "exploring",
+      "confidence": "medium",
+      "summary": "Monthly reports slow the app down for everyone.",
+      "conclusion": null,
+      "rationale": null,
+      "createdAt": "2026-12-21T10:00:00.000Z",
+      "updatedAt": "2026-12-21T10:04:01.000Z"
+    },
+    {
+      "sourceNodeId": "16621982-996d-4de1-af65-ab4d02bb0bb4",
+      "sourceParentNodeId": "d0d36614-d53e-4362-b675-c8c8a6e9e3df",
+      "workspaceSourceId": "de7a9e9a-e9e7-4c10-a95f-de87a11ebd33",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "depth": 1,
+      "type": "decision",
+      "title": "How fresh must the data be?",
+      "status": "merged",
+      "confidence": "high",
+      "summary": "Whether reports need live data or can run slightly behind.",
+      "conclusion": "Run reports on a copy of the database. Data up to an hour old is fine, so we don't need a separate service yet.",
+      "rationale": null,
+      "createdAt": "2026-12-21T10:01:00.000Z",
+      "updatedAt": "2026-12-21T10:01:06.000Z"
+    },
+    {
+      "sourceNodeId": "abced912-1b57-4d82-8c09-452ee5f84bf1",
+      "sourceParentNodeId": "d0d36614-d53e-4362-b675-c8c8a6e9e3df",
+      "workspaceSourceId": "de7a9e9a-e9e7-4c10-a95f-de87a11ebd33",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "depth": 1,
+      "type": "decision",
+      "title": "What would a separate service cost?",
+      "status": "exploring",
+      "confidence": "medium",
+      "summary": "The ongoing work a new service would add.",
+      "conclusion": null,
+      "rationale": null,
+      "createdAt": "2026-12-21T10:02:00.000Z",
+      "updatedAt": "2026-12-21T10:02:04.000Z"
+    },
+    {
+      "sourceNodeId": "59c2ac4a-bbdd-4b41-b47e-189a99d991ff",
+      "sourceParentNodeId": "d0d36614-d53e-4362-b675-c8c8a6e9e3df",
+      "workspaceSourceId": "de7a9e9a-e9e7-4c10-a95f-de87a11ebd33",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "depth": 1,
+      "type": "decision",
+      "title": "Which reports are slow?",
+      "status": "exploring",
+      "confidence": "medium",
+      "summary": "Finding the few reports that cause the problem.",
+      "conclusion": null,
+      "rationale": null,
+      "createdAt": "2026-12-21T10:03:00.000Z",
+      "updatedAt": "2026-12-21T10:03:02.000Z"
+    }
+  ],
+  "messages": [
+    {
+      "sourceMessageId": "27db80c6-5904-434c-8301-147878175a58",
+      "nodeSourceId": "d0d36614-d53e-4362-b675-c8c8a6e9e3df",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "Monthly reports slow our app down for everyone. Should we move them to a separate service?",
+      "createdAt": "2026-12-21T10:00:01.000Z"
+    },
+    {
+      "sourceMessageId": "a7f94404-edc4-48e3-b5ab-6d2e88041b40",
+      "nodeSourceId": "d0d36614-d53e-4362-b675-c8c8a6e9e3df",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "assistant",
+      "content": "Probably. Check three things first: how fresh the data must be, what a new service would cost, and which reports are slow.",
+      "createdAt": "2026-12-21T10:00:02.000Z"
+    },
+    {
+      "sourceMessageId": "a42f148d-591f-438d-b59d-c051973256ef",
+      "nodeSourceId": "16621982-996d-4de1-af65-ab4d02bb0bb4",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "how fresh the data must be",
+      "createdAt": "2026-12-21T10:01:00.000Z",
+      "metadata": {
+        "eventType": "branch_event",
+        "sourceNodeId": "d0d36614-d53e-4362-b675-c8c8a6e9e3df",
+        "sourceMessageId": "a7f94404-edc4-48e3-b5ab-6d2e88041b40",
+        "sourceAnnotationId": "d070f0ce-090b-4baf-bd17-e107d52ef9dd",
+        "sourceContext": "how fresh the data must be",
+        "branchNodeId": "16621982-996d-4de1-af65-ab4d02bb0bb4"
+      }
+    },
+    {
+      "sourceMessageId": "4d9872e6-ed61-4d5f-8385-a5f43c32717f",
+      "nodeSourceId": "16621982-996d-4de1-af65-ab4d02bb0bb4",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "Finance reads these reports once a month. Do they need live data?",
+      "createdAt": "2026-12-21T10:01:01.000Z"
+    },
+    {
+      "sourceMessageId": "7bcd2461-49e9-4f8c-803a-1a5d204d8e6a",
+      "nodeSourceId": "16621982-996d-4de1-af65-ab4d02bb0bb4",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "assistant",
+      "content": "Probably not. Then reports can read from a copy of the database, and the app stays fast. That is much simpler than a new service.",
+      "createdAt": "2026-12-21T10:01:02.000Z"
+    },
+    {
+      "sourceMessageId": "e83215df-7678-4375-84b5-504bea4f5371",
+      "nodeSourceId": "16621982-996d-4de1-af65-ab4d02bb0bb4",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "Finance says data up to an hour old is fine. Is a copy enough?",
+      "createdAt": "2026-12-21T10:01:03.000Z"
+    },
+    {
+      "sourceMessageId": "7a492d55-029b-4266-b155-faca37e42e49",
+      "nodeSourceId": "16621982-996d-4de1-af65-ab4d02bb0bb4",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "assistant",
+      "content": "Yes. A copy is usually only seconds or minutes behind. Show the time of the data on each report.",
+      "createdAt": "2026-12-21T10:01:04.000Z"
+    },
+    {
+      "sourceMessageId": "d10221cb-892d-4265-9a6e-7003d3e38274",
+      "nodeSourceId": "16621982-996d-4de1-af65-ab4d02bb0bb4",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "assistant",
+      "content": "Run reports on a copy of the database. Data up to an hour old is fine, so we don't need a separate service yet.",
+      "createdAt": "2026-12-21T10:01:05.000Z",
+      "metadata": {
+        "eventType": "merge_proposal",
+        "proposalId": "bbd60aa1-42ef-463f-9a73-f00a267b63e5",
+        "proposedConclusion": "Run reports on a copy of the database. Data up to an hour old is fine, so we don't need a separate service yet.",
+        "mergeStatus": "approved",
+        "revisionRound": 1
+      }
+    },
+    {
+      "sourceMessageId": "1fe0aae6-6f09-4329-88e6-ecababe5bb25",
+      "nodeSourceId": "d0d36614-d53e-4362-b675-c8c8a6e9e3df",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "Merged from \"How fresh must the data be?\" (branched from message a7f94404-edc4-48e3-b5ab-6d2e88041b40): Run reports on a copy of the database. Data up to an hour old is fine, so we don't need a separate service yet.",
+      "createdAt": "2026-12-21T10:01:06.000Z",
+      "metadata": {
+        "eventType": "merge_event",
+        "sourceNodeId": "16621982-996d-4de1-af65-ab4d02bb0bb4",
+        "sourceBranchTitle": "How fresh must the data be?",
+        "sourceBranchOriginMessageId": "a7f94404-edc4-48e3-b5ab-6d2e88041b40",
+        "conclusion": "Run reports on a copy of the database. Data up to an hour old is fine, so we don't need a separate service yet.",
+        "mergedAt": "2026-12-21T10:01:06.000Z"
+      }
+    },
+    {
+      "sourceMessageId": "eeab7134-39bb-4d5b-b814-4264ac5de19c",
+      "nodeSourceId": "abced912-1b57-4d82-8c09-452ee5f84bf1",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "what a new service would cost",
+      "createdAt": "2026-12-21T10:02:00.000Z",
+      "metadata": {
+        "eventType": "branch_event",
+        "sourceNodeId": "d0d36614-d53e-4362-b675-c8c8a6e9e3df",
+        "sourceMessageId": "a7f94404-edc4-48e3-b5ab-6d2e88041b40",
+        "sourceAnnotationId": "9a11dce2-9173-4fbe-836d-e2aaab13f3af",
+        "sourceContext": "what a new service would cost",
+        "branchNodeId": "abced912-1b57-4d82-8c09-452ee5f84bf1"
+      }
+    },
+    {
+      "sourceMessageId": "3f5a23fa-55f6-404b-af44-50c50bfac9f8",
+      "nodeSourceId": "abced912-1b57-4d82-8c09-452ee5f84bf1",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "Besides hosting, what would it cost us?",
+      "createdAt": "2026-12-21T10:02:01.000Z"
+    },
+    {
+      "sourceMessageId": "45fab556-4269-40fd-a0df-39de92a0aee3",
+      "nodeSourceId": "abced912-1b57-4d82-8c09-452ee5f84bf1",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "assistant",
+      "content": "Mostly time. Someone has to set it up, watch it and fix it when it breaks.",
+      "createdAt": "2026-12-21T10:02:02.000Z"
+    },
+    {
+      "sourceMessageId": "c88cdfd5-3e25-4525-b107-3bb721be8b19",
+      "nodeSourceId": "abced912-1b57-4d82-8c09-452ee5f84bf1",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "How do we estimate that?",
+      "createdAt": "2026-12-21T10:02:03.000Z"
+    },
+    {
+      "sourceMessageId": "048b0580-0159-4497-ab66-4fb52ab5d17f",
+      "nodeSourceId": "abced912-1b57-4d82-8c09-452ee5f84bf1",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "assistant",
+      "content": "List the monthly tasks and give each one an owner. If nobody can take them on, wait.",
+      "createdAt": "2026-12-21T10:02:04.000Z"
+    },
+    {
+      "sourceMessageId": "a7c82375-a065-40e0-9508-c175cf4ebece",
+      "nodeSourceId": "59c2ac4a-bbdd-4b41-b47e-189a99d991ff",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "which reports are slow",
+      "createdAt": "2026-12-21T10:03:00.000Z",
+      "metadata": {
+        "eventType": "branch_event",
+        "sourceNodeId": "d0d36614-d53e-4362-b675-c8c8a6e9e3df",
+        "sourceMessageId": "a7f94404-edc4-48e3-b5ab-6d2e88041b40",
+        "sourceAnnotationId": "7b011adb-1063-4c55-a978-772d371a2b82",
+        "sourceContext": "which reports are slow",
+        "branchNodeId": "59c2ac4a-bbdd-4b41-b47e-189a99d991ff"
+      }
+    },
+    {
+      "sourceMessageId": "37d28a20-2110-456d-83c5-e28de02f3020",
+      "nodeSourceId": "59c2ac4a-bbdd-4b41-b47e-189a99d991ff",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "We have dozens of reports. How do we find the slow ones?",
+      "createdAt": "2026-12-21T10:03:01.000Z"
+    },
+    {
+      "sourceMessageId": "f775f70c-85bb-4d9b-8c56-0e601e366c3b",
+      "nodeSourceId": "59c2ac4a-bbdd-4b41-b47e-189a99d991ff",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "assistant",
+      "content": "Time each report for one month. Usually a few cause most of the load, so start with those.",
+      "createdAt": "2026-12-21T10:03:02.000Z"
+    },
+    {
+      "sourceMessageId": "c278123d-21e0-497b-9dc8-ac6e0851cee0",
+      "nodeSourceId": "d0d36614-d53e-4362-b675-c8c8a6e9e3df",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "We know how fresh the data must be. What is left?",
+      "createdAt": "2026-12-21T10:04:00.000Z"
+    },
+    {
+      "sourceMessageId": "a6d90455-5744-4df6-bf97-bf9dd587b2bf",
+      "nodeSourceId": "d0d36614-d53e-4362-b675-c8c8a6e9e3df",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "assistant",
+      "content": "The answer changed: use a copy of the database, not a new service. Next, find the slowest reports and move those first. The cost only matters if the copy is not enough.",
+      "createdAt": "2026-12-21T10:04:01.000Z"
+    }
+  ],
+  "annotations": [
+    {
+      "sourceAnnotationId": "d070f0ce-090b-4baf-bd17-e107d52ef9dd",
+      "messageSourceId": "a7f94404-edc4-48e3-b5ab-6d2e88041b40",
+      "leadsToNodeSourceId": "16621982-996d-4de1-af65-ab4d02bb0bb4",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "kind": "branch",
+      "quote": "how fresh the data must be",
+      "startOffset": 36,
+      "endOffset": 62,
+      "selectorJson": {
+        "selector": [
+          {
+            "quote": "how fresh the data must be",
+            "start": 36,
+            "end": 62
+          }
+        ]
+      }
+    },
+    {
+      "sourceAnnotationId": "9a11dce2-9173-4fbe-836d-e2aaab13f3af",
+      "messageSourceId": "a7f94404-edc4-48e3-b5ab-6d2e88041b40",
+      "leadsToNodeSourceId": "abced912-1b57-4d82-8c09-452ee5f84bf1",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "kind": "branch",
+      "quote": "what a new service would cost",
+      "startOffset": 64,
+      "endOffset": 93,
+      "selectorJson": {
+        "selector": [
+          {
+            "quote": "what a new service would cost",
+            "start": 64,
+            "end": 93
+          }
+        ]
+      }
+    },
+    {
+      "sourceAnnotationId": "7b011adb-1063-4c55-a978-772d371a2b82",
+      "messageSourceId": "a7f94404-edc4-48e3-b5ab-6d2e88041b40",
+      "leadsToNodeSourceId": "59c2ac4a-bbdd-4b41-b47e-189a99d991ff",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "kind": "branch",
+      "quote": "which reports are slow",
+      "startOffset": 99,
+      "endOffset": 121,
+      "selectorJson": {
+        "selector": [
+          {
+            "quote": "which reports are slow",
+            "start": 99,
+            "end": 121
+          }
+        ]
+      }
+    }
+  ]
+}

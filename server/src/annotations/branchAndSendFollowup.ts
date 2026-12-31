@@ -7,6 +7,8 @@ import {
   listMessagesByTurn,
 } from '../db/queries/message.js'
 import { getConversationTurnByIdempotencyKeyForAuthor } from '../db/index.js'
+import { validateChatTurnModelOrThrow } from '../chat/config.js'
+import { assertChatTurnCreditsOrThrow } from '../chat/creditGuard.js'
 import { runConversationTurnFlow } from '../chat/runConversationTurnFlow.js'
 import { createLogger } from '../logging/logger.js'
 import {
@@ -113,6 +115,12 @@ export const branchAndSendFollowup = async ({
   if (!source) {
     return null
   }
+
+  // The turn's credit and model checks run before anything is written, in the
+  // send path's order: a turn the flow would refuse must not leave a branch
+  // node, annotation and branch event behind.
+  await assertChatTurnCreditsOrThrow(currentUserId)
+  validateChatTurnModelOrThrow(input.model)
 
   // Step 1: Create or recover the branch node + annotation using the ':branch' sub-key.
   const branchResult = await branchMessageFromSelectionInTransaction({

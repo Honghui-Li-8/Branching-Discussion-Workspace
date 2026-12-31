@@ -158,10 +158,17 @@ export type ParentMessagesUpToSourceInput = z.infer<typeof parentMessagesUpToSou
 export type InheritedMessagesByNodeInput = z.infer<typeof inheritedMessagesByNodeInputSchema>
 
 export const EXAMPLE_WORKSPACE_KEYS = [
-  'project-decision',
+  // The login-seeded intro workspace, also offered as an example.
+  'museum-evenings',
   'database-selection',
   'project-walkthrough',
   'project-walkthrough-script',
+  'guided-example',
+  // Candidate examples: the owner keeps one or two, the rest go.
+  'slow-reports',
+  'food-waste-talk',
+  'renovate-or-move',
+  'supplier-contract',
 ] as const
 export type ExampleWorkspaceKey = (typeof EXAMPLE_WORKSPACE_KEYS)[number]
 

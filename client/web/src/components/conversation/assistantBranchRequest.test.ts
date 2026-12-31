@@ -1,7 +1,9 @@
 import { describe, expect, test } from '@jest/globals'
 import {
   buildBranchSelectionPayload,
+  buildWholeReplyRange,
   canSubmitBranchRequest,
+  hasWholeReplyBranch,
 } from './assistantBranchRequest'
 
 describe('assistantBranchRequest', () => {
@@ -90,6 +92,58 @@ describe('assistantBranchRequest', () => {
       },
       startOffset: 1,
       endOffset: 2,
+    })
+  })
+
+  describe('buildWholeReplyRange', () => {
+    test('trims leading and trailing punctuation and whitespace to the first and last word', () => {
+      const text = '\n  "Bold lead. Two items:\nFirst item\nSecond item."  \n'
+      const range = buildWholeReplyRange(text)
+
+      expect(range).not.toBeNull()
+      expect(range?.quote).toBe('Bold lead. Two items:\nFirst item\nSecond item')
+      expect(range?.quote).toBe(text.slice(range!.start, range!.end))
+    })
+
+    test('keeps inner newlines and punctuation', () => {
+      const text = 'One.\n\nTwo — three!\nFour'
+      expect(buildWholeReplyRange(text)).toEqual({ quote: text, start: 0, end: text.length })
+    })
+
+    test('counts letters and digits in any script as words', () => {
+      const text = '« 42 éclairs »'
+      const range = buildWholeReplyRange(text)
+
+      expect(range?.quote).toBe('42 éclairs')
+      expect(range?.quote).toBe(text.slice(range!.start, range!.end))
+    })
+
+    test('returns null when there is no word character', () => {
+      expect(buildWholeReplyRange('')).toBeNull()
+      expect(buildWholeReplyRange('  \n ')).toBeNull()
+      expect(buildWholeReplyRange('— … !? **')).toBeNull()
+    })
+  })
+
+  describe('hasWholeReplyBranch (FA-17)', () => {
+    const wholeReply = { start: 0, end: 42 }
+    const saved = (kind: string, start: number, end: number) => ({
+      kind,
+      selectorJson: { selector: [{ start, end }] },
+    })
+
+    test('a saved branch over exactly the whole reply', () => {
+      expect(hasWholeReplyBranch([saved('branch', 0, 42)], wholeReply)).toBe(true)
+    })
+
+    test('a branch from part of the reply, a suggestion, or nothing saved does not count', () => {
+      expect(hasWholeReplyBranch([saved('branch', 0, 20)], wholeReply)).toBe(false)
+      expect(hasWholeReplyBranch([saved('suggestion', 0, 42)], wholeReply)).toBe(false)
+      expect(hasWholeReplyBranch([saved('suggestion-branch', 0, 42)], wholeReply)).toBe(false)
+      expect(hasWholeReplyBranch([], wholeReply)).toBe(false)
+      expect(hasWholeReplyBranch([{ ...saved('branch', 0, 42), deletedAt: '2026-12-26T00:00:00Z' }], wholeReply)).toBe(
+        false,
+      )
     })
   })
 })

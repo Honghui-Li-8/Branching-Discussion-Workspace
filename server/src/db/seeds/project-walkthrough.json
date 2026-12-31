@@ -20,7 +20,7 @@
       "title": "Core system overview",
       "status": "exploring",
       "confidence": "medium",
-      "summary": "High-level map for the walkthrough: product loop, turn lifecycle, branching provenance, and honest production gaps.",
+      "summary": "High-level map of the system: product loop, turn lifecycle, and branch provenance.",
       "conclusion": null,
       "rationale": null,
       "createdAt": "2026-05-15T00:00:00.000Z",
@@ -52,7 +52,7 @@
       "title": "Flow 2: message -> turn lifecycle -> SSE stream",
       "status": "exploring",
       "confidence": "high",
-      "summary": "Strongest backend flow: idempotent turn creation, staged persistence, context assembly, provider dispatch, persisted events, and SSE replay.",
+      "summary": "The send path: idempotent turn creation, staged persistence, context assembly, provider dispatch, persisted events, and SSE replay.",
       "conclusion": null,
       "rationale": null,
       "createdAt": "2026-05-15T00:00:06.000Z",
@@ -100,7 +100,7 @@
       "title": "Message flow",
       "status": "approved",
       "confidence": "high",
-      "summary": "Scan-friendly diagram of the send-message path: React UI, tRPC API, turn workflow, context build, Postgres, LLM provider, SSE stream, and React stream state.",
+      "summary": "Diagram of the send-message path: React UI, tRPC API, turn workflow, context build, Postgres, LLM provider, SSE stream, and React stream state.",
       "conclusion": null,
       "rationale": null,
       "createdAt": "2026-05-15T00:00:13.000Z",
@@ -116,7 +116,7 @@
       "title": "Context assembly path",
       "status": "exploring",
       "confidence": "medium",
-      "summary": "Current MVP context is full-history-until-cap; the next layer is scored memory/retrieval with diagnostics and cost awareness.",
+      "summary": "How a prompt is built: the node's recent messages, trimmed to a token budget, plus the node's own details.",
       "conclusion": null,
       "rationale": null,
       "createdAt": "2026-05-15T00:00:14.000Z",
@@ -161,7 +161,7 @@
       "nodeSourceId": "8f3d60f0-9a1f-4a10-9b71-000000000010",
       "authorUserId": "8f3d60f0-9a1f-4a10-9b71-000000000002",
       "role": "user",
-      "content": "Help me prepare a concise architecture walkthrough for this branching AI workspace. Focus on the core product loop, the backend turn lifecycle, and why branch provenance is durable product data rather than just UI state.",
+      "content": "Give me a concise architecture walkthrough of this branching AI workspace. Focus on the core product loop, the backend turn lifecycle, and why branch provenance is durable product data rather than just UI state.",
       "createdAt": "2026-05-15T00:01:00.000Z"
     },
     {
@@ -169,7 +169,7 @@
       "nodeSourceId": "8f3d60f0-9a1f-4a10-9b71-000000000010",
       "authorUserId": "8f3d60f0-9a1f-4a10-9b71-000000000002",
       "role": "assistant",
-      "content": "The clean walkthrough is three flows:\n\n1. **Workspace load** - the frontend loads a workspace, hydrates flat node rows into a discussion tree, and opens a node-scoped conversation.\n2. **Message turn** - sending a message starts a backend workflow: idempotency check, user-message persistence, context assembly, provider call, streamed events, assistant persistence, and postprocess enqueue.\n3. **Branching** - selected assistant text becomes durable product data: child node, source annotation, and a branch event message in the child timeline.\n\n**Conclusion:** The strongest architecture story is not \"chat UI.\" It is a tree-shaped workspace where the frontend owns interaction state and the backend owns workflow correctness.",
+      "content": "The system comes down to three flows:\n\n1. **Workspace load** - the frontend loads a workspace, hydrates flat node rows into a discussion tree, and opens a node-scoped conversation.\n2. **Message turn** - sending a message starts a backend workflow: idempotency check, user-message persistence, context assembly, provider call, streamed events, assistant persistence, and postprocess enqueue.\n3. **Branching** - selected assistant text becomes durable product data: child node, source annotation, and a branch event message in the child timeline.\n\n**Conclusion:** This is a tree-shaped workspace rather than a chat UI: the frontend owns interaction state and the backend owns workflow correctness.",
       "createdAt": "2026-05-15T00:01:04.000Z"
     },
     {
@@ -177,7 +177,7 @@
       "nodeSourceId": "8f3d60f0-9a1f-4a10-9b71-000000000020",
       "authorUserId": "8f3d60f0-9a1f-4a10-9b71-000000000002",
       "role": "user",
-      "content": "What should I say when I first show the workspace tree and conversation panel?",
+      "content": "How do the workspace tree and the conversation panel fit together?",
       "createdAt": "2026-05-15T00:02:00.000Z"
     },
     {
@@ -185,7 +185,7 @@
       "nodeSourceId": "8f3d60f0-9a1f-4a10-9b71-000000000020",
       "authorUserId": "8f3d60f0-9a1f-4a10-9b71-000000000002",
       "role": "assistant",
-      "content": "Start with the product invariant: **each node owns a scoped conversation**.\n\nThat makes the tree more than a visual outline:\n\n- opening a node changes the active conversation context\n- folded nodes and active panels stay frontend interaction state\n- workspaces, nodes, messages, turns, and annotations stay backend durable state\n- the same UI pattern supports both exploration and focused branch follow-up\n\n**Conclusion:** The first screen should communicate that this is a structured workspace, not a linear chat with a decorative tree.",
+      "content": "The product invariant is that **each node owns a scoped conversation**.\n\nThat makes the tree more than a visual outline:\n\n- opening a node changes the active conversation context\n- folded nodes and active panels stay frontend interaction state\n- workspaces, nodes, messages, turns, and annotations stay backend durable state\n- the same UI pattern supports both exploration and focused branch follow-up\n\n**Conclusion:** This is a structured workspace, not a linear chat with a decorative tree.",
       "createdAt": "2026-05-15T00:02:05.000Z"
     },
     {
@@ -193,7 +193,7 @@
       "nodeSourceId": "8f3d60f0-9a1f-4a10-9b71-000000000030",
       "authorUserId": "8f3d60f0-9a1f-4a10-9b71-000000000002",
       "role": "user",
-      "content": "Explain the hardest backend part of sending a message in this app. Keep it focused on reliability rather than UI.",
+      "content": "What makes sending a message more than a request and a response? Keep it focused on reliability rather than UI.",
       "createdAt": "2026-05-15T00:03:00.000Z"
     },
     {
@@ -201,7 +201,7 @@
       "nodeSourceId": "8f3d60f0-9a1f-4a10-9b71-000000000030",
       "authorUserId": "8f3d60f0-9a1f-4a10-9b71-000000000002",
       "role": "assistant",
-      "content": "The hard part is that a model response is **not a normal request/response**. It is a durable workflow with failure windows.\n\nThe failure modes are concrete:\n\n- a browser retry can create duplicate user messages or assistant turns\n- a stream disconnect can hide progress that already happened\n- generation can fail after the user message is already persisted\n- reconnects need a way to recover the current turn state\n\nThis implementation handles the first version with:\n\n- client-generated idempotency keys\n- staged persistence: user message first, assistant message after generation\n- persisted turn events for status and token output\n- SSE replay so reconnects can recover emitted events\n\n**Conclusion:** The technical center of the project is making an AI turn behave like a reliable workflow, not just calling a model from an API route.",
+      "content": "A model response is **not a normal request/response**. It is a durable workflow with failure windows.\n\nThe failure modes are concrete:\n\n- a browser retry can create duplicate user messages or assistant turns\n- a stream disconnect can hide progress that already happened\n- generation can fail after the user message is already persisted\n- reconnects need a way to recover the current turn state\n\nThe turn workflow handles them with:\n\n- client-generated idempotency keys\n- staged persistence: user message first, assistant message after generation\n- persisted turn events for status and token output\n- SSE replay so reconnects can recover emitted events\n\n**Conclusion:** An AI turn behaves like a reliable workflow, not a model call inside an API route.",
       "createdAt": "2026-05-15T00:03:06.000Z"
     },
     {
@@ -209,7 +209,7 @@
       "nodeSourceId": "8f3d60f0-9a1f-4a10-9b71-000000000045",
       "authorUserId": "8f3d60f0-9a1f-4a10-9b71-000000000002",
       "role": "user",
-      "content": "Show the message flow as a compact diagram I can explain quickly.",
+      "content": "Show the message flow as a compact diagram.",
       "createdAt": "2026-05-15T00:03:12.000Z"
     },
     {
@@ -225,7 +225,7 @@
       "nodeSourceId": "8f3d60f0-9a1f-4a10-9b71-000000000046",
       "authorUserId": "8f3d60f0-9a1f-4a10-9b71-000000000002",
       "role": "user",
-      "content": "Add the context assembly detail as a work-in-progress subpoint.",
+      "content": "How is the context for a turn assembled?",
       "createdAt": "2026-05-15T00:03:24.000Z"
     },
     {
@@ -233,7 +233,7 @@
       "nodeSourceId": "8f3d60f0-9a1f-4a10-9b71-000000000046",
       "authorUserId": "8f3d60f0-9a1f-4a10-9b71-000000000002",
       "role": "assistant",
-      "content": "**Context assembly is work in progress.**\n\nMVP 1 uses simple full-history-until-cap context. That is intentional because the first product proof is short, focused branch conversations. The next layer is scored memory/retrieval so longer workspaces stay coherent without sending everything to the model.\n\n```text\nMVP today\n+----------------+     +----------------+     +----------------+\n| Node messages  | --> | Budget guard   | --> | Prompt payload |\n| - local thread |     | - token cap    |     | - recent ctx   |\n| - branch event |     | - trim oldest  |     | - user input   |\n+----------------+     +----------------+     +----------------+\n\nNext context system\n+----------------+     +----------------+     +----------------+\n| Sources        | --> | Candidate form | --> | Filter pass    |\n| - node thread  |     | - full text    |     | - ownership    |\n| - branch event |     | - summary      |     | - depth/recency|\n| - memory blocks|     | - embedding ref|     | - relevance   |\n+----------------+     +----------------+     +-------+--------+\n                                                       |\n                                                       v\n+----------------+     +----------------+     +----------------+\n| Prompt payload | <-- | Budget select  | <-- | Score/rank     |\n| - ordered ctx  |     | - fit tokens   |     | - relevance    |\n| - citations    |     | - downgrade    |     | - importance   |\n| - diagnostics  |     | - drop lowest  |     | - cost/recency |\n+----------------+     +----------------+     +----------------+\n```\n\n**Conclusion:** Do not overclaim this as production memory. Present it as an implemented MVP context path with a clear next architecture layer: candidate forms, filters, scoring, budgeted selection, and diagnostics.",
+      "content": "**Context is assembled per node.** Branches keep each conversation short and focused, so the active node's own recent history is the right starting point for the prompt.\n\n```text\n+----------------+     +----------------+     +----------------+     +----------------+\n| Node messages  | --> | Recency window | --> | Budget guard   | --> | Prompt payload |\n| - local thread |     | - last 12 msgs |     | - token cap    |     | - node details |\n| - branch event |     | - this node    |     | - newest first |     | - recent ctx   |\n+----------------+     +----------------+     +----------------+     | - user input   |\n                                                                     +----------------+\n```\n\n- the window and the budget are separate steps, so each can change on its own\n- the branch event is part of the child's messages, so the model sees where the branch came from\n- an optional retrieval stage adds indexed chunks from the same node, under its own token budget\n- if retrieval fails, the turn continues with the base prompt\n\n**Conclusion:** Branching does part of the context work: a focused conversation needs a smaller prompt.",
       "createdAt": "2026-05-15T00:03:30.000Z"
     },
     {
@@ -265,7 +265,7 @@
       "nodeSourceId": "8f3d60f0-9a1f-4a10-9b71-000000000050",
       "authorUserId": "8f3d60f0-9a1f-4a10-9b71-000000000002",
       "role": "user",
-      "content": "What is the honest scaling story for the stream layer?",
+      "content": "How does the stream layer recover, and what does that mean for scaling it?",
       "createdAt": "2026-05-15T00:05:00.000Z"
     },
     {
@@ -273,7 +273,7 @@
       "nodeSourceId": "8f3d60f0-9a1f-4a10-9b71-000000000050",
       "authorUserId": "8f3d60f0-9a1f-4a10-9b71-000000000002",
       "role": "assistant",
-      "content": "The current stream layer is solid for a single server instance:\n\n- persisted turn events protect replay correctness\n- the live broker pushes updates to active clients\n- SSE keeps the transport simple because the stream is server-to-client only\n- catch-up polling covers the replay/subscription race\n\nThe first production boundary is distributed operation. With more than one backend instance, the process-local broker is not enough.\n\n**Conclusion:** The persisted event log is the right recovery source of truth, but production scale needs shared pub/sub, deployment health checks, and a real multi-instance realtime story.",
+      "content": "The stream layer separates **delivery** from **correctness**:\n\n- turn events are persisted, so a reconnecting client replays what it missed\n- a live broker pushes updates to active clients with low latency\n- SSE keeps the transport simple because the stream is server-to-client only\n- catch-up reads and polling cover the race between replay and subscription\n\nThe broker is in-process and holds no state that matters after a disconnect. Fan-out can move to shared pub/sub behind the same publish/subscribe interface, while the event log and the client protocol stay as they are.\n\n**Conclusion:** The persisted event log is the source of truth for recovery; the broker is a replaceable fast path.",
       "createdAt": "2026-05-15T00:05:06.000Z"
     },
     {
@@ -281,7 +281,7 @@
       "nodeSourceId": "8f3d60f0-9a1f-4a10-9b71-000000000060",
       "authorUserId": "8f3d60f0-9a1f-4a10-9b71-000000000002",
       "role": "user",
-      "content": "Explain the branch model without overclaiming the AI layer.",
+      "content": "How does selected text become a branch?",
       "createdAt": "2026-05-15T00:06:00.000Z"
     },
     {
@@ -289,7 +289,7 @@
       "nodeSourceId": "8f3d60f0-9a1f-4a10-9b71-000000000060",
       "authorUserId": "8f3d60f0-9a1f-4a10-9b71-000000000002",
       "role": "assistant",
-      "content": "The branch model is **product architecture**, not agent architecture.\n\nWhen selected assistant text becomes a branch, the system creates durable product data:\n\n- a child node in the workspace tree\n- source selection data stored through the annotation path\n- a branch event message in the child conversation timeline\n- an optional follow-up turn scoped to the child node\n\nThat means the user does not land in an empty chat. The child conversation carries its origin with it.\n\n**Conclusion:** The branch is explainable because provenance is part of the conversation, not hidden metadata outside it.",
+      "content": "A branch is **product data**, not navigation state.\n\nWhen selected assistant text becomes a branch, the system creates durable product data:\n\n- a child node in the workspace tree\n- source selection data stored through the annotation path\n- a branch event message in the child conversation timeline\n- an optional follow-up turn scoped to the child node\n\nThat means the user does not land in an empty chat. The child conversation carries its origin with it.\n\n**Conclusion:** The branch is explainable because provenance is part of the conversation, not hidden metadata outside it.",
       "createdAt": "2026-05-15T00:06:08.000Z"
     },
     {
@@ -305,7 +305,7 @@
       "nodeSourceId": "8f3d60f0-9a1f-4a10-9b71-000000000070",
       "authorUserId": "8f3d60f0-9a1f-4a10-9b71-000000000002",
       "role": "assistant",
-      "content": "A foreign key can tell the backend where a branch came from, but it is mostly invisible to the user. A branch event message makes the origin part of the child conversation itself.\n\nThat changes what the product can do:\n\n- render the source context at the top of the branch\n- let the user understand why the child node exists\n- search or inspect branch origins later\n- include the origin in future context assembly if needed\n\nThe tradeoff is that a message is heavier than a hidden pointer. For this product, that extra weight is useful because explainability is part of the workflow.\n\n**Conclusion:** Store provenance where the user and the system can both use it: inside the branch timeline.",
+      "content": "A foreign key can tell the backend where a branch came from, but it is mostly invisible to the user. A branch event message makes the origin part of the child conversation itself.\n\nThat changes what the product can do:\n\n- render the source context at the top of the branch\n- let the user understand why the child node exists\n- search or inspect branch origins later\n- include the origin in the child node's prompt context\n\nThe tradeoff is that a message is heavier than a hidden pointer. For this product, that extra weight is useful because explainability is part of the workflow.\n\n**Conclusion:** Store provenance where the user and the system can both use it: inside the branch timeline.",
       "createdAt": "2026-05-15T00:07:05.000Z"
     }
   ]

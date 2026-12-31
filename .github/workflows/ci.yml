@@ -4,6 +4,12 @@ on:
   pull_request:
     branches:
       - main
+  # The review branch is an environment pointer, not a feature branch: a push to it deploys the
+  # review API. fly-deploy.yml gates on this workflow via workflow_run, which needs a CI run on
+  # that push to observe -- without this trigger a push to review produces none.
+  push:
+    branches:
+      - review
 
 permissions:
   contents: read
@@ -13,9 +19,28 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  test:
-    name: Test
-    runs-on: ubuntu-latest
+  # Only the e2e shards read this. Checks always runs, and so does everything on a push to review,
+  # where this result gates a deploy. A `paths` filter on the trigger would do less well: it leaves
+  # a required check pending forever.
+  changes:
+    name: Changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      docs_only: ${{ steps.diff.outputs.docs_only }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2 # the pull request's merge commit and its parents
+
+      - name: Look for anything but docs
+        id: diff
+        run: bash ./scripts/ci-docs-only.sh >> "$GITHUB_OUTPUT"
+
+  checks:
+    name: Checks
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
       CI: true
@@ -24,32 +49,31 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
+      - name: Set up workspace
+        uses: ./.github/actions/setup
 
-      - name: Enable Corepack
-        run: |
-          corepack enable
-          corepack prepare yarn@4.12.0 --activate
-          node --version
-          yarn --version
+      - name: Run everything except e2e
+        run: yarn test:checks
 
-      - name: Resolve Yarn cache folder
-        id: yarn-cache-dir
-        run: echo "dir=$(yarn config get cacheFolder)" >> "$GITHUB_OUTPUT"
+  e2e:
+    name: E2E ${{ matrix.shard }}/4
+    needs: changes
+    if: ${{ needs.changes.outputs.docs_only != 'true' }}
+    runs-on: ubuntu-24.04 # pinned: Playwright 1.59 has no chromium build for ubuntu 26.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false # one failing shard must not hide failures in the others
+      matrix:
+        shard: [1, 2, 3, 4] # a change of count also changes the /4 in this job's name and command
+    env:
+      CI: true
 
-      - name: Cache Yarn artifacts
-        uses: actions/cache@v4
-        with:
-          path: ${{ steps.yarn-cache-dir.outputs.dir }}
-          key: ${{ runner.os }}-yarn4-${{ hashFiles('yarn.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-yarn4-
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
 
-      - name: Install dependencies
-        run: yarn install --immutable
+      - name: Set up workspace
+        uses: ./.github/actions/setup
 
       - name: Resolve Playwright version
         id: playwright-version
@@ -64,5 +88,26 @@ jobs:
       - name: Install Playwright browser
         run: yarn playwright install --with-deps chromium
 
-      - name: Run all tests
-        run: yarn test
+      - name: Run e2e shard
+        run: yarn test:e2e --shard=${{ matrix.shard }}/4 --workers=2 --reporter=list,github
+
+  # The one check to watch or require. It keeps the name the single job had, so the check on a pull
+  # request is still "Test". always(): without it a failed dependency skips this job, and GitHub
+  # counts a skipped required check as passed.
+  test:
+    name: Test
+    if: ${{ always() }}
+    needs: [changes, checks, e2e]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every job to have passed
+        env:
+          DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
+          CHANGES: ${{ needs.changes.result }}
+          CHECKS: ${{ needs.checks.result }}
+          E2E: ${{ needs.e2e.result }}
+        run: |
+          echo "changes: $CHANGES (docs only: $DOCS_ONLY), checks: $CHECKS, e2e: $E2E"
+          [[ "$CHANGES" == success && "$CHECKS" == success ]] || exit 1
+          [[ "$E2E" == success || ( "$E2E" == skipped && "$DOCS_ONLY" == true ) ]]

@@ -161,7 +161,7 @@ describe('workspace import/export utilities', () => {
       },
     ])
 
-    queryMock.mockResolvedValue({
+    queryMock.mockResolvedValueOnce({
       rows: [
         {
           id: SOURCE_ROOT_MESSAGE_ID,
@@ -181,6 +181,8 @@ describe('workspace import/export utilities', () => {
         },
       ],
     } as never)
+    // No highlights in this workspace.
+    queryMock.mockResolvedValueOnce({ rows: [] } as never)
 
     const exported = await exportWorkspaceToJsonFile(SOURCE_WORKSPACE_ID, filePath)
 
@@ -194,6 +196,61 @@ describe('workspace import/export utilities', () => {
     expect(parsedFile.workspace.rootNodeSourceId).toBe(SOURCE_ROOT_NODE_ID)
 
     await rm(tempDir, { recursive: true, force: true })
+  })
+
+  test.each([
+    ['Date values, as pg returns them', (iso: string): unknown => new Date(iso)],
+    ['ISO strings', (iso: string): unknown => iso],
+    ['Postgres-format strings', (iso: string): unknown => iso.replace('T', ' ').replace('Z', '+00')],
+  ])('exportWorkspaceToJsonFile writes ISO timestamps from %s', async (_label, stored) => {
+    const tempDir = await mkdtemp(join(tmpdir(), 'workspace-export-dates-'))
+    const filePath = join(tempDir, 'workspace.json')
+    const source = makePayload()
+    // One distinct time per field, so a swapped or skipped field shows.
+    source.workspace.updatedAt = '2026-03-22T01:02:03.456Z'
+    source.nodes[0].updatedAt = '2026-03-22T02:03:04.567Z'
+    source.nodes[1].updatedAt = '2026-03-22T03:04:05.678Z'
+
+    getWorkspaceByIdMock.mockResolvedValue({
+      id: SOURCE_WORKSPACE_ID,
+      title: source.workspace.title,
+      summary: null,
+      authorUserId: SOURCE_AUTHOR_ID,
+      rootNodeId: SOURCE_ROOT_NODE_ID,
+      createdAt: stored(source.workspace.createdAt),
+      updatedAt: stored(source.workspace.updatedAt),
+    } as never)
+    listNodesByWorkspaceMock.mockResolvedValue(
+      source.nodes.map(({ sourceNodeId, sourceParentNodeId, workspaceSourceId, ...node }) => ({
+        ...node,
+        id: sourceNodeId,
+        parentNodeId: sourceParentNodeId,
+        workspaceId: workspaceSourceId,
+        createdAt: stored(node.createdAt),
+        updatedAt: stored(node.updatedAt),
+      })) as never,
+    )
+    queryMock.mockResolvedValueOnce({
+      rows: source.messages.map((message) => ({
+        id: message.sourceMessageId,
+        node_id: message.nodeSourceId,
+        author_user_id: message.authorUserId,
+        role: message.role,
+        content: message.content,
+        created_at: stored(message.createdAt),
+        metadata: {},
+      })),
+    } as never)
+    queryMock.mockResolvedValueOnce({ rows: [] } as never)
+
+    try {
+      const exported = await exportWorkspaceToJsonFile(SOURCE_WORKSPACE_ID, filePath)
+
+      expect(exported).toEqual({ ...source, exportedAt: exported.exportedAt })
+      expect(await restoreWorkspaceFromJsonFile(filePath)).toEqual(exported)
+    } finally {
+      await rm(tempDir, { recursive: true, force: true })
+    }
   })
 
   test('restoreWorkspaceFromJsonFile rejects invalid message node references', async () => {
@@ -215,10 +272,7 @@ describe('workspace import/export utilities', () => {
     const NEW_WORKSPACE_ID = '66666666-6666-4666-8666-666666666666'
     const NEW_ROOT_NODE_ID = '77777777-7777-4777-8777-777777777771'
     const NEW_CHILD_NODE_ID = '77777777-7777-4777-8777-777777777772'
-    const NEW_ROOT_MESSAGE_ID = '88888888-8888-4888-8888-888888888881'
-    const NEW_CHILD_MESSAGE_ID = '88888888-8888-4888-8888-888888888882'
 
-    let messageInsertCount = 0
     const clientQueryMock = jest.fn(async (sql: string, params?: unknown[]) => {
       if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') {
         return { rows: [] } as never
@@ -241,11 +295,7 @@ describe('workspace import/export utilities', () => {
         return { rows: [{ id: NEW_CHILD_NODE_ID }] } as never
       }
       if (sql.includes('INSERT INTO messages')) {
-        messageInsertCount += 1
-        if (messageInsertCount === 1) {
-          return { rows: [{ id: NEW_ROOT_MESSAGE_ID }] } as never
-        }
-        return { rows: [{ id: NEW_CHILD_MESSAGE_ID }] } as never
+        return { rows: [] } as never
       }
       if (sql.includes('FROM workspaces w') && sql.includes('LEFT JOIN nodes rn ON rn.id = w.root_node_id')) {
         return {
@@ -282,15 +332,17 @@ describe('workspace import/export utilities', () => {
     expect(result.workspace.id).toBe(NEW_WORKSPACE_ID)
     expect(result.sourceToPersistedNodeId[SOURCE_ROOT_NODE_ID]).toBe(NEW_ROOT_NODE_ID)
     expect(result.sourceToPersistedNodeId[SOURCE_CHILD_NODE_ID]).toBe(NEW_CHILD_NODE_ID)
-    expect(result.sourceToPersistedMessageId[SOURCE_ROOT_MESSAGE_ID]).toBe(NEW_ROOT_MESSAGE_ID)
-    expect(result.sourceToPersistedMessageId[SOURCE_CHILD_MESSAGE_ID]).toBe(NEW_CHILD_MESSAGE_ID)
 
     const messageCalls = clientQueryMock.mock.calls.filter(([sql]) =>
       (sql as string).includes('INSERT INTO messages'),
     )
     expect(messageCalls).toHaveLength(2)
-    expect(messageCalls[0][1]?.[0]).toBe(NEW_ROOT_NODE_ID)
-    expect(messageCalls[1][1]?.[0]).toBe(NEW_CHILD_NODE_ID)
+    const newRootMessageId = result.sourceToPersistedMessageId[SOURCE_ROOT_MESSAGE_ID]
+    const newChildMessageId = result.sourceToPersistedMessageId[SOURCE_CHILD_MESSAGE_ID]
+    expect(messageCalls[0][1]?.slice(0, 2)).toEqual([newRootMessageId, NEW_ROOT_NODE_ID])
+    expect(messageCalls[1][1]?.slice(0, 2)).toEqual([newChildMessageId, NEW_CHILD_NODE_ID])
+    const oldAndNewIds = [SOURCE_ROOT_MESSAGE_ID, SOURCE_CHILD_MESSAGE_ID, newRootMessageId, newChildMessageId]
+    expect(new Set(oldAndNewIds).size).toBe(4)
     expect(mockClient.release).toHaveBeenCalledTimes(1)
   })
 })

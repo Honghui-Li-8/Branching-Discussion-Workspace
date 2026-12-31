@@ -20,7 +20,7 @@
       "title": "Which database should we use for the new orders service?",
       "status": "exploring",
       "confidence": "low",
-      "summary": "We need to pick a primary database for the orders service before we start implementation. Key requirements: strong consistency for order state transitions, ability to handle 8k writes/min at peak, and operational sustainability for a team of four.",
+      "summary": "A fictional online store needs a primary database for its new orders service before implementation starts. Key requirements: strong consistency for order state transitions, ability to handle 8k writes/min at peak, and operational sustainability for a small team.",
       "conclusion": null,
       "rationale": null,
       "createdAt": "2026-04-30T00:00:00.000Z",
@@ -132,7 +132,7 @@
       "title": "Use DynamoDB",
       "status": "deferred",
       "confidence": "low",
-      "summary": "DynamoDB offers near-unlimited write throughput and zero operational overhead. However, it requires access patterns to be fixed upfront, and our analytics requirements are still evolving. Deferred until access patterns are stable.",
+      "summary": "DynamoDB offers near-unlimited write throughput and zero operational overhead. However, it requires access patterns to be fixed upfront, and the store's reporting needs are still being defined. Deferred until access patterns are stable.",
       "conclusion": null,
       "rationale": null,
       "createdAt": "2026-04-30T00:00:00.000Z",
@@ -145,10 +145,10 @@
       "authorUserId": "00000000-0000-4000-a000-000000000099",
       "depth": 2,
       "type": "question",
-      "title": "Is AWS vendor lock-in acceptable given our multi-cloud strategy?",
+      "title": "Is depending on a single cloud vendor acceptable?",
       "status": "deferred",
       "confidence": "low",
-      "summary": "DynamoDB is AWS-only. Our infrastructure strategy prefers portable components where cost is comparable. Deferred with the parent option.",
+      "summary": "DynamoDB is AWS-only, while PostgreSQL and MongoDB can run on several clouds. Portability is worth weighing where cost is comparable. Deferred with the parent option.",
       "conclusion": null,
       "rationale": null,
       "createdAt": "2026-04-30T00:00:00.000Z",
@@ -164,7 +164,7 @@
       "title": "All access patterns must be defined before schema design",
       "status": "deferred",
       "confidence": "high",
-      "summary": "DynamoDB requires knowing your queries upfront to design the partition/sort key structure. Our analytics requirements are still changing week to week, making this premature.",
+      "summary": "DynamoDB requires knowing your queries upfront to design the partition/sort key structure. Reporting needs are still being defined, making this premature.",
       "conclusion": null,
       "rationale": null,
       "createdAt": "2026-04-30T00:00:00.000Z",
@@ -172,6 +172,22 @@
     }
   ],
   "messages": [
+    {
+      "sourceMessageId": "0a1b2c3d-4e5f-4a6b-8c7d-8e9f0a1b2c3d",
+      "nodeSourceId": "a0b1c2d3-e4f5-4a67-8890-c1d2e3f4a5b6",
+      "authorUserId": "00000000-0000-4000-a000-000000000099",
+      "role": "user",
+      "content": "We need to choose the primary database for a new orders service before we start building it. Order state changes must stay consistent, we expect about 8k writes per minute at peak, and a small team will run it. Which options are worth comparing?",
+      "createdAt": "2026-04-30T00:00:10.000Z"
+    },
+    {
+      "sourceMessageId": "1b2c3d4e-5f6a-4b7c-8d8e-9f0a1b2c3d4e",
+      "nodeSourceId": "a0b1c2d3-e4f5-4a67-8890-c1d2e3f4a5b6",
+      "authorUserId": "00000000-0000-4000-a000-000000000099",
+      "role": "assistant",
+      "content": "Three options are worth comparing:\n\n- **PostgreSQL on RDS** has strong transactions, and your team already runs RDS for the user service.\n- **MongoDB Atlas** stores nested orders naturally, but multi-document transactions and cross-order reports need a closer look.\n- **DynamoDB** scales writes with little operational work, but needs its access patterns defined up front.\n\nYour peak is about 133 writes per second, so consistency and day-to-day operation are likely to matter more than raw throughput. I suggest exploring each option in its own branch, starting with PostgreSQL, and then comparing what you learn.",
+      "createdAt": "2026-04-30T00:00:40.000Z"
+    },
     {
       "sourceMessageId": "e0f1a2b3-c4d5-4e67-8890-a1b2c3d4e5f6",
       "nodeSourceId": "b1c2d3e4-f5a6-4b78-8901-d2e3f4a5b6c7",

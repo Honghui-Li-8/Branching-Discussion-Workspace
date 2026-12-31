@@ -1,0 +1,330 @@
+{
+  "formatVersion": "workspace-export.v1",
+  "exportedAt": "2026-12-23T10:05:00.000Z",
+  "workspace": {
+    "sourceWorkspaceId": "e081f07c-9041-45ca-8d2c-aee2f673ec72",
+    "title": "Supplier Contract Review",
+    "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+    "rootNodeSourceId": "fce6142d-0cc7-4d2c-aefa-f70ff35572b9",
+    "createdAt": "2026-12-23T10:00:00.000Z",
+    "updatedAt": "2026-12-23T10:04:01.000Z"
+  },
+  "nodes": [
+    {
+      "sourceNodeId": "fce6142d-0cc7-4d2c-aefa-f70ff35572b9",
+      "sourceParentNodeId": "fce6142d-0cc7-4d2c-aefa-f70ff35572b9",
+      "workspaceSourceId": "e081f07c-9041-45ca-8d2c-aee2f673ec72",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "depth": 0,
+      "type": "decision",
+      "title": "Is this three-year supplier contract ready to sign?",
+      "status": "exploring",
+      "confidence": "medium",
+      "summary": "The main terms look fine; renewal, pricing and exit need a closer look.",
+      "conclusion": null,
+      "rationale": null,
+      "createdAt": "2026-12-23T10:00:00.000Z",
+      "updatedAt": "2026-12-23T10:04:01.000Z"
+    },
+    {
+      "sourceNodeId": "a741e17c-36e8-41ea-b199-68f63b1a6f1f",
+      "sourceParentNodeId": "fce6142d-0cc7-4d2c-aefa-f70ff35572b9",
+      "workspaceSourceId": "e081f07c-9041-45ca-8d2c-aee2f673ec72",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "depth": 1,
+      "type": "decision",
+      "title": "What does automatic renewal commit us to?",
+      "status": "merged",
+      "confidence": "high",
+      "summary": "What happens at the end of year three, and what to ask for.",
+      "conclusion": "Do not sign yet. As written, renewal locks us in for another three years unless we cancel 90 days ahead. Ask the supplier to change it to yearly renewal, and put the notice date in the calendar either way.",
+      "rationale": null,
+      "createdAt": "2026-12-23T10:01:00.000Z",
+      "updatedAt": "2026-12-23T10:01:06.000Z"
+    },
+    {
+      "sourceNodeId": "a819b71b-dd8e-4567-bcc6-6425699a9d29",
+      "sourceParentNodeId": "fce6142d-0cc7-4d2c-aefa-f70ff35572b9",
+      "workspaceSourceId": "e081f07c-9041-45ca-8d2c-aee2f673ec72",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "depth": 1,
+      "type": "decision",
+      "title": "Can prices rise mid-term?",
+      "status": "exploring",
+      "confidence": "medium",
+      "summary": "When the supplier can raise prices, and by how much.",
+      "conclusion": null,
+      "rationale": null,
+      "createdAt": "2026-12-23T10:02:00.000Z",
+      "updatedAt": "2026-12-23T10:02:04.000Z"
+    },
+    {
+      "sourceNodeId": "6fdb9be0-7178-4899-9425-303d3308cf3a",
+      "sourceParentNodeId": "fce6142d-0cc7-4d2c-aefa-f70ff35572b9",
+      "workspaceSourceId": "e081f07c-9041-45ca-8d2c-aee2f673ec72",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "depth": 1,
+      "type": "decision",
+      "title": "How do we exit early?",
+      "status": "exploring",
+      "confidence": "medium",
+      "summary": "What leaving before the end of the term would involve.",
+      "conclusion": null,
+      "rationale": null,
+      "createdAt": "2026-12-23T10:03:00.000Z",
+      "updatedAt": "2026-12-23T10:03:02.000Z"
+    }
+  ],
+  "messages": [
+    {
+      "sourceMessageId": "a6f7b515-624e-48c1-8bb9-949e141cb54e",
+      "nodeSourceId": "fce6142d-0cc7-4d2c-aefa-f70ff35572b9",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "Our packaging supplier sent a three-year contract. The price and delivery terms match what we agreed. Is it ready to sign?",
+      "createdAt": "2026-12-23T10:00:01.000Z"
+    },
+    {
+      "sourceMessageId": "1132b45e-e0c1-41cf-a578-f7ae1ca038d3",
+      "nodeSourceId": "fce6142d-0cc7-4d2c-aefa-f70ff35572b9",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "assistant",
+      "content": "It looks close, but check three parts before you sign: the automatic renewal clause, the price adjustment terms, and the early exit conditions. They decide how much room you have if your needs change.",
+      "createdAt": "2026-12-23T10:00:02.000Z"
+    },
+    {
+      "sourceMessageId": "da29b24d-142a-4ffa-8ba6-b3c28205df41",
+      "nodeSourceId": "a741e17c-36e8-41ea-b199-68f63b1a6f1f",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "the automatic renewal clause",
+      "createdAt": "2026-12-23T10:01:00.000Z",
+      "metadata": {
+        "eventType": "branch_event",
+        "sourceNodeId": "fce6142d-0cc7-4d2c-aefa-f70ff35572b9",
+        "sourceMessageId": "1132b45e-e0c1-41cf-a578-f7ae1ca038d3",
+        "sourceAnnotationId": "eee503e0-552c-491c-a971-ee442d8f8d1b",
+        "sourceContext": "the automatic renewal clause",
+        "branchNodeId": "a741e17c-36e8-41ea-b199-68f63b1a6f1f"
+      }
+    },
+    {
+      "sourceMessageId": "c224e042-ab2c-47c3-83f3-c48978ebf2a4",
+      "nodeSourceId": "a741e17c-36e8-41ea-b199-68f63b1a6f1f",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "The clause says the contract renews \"for the same term\" unless we cancel in writing 90 days before it ends. What does that mean for us?",
+      "createdAt": "2026-12-23T10:01:01.000Z"
+    },
+    {
+      "sourceMessageId": "1a7e5a51-094e-4fd3-b0f1-5bb0ae92915e",
+      "nodeSourceId": "a741e17c-36e8-41ea-b199-68f63b1a6f1f",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "assistant",
+      "content": "The same term is three years. If you miss the notice date, you are committed for another three years, six in total. The notice has to arrive 90 days ahead, before most teams start thinking about renewal.",
+      "createdAt": "2026-12-23T10:01:02.000Z"
+    },
+    {
+      "sourceMessageId": "7ddfa935-e766-4d8d-8fee-3bb807c41777",
+      "nodeSourceId": "a741e17c-36e8-41ea-b199-68f63b1a6f1f",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "What would be a fair change to ask for?",
+      "createdAt": "2026-12-23T10:01:03.000Z"
+    },
+    {
+      "sourceMessageId": "55aaa1f8-da1c-4602-afa1-36f97e34d1fb",
+      "nodeSourceId": "a741e17c-36e8-41ea-b199-68f63b1a6f1f",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "assistant",
+      "content": "Ask for renewal one year at a time, with the same 90-day notice. The supplier keeps some certainty, and a missed date costs you one year instead of three.",
+      "createdAt": "2026-12-23T10:01:04.000Z"
+    },
+    {
+      "sourceMessageId": "8c772071-ac7b-46df-9581-71a38b15cb38",
+      "nodeSourceId": "a741e17c-36e8-41ea-b199-68f63b1a6f1f",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "assistant",
+      "content": "Do not sign yet. As written, renewal locks us in for another three years unless we cancel 90 days ahead. Ask the supplier to change it to yearly renewal, and put the notice date in the calendar either way.",
+      "createdAt": "2026-12-23T10:01:05.000Z",
+      "metadata": {
+        "eventType": "merge_proposal",
+        "proposalId": "99c8bdab-cd82-475f-a2bf-ed08ad044cdd",
+        "proposedConclusion": "Do not sign yet. As written, renewal locks us in for another three years unless we cancel 90 days ahead. Ask the supplier to change it to yearly renewal, and put the notice date in the calendar either way.",
+        "mergeStatus": "approved",
+        "revisionRound": 1
+      }
+    },
+    {
+      "sourceMessageId": "fe243aeb-acc9-4782-89c0-c19ecf7cf04d",
+      "nodeSourceId": "fce6142d-0cc7-4d2c-aefa-f70ff35572b9",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "Merged from \"What does automatic renewal commit us to?\" (branched from message 1132b45e-e0c1-41cf-a578-f7ae1ca038d3): Do not sign yet. As written, renewal locks us in for another three years unless we cancel 90 days ahead. Ask the supplier to change it to yearly renewal, and put the notice date in the calendar either way.",
+      "createdAt": "2026-12-23T10:01:06.000Z",
+      "metadata": {
+        "eventType": "merge_event",
+        "sourceNodeId": "a741e17c-36e8-41ea-b199-68f63b1a6f1f",
+        "sourceBranchTitle": "What does automatic renewal commit us to?",
+        "sourceBranchOriginMessageId": "1132b45e-e0c1-41cf-a578-f7ae1ca038d3",
+        "conclusion": "Do not sign yet. As written, renewal locks us in for another three years unless we cancel 90 days ahead. Ask the supplier to change it to yearly renewal, and put the notice date in the calendar either way.",
+        "mergedAt": "2026-12-23T10:01:06.000Z"
+      }
+    },
+    {
+      "sourceMessageId": "801669a9-ba09-4e6b-ab18-d5a1ef840fe1",
+      "nodeSourceId": "a819b71b-dd8e-4567-bcc6-6425699a9d29",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "the price adjustment terms",
+      "createdAt": "2026-12-23T10:02:00.000Z",
+      "metadata": {
+        "eventType": "branch_event",
+        "sourceNodeId": "fce6142d-0cc7-4d2c-aefa-f70ff35572b9",
+        "sourceMessageId": "1132b45e-e0c1-41cf-a578-f7ae1ca038d3",
+        "sourceAnnotationId": "bf2bdd8f-0b85-4c9e-a4b2-d74bea1058fe",
+        "sourceContext": "the price adjustment terms",
+        "branchNodeId": "a819b71b-dd8e-4567-bcc6-6425699a9d29"
+      }
+    },
+    {
+      "sourceMessageId": "97a10e98-cddd-4e0e-bb10-4bd690c5ce82",
+      "nodeSourceId": "a819b71b-dd8e-4567-bcc6-6425699a9d29",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "It says prices \"may be reviewed annually\". Is that a problem?",
+      "createdAt": "2026-12-23T10:02:01.000Z"
+    },
+    {
+      "sourceMessageId": "78d520e1-4f8c-412f-92a7-feec44213c68",
+      "nodeSourceId": "a819b71b-dd8e-4567-bcc6-6425699a9d29",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "assistant",
+      "content": "It is vague. It does not say how much prices can rise, what the change is based on, or whether you can refuse. Ask for a yearly cap and written notice before any increase.",
+      "createdAt": "2026-12-23T10:02:02.000Z"
+    },
+    {
+      "sourceMessageId": "4b5baef2-d79c-40ff-93a5-ddd90e837f27",
+      "nodeSourceId": "a819b71b-dd8e-4567-bcc6-6425699a9d29",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "What if they will not agree to a cap?",
+      "createdAt": "2026-12-23T10:02:03.000Z"
+    },
+    {
+      "sourceMessageId": "7266370d-c29b-48d2-86b9-be93e0d69dca",
+      "nodeSourceId": "a819b71b-dd8e-4567-bcc6-6425699a9d29",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "assistant",
+      "content": "Ask for the right to leave without a charge if an increase goes above a level you both accept. That protects you in a similar way and links to the exit terms.",
+      "createdAt": "2026-12-23T10:02:04.000Z"
+    },
+    {
+      "sourceMessageId": "955a6f22-ee46-4af6-8aa1-77335d1dea32",
+      "nodeSourceId": "6fdb9be0-7178-4899-9425-303d3308cf3a",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "the early exit conditions",
+      "createdAt": "2026-12-23T10:03:00.000Z",
+      "metadata": {
+        "eventType": "branch_event",
+        "sourceNodeId": "fce6142d-0cc7-4d2c-aefa-f70ff35572b9",
+        "sourceMessageId": "1132b45e-e0c1-41cf-a578-f7ae1ca038d3",
+        "sourceAnnotationId": "57e65cdb-13bc-44eb-a647-76cca44c83de",
+        "sourceContext": "the early exit conditions",
+        "branchNodeId": "6fdb9be0-7178-4899-9425-303d3308cf3a"
+      }
+    },
+    {
+      "sourceMessageId": "ff197517-3249-4c24-aba9-0e41f7da7393",
+      "nodeSourceId": "6fdb9be0-7178-4899-9425-303d3308cf3a",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "Can we leave early if deliveries keep arriving late?",
+      "createdAt": "2026-12-23T10:03:01.000Z"
+    },
+    {
+      "sourceMessageId": "4d546e02-524d-42df-83f1-e1bc0fe913a2",
+      "nodeSourceId": "6fdb9be0-7178-4899-9425-303d3308cf3a",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "assistant",
+      "content": "Only if the contract says so. Look for a clear definition of repeated late delivery, a period for the supplier to fix it, and your right to end the contract if they do not. If any of these is missing, ask for it to be added.",
+      "createdAt": "2026-12-23T10:03:02.000Z"
+    },
+    {
+      "sourceMessageId": "55570f9f-c243-4921-bbdb-c8f8c7757e30",
+      "nodeSourceId": "fce6142d-0cc7-4d2c-aefa-f70ff35572b9",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "We will ask for yearly renewal. What else should we settle before signing?",
+      "createdAt": "2026-12-23T10:04:00.000Z"
+    },
+    {
+      "sourceMessageId": "51a55f10-c062-420a-871a-3484ae51e5b1",
+      "nodeSourceId": "fce6142d-0cc7-4d2c-aefa-f70ff35572b9",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "assistant",
+      "content": "The answer is now \"not yet\": hold the signature until the renewal clause is changed. Two points are still open in their own branches: a limit on price increases and a clear way to exit early. Send all the requests together, so the supplier can answer them in one revision.",
+      "createdAt": "2026-12-23T10:04:01.000Z"
+    }
+  ],
+  "annotations": [
+    {
+      "sourceAnnotationId": "eee503e0-552c-491c-a971-ee442d8f8d1b",
+      "messageSourceId": "1132b45e-e0c1-41cf-a578-f7ae1ca038d3",
+      "leadsToNodeSourceId": "a741e17c-36e8-41ea-b199-68f63b1a6f1f",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "kind": "branch",
+      "quote": "the automatic renewal clause",
+      "startOffset": 55,
+      "endOffset": 83,
+      "selectorJson": {
+        "selector": [
+          {
+            "quote": "the automatic renewal clause",
+            "start": 55,
+            "end": 83
+          }
+        ]
+      }
+    },
+    {
+      "sourceAnnotationId": "bf2bdd8f-0b85-4c9e-a4b2-d74bea1058fe",
+      "messageSourceId": "1132b45e-e0c1-41cf-a578-f7ae1ca038d3",
+      "leadsToNodeSourceId": "a819b71b-dd8e-4567-bcc6-6425699a9d29",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "kind": "branch",
+      "quote": "the price adjustment terms",
+      "startOffset": 85,
+      "endOffset": 111,
+      "selectorJson": {
+        "selector": [
+          {
+            "quote": "the price adjustment terms",
+            "start": 85,
+            "end": 111
+          }
+        ]
+      }
+    },
+    {
+      "sourceAnnotationId": "57e65cdb-13bc-44eb-a647-76cca44c83de",
+      "messageSourceId": "1132b45e-e0c1-41cf-a578-f7ae1ca038d3",
+      "leadsToNodeSourceId": "6fdb9be0-7178-4899-9425-303d3308cf3a",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "kind": "branch",
+      "quote": "the early exit conditions",
+      "startOffset": 117,
+      "endOffset": 142,
+      "selectorJson": {
+        "selector": [
+          {
+            "quote": "the early exit conditions",
+            "start": 117,
+            "end": 142
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -119,6 +119,10 @@ jest.mock('./db/queries/messageAnnotation.js', () => ({
 
 jest.mock('./annotations/branchMessageFromSelection.js', () => ({
   branchMessageFromSelectionInTransaction: jest.fn(),
+  // A pure check the suggest handler uses too (A11e): keep the real one.
+  isActiveSelectionIdentityViolation: jest.requireActual<
+    typeof import('./annotations/branchMessageFromSelection.js')
+  >('./annotations/branchMessageFromSelection.js').isActiveSelectionIdentityViolation,
   MessageBranchSelectionConflictError: class MessageBranchSelectionConflictError extends Error {
     constructor(message: string) {
       super(message)

@@ -1,12 +1,21 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import type { PoolClient } from 'pg'
+import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { getClient, query } from '../../db/client.js'
+import {
+  STRUCTURAL_MESSAGE_TYPES,
+  isStructuralMessageMetadata,
+  parseBranchEventMetadata,
+  parseMergeEventMetadata,
+  parseMergeProposalMetadata,
+} from '@branching/shared'
+import { query } from '../../db/client.js'
 import type { MessageRole } from '../../db/models/message.js'
 import type { NodeConfidence, NodeStatus, NodeType } from '../../db/models/node.js'
 import type { WorkspaceRecord } from '../../db/models/workspace.js'
 import { getWorkspaceById, listNodesByWorkspace } from '../../db/queries/internal.js'
+import { withTransaction } from '../../db/transaction.js'
 
 const nodeTypeSchema = z.enum(['decision', 'question', 'option', 'constraint'])
 const nodeStatusSchema = z.enum([
@@ -45,6 +54,34 @@ const workspaceExportMessageSchema = z.object({
   role: messageRoleSchema,
   content: z.string(),
   createdAt: z.string().min(1),
+  /**
+   * FA-01: a structural message's metadata (branch event, merge proposal,
+   * merge event). Ids inside it are source ids and are remapped on import.
+   * Optional: plain messages, and seeds written before this, have none.
+   */
+  metadata: z.record(z.string(), z.unknown()).optional(),
+})
+
+const selectorRangeSchema = z.object({
+  quote: z.string().min(1),
+  start: z.number().int().nonnegative(),
+  end: z.number().int().positive(),
+})
+
+/**
+ * FA-01: a recorded branch point — the highlight on the parent's reply that a
+ * branch was started from (`message_annotations`).
+ */
+const workspaceExportAnnotationSchema = z.object({
+  sourceAnnotationId: z.uuid(),
+  messageSourceId: z.uuid(),
+  leadsToNodeSourceId: z.uuid().nullable(),
+  authorUserId: z.uuid(),
+  kind: z.enum(['branch', 'suggestion', 'suggestion-branch']),
+  quote: z.string().min(1),
+  startOffset: z.number().int().nonnegative().nullable(),
+  endOffset: z.number().int().nonnegative().nullable(),
+  selectorJson: z.object({ selector: z.array(selectorRangeSchema).min(1) }),
 })
 
 const workspaceExportSchema = z.object({
@@ -60,6 +97,15 @@ const workspaceExportSchema = z.object({
   }),
   nodes: z.array(workspaceExportNodeSchema),
   messages: z.array(workspaceExportMessageSchema),
+  annotations: z.array(workspaceExportAnnotationSchema).optional(),
+  /**
+   * Deleted records that surviving structural messages still name: a merge
+   * event outlives its branch, and either event outlives its source message.
+   * Listed so the import can tell them from a broken reference.
+   */
+  missingReferences: z
+    .object({ nodes: z.array(z.uuid()), messages: z.array(z.uuid()) })
+    .optional(),
 })
 
 type ExportMessageRow = {
@@ -68,7 +114,20 @@ type ExportMessageRow = {
   author_user_id: string
   role: MessageRole
   content: string
-  created_at: string
+  created_at: string | Date
+  metadata: unknown
+}
+
+type ExportAnnotationRow = {
+  id: string
+  message_id: string
+  leads_to_node_id: string | null
+  created_by_user_id: string
+  kind: 'branch' | 'suggestion' | 'suggestion-branch'
+  quote: string
+  start_offset: number | null
+  end_offset: number | null
+  selector_json: { selector: Array<{ quote: string; start: number; end: number }> }
 }
 
 type GeneratedIdsRow = {
@@ -103,6 +162,7 @@ export type CreateWorkspaceFromRestoredDataResult = {
   workspace: WorkspaceRecord
   sourceToPersistedNodeId: Record<string, string>
   sourceToPersistedMessageId: Record<string, string>
+  sourceToPersistedAnnotationId: Record<string, string>
 }
 
 const mapWorkspaceRow = (row: WorkspaceRow): WorkspaceRecord => ({
@@ -174,7 +234,109 @@ const validateWorkspaceExportPayload = (payload: WorkspaceExportPayload): Worksp
     }
   }
 
+  const messageNodeById = new Map(payload.messages.map((message) => [message.sourceMessageId, message.nodeSourceId]))
+  const annotationIdSet = new Set<string>()
+  for (const annotation of payload.annotations ?? []) {
+    if (annotationIdSet.has(annotation.sourceAnnotationId)) {
+      throw new Error(`Duplicate annotation source id found: ${annotation.sourceAnnotationId}`)
+    }
+    annotationIdSet.add(annotation.sourceAnnotationId)
+    const messageNodeId = messageNodeById.get(annotation.messageSourceId)
+    if (!messageNodeId) {
+      throw new Error(`Annotation ${annotation.sourceAnnotationId} references unknown message ${annotation.messageSourceId}.`)
+    }
+    if (annotation.leadsToNodeSourceId !== null) {
+      const branch = nodeById.get(annotation.leadsToNodeSourceId)
+      if (!branch || branch.sourceParentNodeId !== messageNodeId) {
+        throw new Error(
+          `Annotation ${annotation.sourceAnnotationId} must lead to a child of its message's node.`,
+        )
+      }
+    }
+  }
+
+  // Every id a structural message names must exist in the payload, or be listed
+  // as deleted, so the import can remap it (`remapStructuralMessage`).
+  const missingNodeIds = new Set(payload.missingReferences?.nodes)
+  const missingMessageIds = new Set(payload.missingReferences?.messages)
+  for (const message of payload.messages) {
+    if (!message.metadata) continue
+    for (const [key, kind] of Object.entries(METADATA_ID_KINDS)) {
+      const value = message.metadata[key]
+      if (value === undefined) continue
+      const known =
+        typeof value === 'string' &&
+        (kind === 'node'
+          ? nodeById.has(value) || missingNodeIds.has(value)
+          : kind === 'message'
+            ? messageIdSet.has(value) || missingMessageIds.has(value)
+            : annotationIdSet.has(value))
+      if (!known) {
+        throw new Error(`Message ${message.sourceMessageId} metadata.${key} references an unknown ${kind}.`)
+      }
+    }
+  }
+
   return payload
+}
+
+/** The metadata keys that hold ids, and what each names (`@branching/shared` metadata schemas). */
+const METADATA_ID_KINDS: Record<string, 'node' | 'message' | 'annotation'> = {
+  sourceNodeId: 'node',
+  branchNodeId: 'node',
+  sourceMessageId: 'message',
+  sourceBranchOriginMessageId: 'message',
+  sourceAnnotationId: 'annotation',
+}
+
+type IdMaps = {
+  node: Record<string, string>
+  message: Record<string, string>
+  annotation: Record<string, string>
+  /** Deleted records (`missingReferences`), each with a fresh id that names nothing. */
+  missing: Record<string, string>
+}
+
+/**
+ * FA-01: a structural message's metadata with every source id swapped for the
+ * persisted one, checked against its event's schema. The content of a merge
+ * event names the origin message id too (`buildMergeEventContent`), so the
+ * content is remapped the same way.
+ */
+const remapStructuralMessage = (
+  message: WorkspaceExportPayload['messages'][number],
+  ids: IdMaps,
+): { content: string; metadata: Record<string, unknown> } => {
+  if (!message.metadata) {
+    return { content: message.content, metadata: {} }
+  }
+  const metadata: Record<string, unknown> = { ...message.metadata }
+  let content = message.content
+  for (const [key, kind] of Object.entries(METADATA_ID_KINDS)) {
+    const sourceId = metadata[key]
+    if (typeof sourceId !== 'string') continue
+    const persistedId = ids[kind][sourceId] ?? ids.missing[sourceId]
+    if (!persistedId) {
+      throw new Error(
+        `Message ${message.sourceMessageId} metadata.${key} names a ${kind} with no imported id.`,
+      )
+    }
+    metadata[key] = persistedId
+    content = content.split(sourceId).join(persistedId)
+  }
+
+  const valid =
+    metadata.eventType === STRUCTURAL_MESSAGE_TYPES.branchEvent
+      ? parseBranchEventMetadata(metadata) !== null
+      : metadata.eventType === STRUCTURAL_MESSAGE_TYPES.mergeProposal
+        ? parseMergeProposalMetadata(metadata) !== null
+        : metadata.eventType === STRUCTURAL_MESSAGE_TYPES.mergeEvent
+          ? parseMergeEventMetadata(metadata) !== null
+          : false
+  if (!valid) {
+    throw new Error(`Message ${message.sourceMessageId} has metadata that is not a valid structural event.`)
+  }
+  return { content, metadata }
 }
 
 const parseWorkspaceExportPayload = (value: unknown): WorkspaceExportPayload => {
@@ -185,7 +347,7 @@ const parseWorkspaceExportPayload = (value: unknown): WorkspaceExportPayload => 
 const listMessagesByWorkspace = async (workspaceId: string): Promise<ExportMessageRow[]> => {
   const result = await query<ExportMessageRow>(
     `
-    SELECT m.id, m.node_id, m.author_user_id, m.role, m.content, m.created_at
+    SELECT m.id, m.node_id, m.author_user_id, m.role, m.content, m.created_at, m.metadata
     FROM messages m
     JOIN nodes n ON n.id = m.node_id
     WHERE n.workspace_id = $1
@@ -194,6 +356,61 @@ const listMessagesByWorkspace = async (workspaceId: string): Promise<ExportMessa
     [workspaceId],
   )
   return result.rows
+}
+
+const listAnnotationsByWorkspace = async (workspaceId: string): Promise<ExportAnnotationRow[]> => {
+  const result = await query<ExportAnnotationRow>(
+    `
+    SELECT
+      a.id,
+      a.message_id,
+      a.leads_to_node_id,
+      a.created_by_user_id,
+      a.kind,
+      a.quote,
+      a.start_offset,
+      a.end_offset,
+      a.selector_json
+    FROM message_annotations a
+    JOIN messages m ON m.id = a.message_id
+    JOIN nodes n ON n.id = m.node_id
+    WHERE n.workspace_id = $1
+      AND a.deleted_at IS NULL
+    ORDER BY a.created_at ASC, a.id ASC
+    `,
+    [workspaceId],
+  )
+  return result.rows
+}
+
+/** `pg` returns timestamptz columns as `Date`, whatever the row types say; the export holds ISO strings. */
+const toIsoTimestamp = (value: string | Date): string => new Date(value).toISOString()
+
+/** A branch event can outlive its highlight (removed later): it then travels without the link. */
+const exportableMetadata = (metadata: object, exportedAnnotationIds: ReadonlySet<string>): Record<string, unknown> => {
+  const { sourceAnnotationId, ...rest } = metadata as Record<string, unknown>
+  return typeof sourceAnnotationId === 'string' && exportedAnnotationIds.has(sourceAnnotationId)
+    ? { ...rest, sourceAnnotationId }
+    : rest
+}
+
+/** The nodes and messages that exported structural messages name but the workspace no longer has. */
+const findMissingReferences = (
+  messages: WorkspaceExportPayload['messages'],
+  nodeIds: ReadonlySet<string>,
+): NonNullable<WorkspaceExportPayload['missingReferences']> => {
+  const messageIds = new Set(messages.map((message) => message.sourceMessageId))
+  const missingNodes = new Set<string>()
+  const missingMessages = new Set<string>()
+  for (const { metadata } of messages) {
+    for (const [key, kind] of Object.entries(METADATA_ID_KINDS)) {
+      const id = metadata?.[key]
+      if (typeof id !== 'string') continue
+      if (kind === 'node' && !nodeIds.has(id)) missingNodes.add(id)
+      if (kind === 'message' && !messageIds.has(id)) missingMessages.add(id)
+    }
+  }
+  return { nodes: [...missingNodes], messages: [...missingMessages] }
 }
 
 export const exportWorkspaceToJsonFile = async (
@@ -211,6 +428,23 @@ export const exportWorkspaceToJsonFile = async (
   }
 
   const messages = await listMessagesByWorkspace(workspaceId)
+  const annotations = await listAnnotationsByWorkspace(workspaceId)
+  const exportedAnnotationIds = new Set(annotations.map((annotation) => annotation.id))
+
+  const exportedMessages = messages.map((message) => ({
+    sourceMessageId: message.id,
+    nodeSourceId: message.node_id,
+    authorUserId: message.author_user_id,
+    role: message.role,
+    content: message.content,
+    createdAt: toIsoTimestamp(message.created_at),
+    // Only structural metadata travels (branch, proposal, merge): the rest
+    // (citations, retrieval) names ids of a conversation that is not re-run.
+    ...(isStructuralMessageMetadata(message.metadata)
+      ? { metadata: exportableMetadata(message.metadata, exportedAnnotationIds) }
+      : {}),
+  }))
+  const missingReferences = findMissingReferences(exportedMessages, new Set(nodes.map((node) => node.id)))
 
   const payload = parseWorkspaceExportPayload({
     formatVersion: 'workspace-export.v1',
@@ -220,8 +454,8 @@ export const exportWorkspaceToJsonFile = async (
       title: workspace.title,
       authorUserId: workspace.authorUserId,
       rootNodeSourceId: workspace.rootNodeId,
-      createdAt: workspace.createdAt,
-      updatedAt: workspace.updatedAt,
+      createdAt: toIsoTimestamp(workspace.createdAt),
+      updatedAt: toIsoTimestamp(workspace.updatedAt),
     },
     nodes: nodes.map((node) => ({
       sourceNodeId: node.id,
@@ -236,17 +470,26 @@ export const exportWorkspaceToJsonFile = async (
       summary: node.summary,
       conclusion: node.conclusion,
       rationale: node.rationale,
-      createdAt: node.createdAt,
-      updatedAt: node.updatedAt,
+      createdAt: toIsoTimestamp(node.createdAt),
+      updatedAt: toIsoTimestamp(node.updatedAt),
     })),
-    messages: messages.map((message) => ({
-      sourceMessageId: message.id,
-      nodeSourceId: message.node_id,
-      authorUserId: message.author_user_id,
-      role: message.role,
-      content: message.content,
-      createdAt: message.created_at,
-    })),
+    messages: exportedMessages,
+    ...(annotations.length > 0
+      ? {
+          annotations: annotations.map((annotation) => ({
+            sourceAnnotationId: annotation.id,
+            messageSourceId: annotation.message_id,
+            leadsToNodeSourceId: annotation.leads_to_node_id,
+            authorUserId: annotation.created_by_user_id,
+            kind: annotation.kind,
+            quote: annotation.quote,
+            startOffset: annotation.start_offset,
+            endOffset: annotation.end_offset,
+            selectorJson: annotation.selector_json,
+          })),
+        }
+      : {}),
+    ...(missingReferences.nodes.length > 0 || missingReferences.messages.length > 0 ? { missingReferences } : {}),
   })
 
   await mkdir(dirname(filePath), { recursive: true })
@@ -325,14 +568,11 @@ const sortNodesForInsert = (
       left.sourceNodeId.localeCompare(right.sourceNodeId),
   )
 
+/** The sort is stable, so messages that share a `createdAt` keep the order of the file. */
 const sortMessagesForInsert = (
   messages: WorkspaceExportPayload['messages'],
 ): WorkspaceExportPayload['messages'] =>
-  [...messages].sort(
-    (left, right) =>
-      left.createdAt.localeCompare(right.createdAt) ||
-      left.sourceMessageId.localeCompare(right.sourceMessageId),
-  )
+  [...messages].sort((left, right) => left.createdAt.localeCompare(right.createdAt))
 
 const resolveAuthor = (
   sourceAuthorId: string,
@@ -340,7 +580,9 @@ const resolveAuthor = (
   preserveOriginalAuthors: boolean,
 ): string => (preserveOriginalAuthors ? sourceAuthorId : targetAuthorUserId)
 
-export const createWorkspaceFromRestoredData = async (
+/** Writes the restored workspace on `client`, as part of the caller's transaction. */
+export const insertRestoredWorkspace = async (
+  client: PoolClient,
   input: CreateWorkspaceFromRestoredDataInput,
 ): Promise<CreateWorkspaceFromRestoredDataResult> => {
   const restoredData = validateWorkspaceExportPayload(input.restoredData)
@@ -358,52 +600,93 @@ export const createWorkspaceFromRestoredData = async (
   const nonRootNodes = sortedNodes.filter((node) => node.sourceNodeId !== rootNode.sourceNodeId)
   const sortedMessages = sortMessagesForInsert(restoredData.messages)
 
-  const client = await getClient()
-  try {
-    await client.query('BEGIN')
+  if (preserveOriginalAuthors) {
+    await ensureUsersExist(client, [
+      restoredData.workspace.authorUserId,
+      ...restoredData.nodes.map((node) => node.authorUserId),
+      ...restoredData.messages.map((message) => message.authorUserId),
+      ...(restoredData.annotations ?? []).map((annotation) => annotation.authorUserId),
+    ])
+  } else {
+    await ensureUsersExist(client, [input.targetAuthorUserId])
+  }
 
-    if (preserveOriginalAuthors) {
-      await ensureUsersExist(client, [
+  const idsResult = await client.query<GeneratedIdsRow>(
+    'SELECT gen_random_uuid() AS workspace_id, gen_random_uuid() AS root_node_id',
+  )
+  if (idsResult.rows.length === 0) {
+    throw new Error('Failed to generate new workspace IDs.')
+  }
+
+  const { workspace_id: workspaceId, root_node_id: rootNodeId } = idsResult.rows[0]
+
+  await client.query(
+    `
+    INSERT INTO workspaces (id, title, root_node_id, author_user_id, created_at, updated_at)
+    VALUES ($1, $2, $3, $4, $5, $6)
+    `,
+    [
+      workspaceId,
+      workspaceTitle,
+      rootNodeId,
+      resolveAuthor(
         restoredData.workspace.authorUserId,
-        ...restoredData.nodes.map((node) => node.authorUserId),
-        ...restoredData.messages.map((message) => message.authorUserId),
-      ])
-    } else {
-      await ensureUsersExist(client, [input.targetAuthorUserId])
+        input.targetAuthorUserId,
+        preserveOriginalAuthors,
+      ),
+      restoredData.workspace.createdAt,
+      restoredData.workspace.updatedAt,
+    ],
+  )
+
+  await client.query(
+    `
+    INSERT INTO nodes (
+      id,
+      workspace_id,
+      author_user_id,
+      parent_node_id,
+      type,
+      title,
+      status,
+      confidence,
+      summary,
+      conclusion,
+      rationale,
+      created_at,
+      updated_at
+    )
+    VALUES ($1, $2, $3, $1, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+    `,
+    [
+      rootNodeId,
+      workspaceId,
+      resolveAuthor(rootNode.authorUserId, input.targetAuthorUserId, preserveOriginalAuthors),
+      rootNode.type,
+      rootNode.title,
+      rootNode.status,
+      rootNode.confidence,
+      rootNode.summary,
+      rootNode.conclusion,
+      rootNode.rationale,
+      rootNode.createdAt,
+      rootNode.updatedAt,
+    ],
+  )
+
+  const sourceToPersistedNodeId: Record<string, string> = {
+    [rootNode.sourceNodeId]: rootNodeId,
+  }
+
+  for (const node of nonRootNodes) {
+    const parentNodeId = sourceToPersistedNodeId[node.sourceParentNodeId]
+    if (!parentNodeId) {
+      throw new Error(`Parent node mapping not found for source node ${node.sourceNodeId}.`)
     }
 
-    const idsResult = await client.query<GeneratedIdsRow>(
-      'SELECT gen_random_uuid() AS workspace_id, gen_random_uuid() AS root_node_id',
-    )
-    if (idsResult.rows.length === 0) {
-      throw new Error('Failed to generate new workspace IDs.')
-    }
-
-    const { workspace_id: workspaceId, root_node_id: rootNodeId } = idsResult.rows[0]
-
-    await client.query(
-      `
-      INSERT INTO workspaces (id, title, root_node_id, author_user_id, created_at, updated_at)
-      VALUES ($1, $2, $3, $4, $5, $6)
-      `,
-      [
-        workspaceId,
-        workspaceTitle,
-        rootNodeId,
-        resolveAuthor(
-          restoredData.workspace.authorUserId,
-          input.targetAuthorUserId,
-          preserveOriginalAuthors,
-        ),
-        restoredData.workspace.createdAt,
-        restoredData.workspace.updatedAt,
-      ],
-    )
-
-    await client.query(
+    const insertedNode = await client.query<IdRow>(
       `
       INSERT INTO nodes (
-        id,
         workspace_id,
         author_user_id,
         parent_node_id,
@@ -415,123 +698,137 @@ export const createWorkspaceFromRestoredData = async (
         conclusion,
         rationale,
         created_at,
-        updated_at
+        updated_at,
+        merged_at
       )
-      VALUES ($1, $2, $3, $1, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+      VALUES (
+        $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
+        CASE WHEN $6::text = 'merged' THEN $12::timestamptz ELSE NULL END
+      )
+      RETURNING id
       `,
       [
-        rootNodeId,
         workspaceId,
-        resolveAuthor(rootNode.authorUserId, input.targetAuthorUserId, preserveOriginalAuthors),
-        rootNode.type,
-        rootNode.title,
-        rootNode.status,
-        rootNode.confidence,
-        rootNode.summary,
-        rootNode.conclusion,
-        rootNode.rationale,
-        rootNode.createdAt,
-        rootNode.updatedAt,
+        resolveAuthor(node.authorUserId, input.targetAuthorUserId, preserveOriginalAuthors),
+        parentNodeId,
+        node.type,
+        node.title,
+        node.status,
+        node.confidence,
+        node.summary,
+        node.conclusion,
+        node.rationale,
+        node.createdAt,
+        node.updatedAt,
       ],
     )
 
-    const sourceToPersistedNodeId: Record<string, string> = {
-      [rootNode.sourceNodeId]: rootNodeId,
+    if (insertedNode.rows.length === 0) {
+      throw new Error(`Failed to insert node for source id ${node.sourceNodeId}.`)
     }
 
-    for (const node of nonRootNodes) {
-      const parentNodeId = sourceToPersistedNodeId[node.sourceParentNodeId]
-      if (!parentNodeId) {
-        throw new Error(`Parent node mapping not found for source node ${node.sourceNodeId}.`)
-      }
+    sourceToPersistedNodeId[node.sourceNodeId] = insertedNode.rows[0].id
+  }
 
-      const insertedNode = await client.query<IdRow>(
-        `
-        INSERT INTO nodes (
-          workspace_id,
-          author_user_id,
-          parent_node_id,
-          type,
-          title,
-          status,
-          confidence,
-          summary,
-          conclusion,
-          rationale,
-          created_at,
-          updated_at
-        )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-        RETURNING id
-        `,
-        [
-          workspaceId,
-          resolveAuthor(node.authorUserId, input.targetAuthorUserId, preserveOriginalAuthors),
-          parentNodeId,
-          node.type,
-          node.title,
-          node.status,
-          node.confidence,
-          node.summary,
-          node.conclusion,
-          node.rationale,
-          node.createdAt,
-          node.updatedAt,
-        ],
+  // A branch event names its branch point before that highlight is written
+  // (the highlight needs its message first), so annotation ids are minted here.
+  const annotations = restoredData.annotations ?? []
+  const sourceToPersistedAnnotationId: Record<string, string> = Object.fromEntries(
+    annotations.map((annotation) => [annotation.sourceAnnotationId, randomUUID()]),
+  )
+
+  // An event naming a deleted record names one in the copy too: a fresh id,
+  // so it can never point into the workspace it was exported from.
+  const missingIds: Record<string, string> = Object.fromEntries(
+    [...(restoredData.missingReferences?.nodes ?? []), ...(restoredData.missingReferences?.messages ?? [])].map(
+      (id) => [id, randomUUID()],
+    ),
+  )
+
+  // Minted up front too, so an event can name a message inserted after it.
+  // Exports hold milliseconds, so messages can tie on `createdAt`, and a read
+  // breaks that tie by id: ascending ids in file order keep the file's order.
+  const messageIds = restoredData.messages.map(() => randomUUID()).sort()
+  const sourceToPersistedMessageId: Record<string, string> = Object.fromEntries(
+    restoredData.messages.map((message, index) => [message.sourceMessageId, messageIds[index]]),
+  )
+  for (const message of sortedMessages) {
+    const nodeId = sourceToPersistedNodeId[message.nodeSourceId]
+    if (!nodeId) {
+      throw new Error(`Node mapping not found for message ${message.sourceMessageId}.`)
+    }
+
+    const { content, metadata } = remapStructuralMessage(message, {
+      node: sourceToPersistedNodeId,
+      message: sourceToPersistedMessageId,
+      annotation: sourceToPersistedAnnotationId,
+      missing: missingIds,
+    })
+    await client.query(
+      `
+      INSERT INTO messages (id, node_id, author_user_id, role, content, created_at, metadata)
+      VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)
+      `,
+      [
+        sourceToPersistedMessageId[message.sourceMessageId],
+        nodeId,
+        resolveAuthor(message.authorUserId, input.targetAuthorUserId, preserveOriginalAuthors),
+        message.role,
+        content,
+        message.createdAt,
+        JSON.stringify(metadata),
+      ],
+    )
+  }
+
+  for (const annotation of annotations) {
+    await client.query(
+      `
+      INSERT INTO message_annotations (
+        id,
+        message_id,
+        leads_to_node_id,
+        kind,
+        quote,
+        start_offset,
+        end_offset,
+        selector_json,
+        created_by_user_id,
+        idempotency_key
       )
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10)
+      `,
+      [
+        sourceToPersistedAnnotationId[annotation.sourceAnnotationId],
+        sourceToPersistedMessageId[annotation.messageSourceId],
+        annotation.leadsToNodeSourceId === null
+          ? null
+          : sourceToPersistedNodeId[annotation.leadsToNodeSourceId],
+        annotation.kind,
+        annotation.quote,
+        annotation.startOffset,
+        annotation.endOffset,
+        JSON.stringify(annotation.selectorJson),
+        resolveAuthor(annotation.authorUserId, input.targetAuthorUserId, preserveOriginalAuthors),
+        `import:${annotation.sourceAnnotationId}`,
+      ],
+    )
+  }
 
-      if (insertedNode.rows.length === 0) {
-        throw new Error(`Failed to insert node for source id ${node.sourceNodeId}.`)
-      }
+  const workspace = await selectWorkspaceById(client, workspaceId)
 
-      sourceToPersistedNodeId[node.sourceNodeId] = insertedNode.rows[0].id
-    }
-
-    const sourceToPersistedMessageId: Record<string, string> = {}
-    for (const message of sortedMessages) {
-      const nodeId = sourceToPersistedNodeId[message.nodeSourceId]
-      if (!nodeId) {
-        throw new Error(`Node mapping not found for message ${message.sourceMessageId}.`)
-      }
-
-      const insertedMessage = await client.query<IdRow>(
-        `
-        INSERT INTO messages (node_id, author_user_id, role, content, created_at)
-        VALUES ($1, $2, $3, $4, $5)
-        RETURNING id
-        `,
-        [
-          nodeId,
-          resolveAuthor(message.authorUserId, input.targetAuthorUserId, preserveOriginalAuthors),
-          message.role,
-          message.content,
-          message.createdAt,
-        ],
-      )
-
-      if (insertedMessage.rows.length === 0) {
-        throw new Error(`Failed to insert message for source id ${message.sourceMessageId}.`)
-      }
-
-      sourceToPersistedMessageId[message.sourceMessageId] = insertedMessage.rows[0].id
-    }
-
-    const workspace = await selectWorkspaceById(client, workspaceId)
-
-    await client.query('COMMIT')
-
-    return {
-      workspace,
-      sourceToPersistedNodeId,
-      sourceToPersistedMessageId,
-    }
-  } catch (error) {
-    await client.query('ROLLBACK')
-    throw error
-  } finally {
-    client.release()
+  return {
+    workspace,
+    sourceToPersistedNodeId,
+    sourceToPersistedMessageId,
+    sourceToPersistedAnnotationId,
   }
 }
+
+export const createWorkspaceFromRestoredData = (
+  input: CreateWorkspaceFromRestoredDataInput,
+): Promise<CreateWorkspaceFromRestoredDataResult> =>
+  withTransaction((client) => insertRestoredWorkspace(client, input))
 
 export type {
   MessageRole,

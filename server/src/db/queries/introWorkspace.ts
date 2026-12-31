@@ -1,9 +1,11 @@
-import { dirname, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { query } from '../client.js'
 import type { WorkspaceRecord } from '../models/workspace.js'
+import { withTransaction } from '../transaction.js'
+import { resolveSeedPath } from './exampleWorkspaces.js'
+import { FORMER_INTRO_SAMPLES, isUntouchedFormerSample } from './formerIntroSamples.js'
+import { deleteWorkspaceForAuthor } from './scoped.js'
 import {
-  createWorkspaceFromRestoredData,
+  insertRestoredWorkspace,
   restoreWorkspaceFromJsonFile,
   type WorkspaceExportPayload,
 } from '../../utils/workspace/importExport.js'
@@ -28,10 +30,7 @@ const mapWorkspaceRow = (row: WorkspaceRow): WorkspaceRecord => ({
   updatedAt: row.updated_at,
 })
 
-const introWorkspacePath = resolve(
-  dirname(fileURLToPath(import.meta.url)),
-  '../seeds/introWorkspace.json',
-)
+const introWorkspacePath = resolveSeedPath('introWorkspace.json')
 
 let introWorkspaceDataPromise: Promise<WorkspaceExportPayload> | null = null
 const loadIntroWorkspaceData = async (): Promise<WorkspaceExportPayload> => {
@@ -41,8 +40,27 @@ const loadIntroWorkspaceData = async (): Promise<WorkspaceExportPayload> => {
   return introWorkspaceDataPromise
 }
 
+const listFormerSampleIds = async (authorUserId: string): Promise<string[]> => {
+  const result = await query<{ id: string }>(
+    `
+    SELECT id
+    FROM workspaces
+    WHERE author_user_id = $1
+      AND title = ANY($2::text[])
+    ORDER BY id
+    `,
+    [authorUserId, Object.keys(FORMER_INTRO_SAMPLES)],
+  )
+  return result.rows.map((row) => row.id)
+}
+
 const introWorkspaceSeedLocks = new Map<string, Promise<WorkspaceRecord>>()
 
+/**
+ * Makes sure the account has the current intro sample, and removes any former
+ * one the user never touched. A former sample with the user's own work in it
+ * stays, beside the current one. Safe to repeat at every login.
+ */
 export const seedIntroWorkspace = async (authorUserId: string): Promise<WorkspaceRecord> => {
   // NOTE: @todo This lock is process-local only; it does not coordinate across multiple server instances.
   const inFlightSeed = introWorkspaceSeedLocks.get(authorUserId)
@@ -76,17 +94,31 @@ export const seedIntroWorkspace = async (authorUserId: string): Promise<Workspac
       [authorUserId, introWorkspaceTitle],
     )
 
-    if (existingResult.rows.length > 0) {
-      return mapWorkspaceRow(existingResult.rows[0])
+    const existing = existingResult.rows.length > 0 ? mapWorkspaceRow(existingResult.rows[0]) : null
+
+    const formerSampleIds = await listFormerSampleIds(authorUserId)
+    if (existing && formerSampleIds.length === 0) {
+      return existing
     }
 
-    const { workspace } = await createWorkspaceFromRestoredData({
-      restoredData: introWorkspaceData,
-      targetAuthorUserId: authorUserId,
-      workspaceTitle: introWorkspaceTitle,
-    })
+    return withTransaction(async (client) => {
+      const current =
+        existing ??
+        (
+          await insertRestoredWorkspace(client, {
+            restoredData: introWorkspaceData,
+            targetAuthorUserId: authorUserId,
+            workspaceTitle: introWorkspaceTitle,
+          })
+        ).workspace
 
-    return workspace
+      for (const formerSampleId of formerSampleIds) {
+        if (await isUntouchedFormerSample(client, formerSampleId)) {
+          await deleteWorkspaceForAuthor(formerSampleId, authorUserId, client)
+        }
+      }
+      return current
+    })
   })()
 
   introWorkspaceSeedLocks.set(authorUserId, seedPromise)

@@ -1,0 +1,330 @@
+{
+  "formatVersion": "workspace-export.v1",
+  "exportedAt": "2026-12-22T10:05:00.000Z",
+  "workspace": {
+    "sourceWorkspaceId": "4e83e3d7-1bab-4d4d-b6ad-9e57b057403b",
+    "title": "Renovate or Move",
+    "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+    "rootNodeSourceId": "8a326979-03aa-4803-a804-07e25c541bfb",
+    "createdAt": "2026-12-22T10:00:00.000Z",
+    "updatedAt": "2026-12-22T10:04:01.000Z"
+  },
+  "nodes": [
+    {
+      "sourceNodeId": "8a326979-03aa-4803-a804-07e25c541bfb",
+      "sourceParentNodeId": "8a326979-03aa-4803-a804-07e25c541bfb",
+      "workspaceSourceId": "4e83e3d7-1bab-4d4d-b6ad-9e57b057403b",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "depth": 0,
+      "type": "decision",
+      "title": "Should we renovate our kitchen or move somewhere bigger?",
+      "status": "exploring",
+      "confidence": "medium",
+      "summary": "The open-plan quote is over budget; moving has costs of its own.",
+      "conclusion": null,
+      "rationale": null,
+      "createdAt": "2026-12-22T10:00:00.000Z",
+      "updatedAt": "2026-12-22T10:04:01.000Z"
+    },
+    {
+      "sourceNodeId": "0c48ade4-8d4f-4a79-9440-c077b6ef6ed8",
+      "sourceParentNodeId": "8a326979-03aa-4803-a804-07e25c541bfb",
+      "workspaceSourceId": "4e83e3d7-1bab-4d4d-b6ad-9e57b057403b",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "depth": 1,
+      "type": "decision",
+      "title": "Can the kitchen wall come out?",
+      "status": "merged",
+      "confidence": "high",
+      "summary": "What the wall does, and what keeping it means for the budget.",
+      "conclusion": "The wall is load-bearing, so removing it is what pushes the project over budget. Keep the current layout and improve storage and light instead: that brings the renovation back within budget.",
+      "rationale": null,
+      "createdAt": "2026-12-22T10:01:00.000Z",
+      "updatedAt": "2026-12-22T10:01:06.000Z"
+    },
+    {
+      "sourceNodeId": "b235c68d-c297-4025-987d-197719c38baa",
+      "sourceParentNodeId": "8a326979-03aa-4803-a804-07e25c541bfb",
+      "workspaceSourceId": "4e83e3d7-1bab-4d4d-b6ad-9e57b057403b",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "depth": 1,
+      "type": "decision",
+      "title": "What does moving really cost?",
+      "status": "exploring",
+      "confidence": "medium",
+      "summary": "The costs of moving beyond the price of the next home.",
+      "conclusion": null,
+      "rationale": null,
+      "createdAt": "2026-12-22T10:02:00.000Z",
+      "updatedAt": "2026-12-22T10:02:04.000Z"
+    },
+    {
+      "sourceNodeId": "4aefbccf-6baf-4bcb-ac8b-0af2d2050fcb",
+      "sourceParentNodeId": "8a326979-03aa-4803-a804-07e25c541bfb",
+      "workspaceSourceId": "4e83e3d7-1bab-4d4d-b6ad-9e57b057403b",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "depth": 1,
+      "type": "decision",
+      "title": "How long will we stay?",
+      "status": "exploring",
+      "confidence": "medium",
+      "summary": "How the time horizon changes the choice.",
+      "conclusion": null,
+      "rationale": null,
+      "createdAt": "2026-12-22T10:03:00.000Z",
+      "updatedAt": "2026-12-22T10:03:02.000Z"
+    }
+  ],
+  "messages": [
+    {
+      "sourceMessageId": "ad8a146d-87da-4e2a-881f-70876dc8268e",
+      "nodeSourceId": "8a326979-03aa-4803-a804-07e25c541bfb",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "Our kitchen is too small, and the quote for an open-plan renovation is over our budget. Should we renovate or move somewhere bigger?",
+      "createdAt": "2026-12-22T10:00:01.000Z"
+    },
+    {
+      "sourceMessageId": "ed59ff74-48cd-46a2-bec0-2010531cab31",
+      "nodeSourceId": "8a326979-03aa-4803-a804-07e25c541bfb",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "assistant",
+      "content": "Renovating is usually less disruptive if the house suits you otherwise. Three things decide it: whether the wall can come out, the full cost of moving, and how long you plan to stay.",
+      "createdAt": "2026-12-22T10:00:02.000Z"
+    },
+    {
+      "sourceMessageId": "4108b235-6ae9-43da-9b0f-625f08aa62ed",
+      "nodeSourceId": "0c48ade4-8d4f-4a79-9440-c077b6ef6ed8",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "whether the wall can come out",
+      "createdAt": "2026-12-22T10:01:00.000Z",
+      "metadata": {
+        "eventType": "branch_event",
+        "sourceNodeId": "8a326979-03aa-4803-a804-07e25c541bfb",
+        "sourceMessageId": "ed59ff74-48cd-46a2-bec0-2010531cab31",
+        "sourceAnnotationId": "1c2cc69d-41b6-4ae0-b172-8d1d23bcbc1e",
+        "sourceContext": "whether the wall can come out",
+        "branchNodeId": "0c48ade4-8d4f-4a79-9440-c077b6ef6ed8"
+      }
+    },
+    {
+      "sourceMessageId": "4a56e347-28cc-417a-b0a7-6c1773751af3",
+      "nodeSourceId": "0c48ade4-8d4f-4a79-9440-c077b6ef6ed8",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "A structural engineer looked at the wall between the kitchen and dining room and says it is load-bearing. Can it still come out?",
+      "createdAt": "2026-12-22T10:01:01.000Z"
+    },
+    {
+      "sourceMessageId": "2cca73d0-386a-4c84-bb35-e45b68bef5fc",
+      "nodeSourceId": "0c48ade4-8d4f-4a79-9440-c077b6ef6ed8",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "assistant",
+      "content": "It can, but it would need a steel beam, temporary supports and an engineer's design. That is often a large part of an open-plan budget. Ask for the wall to be priced as a separate line so you can see its share.",
+      "createdAt": "2026-12-22T10:01:02.000Z"
+    },
+    {
+      "sourceMessageId": "b2319f28-32f6-423b-a805-69c8280511cd",
+      "nodeSourceId": "0c48ade4-8d4f-4a79-9440-c077b6ef6ed8",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "We did. Without the wall work, the quote is back within our budget. Would the kitchen still feel bigger?",
+      "createdAt": "2026-12-22T10:01:03.000Z"
+    },
+    {
+      "sourceMessageId": "6543bcb3-2edd-4df1-b0be-0eeb05d3c0f1",
+      "nodeSourceId": "0c48ade4-8d4f-4a79-9440-c077b6ef6ed8",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "assistant",
+      "content": "It can. Taller cabinets, a slimmer counter on one side and a wider doorway, if the engineer agrees, add storage and light without moving the wall.",
+      "createdAt": "2026-12-22T10:01:04.000Z"
+    },
+    {
+      "sourceMessageId": "a2096d4e-a8ff-44e0-981a-54b8adcd7f88",
+      "nodeSourceId": "0c48ade4-8d4f-4a79-9440-c077b6ef6ed8",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "assistant",
+      "content": "The wall is load-bearing, so removing it is what pushes the project over budget. Keep the current layout and improve storage and light instead: that brings the renovation back within budget.",
+      "createdAt": "2026-12-22T10:01:05.000Z",
+      "metadata": {
+        "eventType": "merge_proposal",
+        "proposalId": "61ac15dd-3ed9-4a80-b394-e231c37bc9d6",
+        "proposedConclusion": "The wall is load-bearing, so removing it is what pushes the project over budget. Keep the current layout and improve storage and light instead: that brings the renovation back within budget.",
+        "mergeStatus": "approved",
+        "revisionRound": 1
+      }
+    },
+    {
+      "sourceMessageId": "b3ed975a-1748-45d5-bef0-178ee26a6b1f",
+      "nodeSourceId": "8a326979-03aa-4803-a804-07e25c541bfb",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "Merged from \"Can the kitchen wall come out?\" (branched from message ed59ff74-48cd-46a2-bec0-2010531cab31): The wall is load-bearing, so removing it is what pushes the project over budget. Keep the current layout and improve storage and light instead: that brings the renovation back within budget.",
+      "createdAt": "2026-12-22T10:01:06.000Z",
+      "metadata": {
+        "eventType": "merge_event",
+        "sourceNodeId": "0c48ade4-8d4f-4a79-9440-c077b6ef6ed8",
+        "sourceBranchTitle": "Can the kitchen wall come out?",
+        "sourceBranchOriginMessageId": "ed59ff74-48cd-46a2-bec0-2010531cab31",
+        "conclusion": "The wall is load-bearing, so removing it is what pushes the project over budget. Keep the current layout and improve storage and light instead: that brings the renovation back within budget.",
+        "mergedAt": "2026-12-22T10:01:06.000Z"
+      }
+    },
+    {
+      "sourceMessageId": "a1aa8ec2-5ee9-430e-a250-a09c4bd25a85",
+      "nodeSourceId": "b235c68d-c297-4025-987d-197719c38baa",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "the full cost of moving",
+      "createdAt": "2026-12-22T10:02:00.000Z",
+      "metadata": {
+        "eventType": "branch_event",
+        "sourceNodeId": "8a326979-03aa-4803-a804-07e25c541bfb",
+        "sourceMessageId": "ed59ff74-48cd-46a2-bec0-2010531cab31",
+        "sourceAnnotationId": "3b50ddde-8150-4cff-94b2-6344ea0c1c7f",
+        "sourceContext": "the full cost of moving",
+        "branchNodeId": "b235c68d-c297-4025-987d-197719c38baa"
+      }
+    },
+    {
+      "sourceMessageId": "f374e445-1708-4b9d-9da4-3b366cc1db2b",
+      "nodeSourceId": "b235c68d-c297-4025-987d-197719c38baa",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "Besides the price of the new place, what should we count?",
+      "createdAt": "2026-12-22T10:02:01.000Z"
+    },
+    {
+      "sourceMessageId": "526743cf-967b-408a-9e2d-e458cf715e66",
+      "nodeSourceId": "b235c68d-c297-4025-987d-197719c38baa",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "assistant",
+      "content": "Selling fees, legal work, surveys, taxes, movers, and the repairs and furniture a new home usually needs. Also compare the monthly payments, because a new loan may have a different rate.",
+      "createdAt": "2026-12-22T10:02:02.000Z"
+    },
+    {
+      "sourceMessageId": "d399c7c7-adb4-4eb8-8bb2-1e05b37c5edf",
+      "nodeSourceId": "b235c68d-c297-4025-987d-197719c38baa",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "How do we compare that fairly with the renovation?",
+      "createdAt": "2026-12-22T10:02:03.000Z"
+    },
+    {
+      "sourceMessageId": "d0cb811a-a9f8-448e-96b7-7ebbeeacd46a",
+      "nodeSourceId": "b235c68d-c297-4025-987d-197719c38baa",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "assistant",
+      "content": "Put both in one table: one-off costs, change in monthly payments, and what you have at the end. Money spent on fees is gone, while a bigger home or a better kitchen keeps some value.",
+      "createdAt": "2026-12-22T10:02:04.000Z"
+    },
+    {
+      "sourceMessageId": "aef3a9e4-902b-4f4b-bfed-2bbe839bb11a",
+      "nodeSourceId": "4aefbccf-6baf-4bcb-ac8b-0af2d2050fcb",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "how long you plan to stay",
+      "createdAt": "2026-12-22T10:03:00.000Z",
+      "metadata": {
+        "eventType": "branch_event",
+        "sourceNodeId": "8a326979-03aa-4803-a804-07e25c541bfb",
+        "sourceMessageId": "ed59ff74-48cd-46a2-bec0-2010531cab31",
+        "sourceAnnotationId": "b054601b-666c-4730-99d6-e1b1b6fea004",
+        "sourceContext": "how long you plan to stay",
+        "branchNodeId": "4aefbccf-6baf-4bcb-ac8b-0af2d2050fcb"
+      }
+    },
+    {
+      "sourceMessageId": "ceb6bf8d-4872-4467-8560-3bf2f525f6bd",
+      "nodeSourceId": "4aefbccf-6baf-4bcb-ac8b-0af2d2050fcb",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "We expect to stay at least five years, but we may need another bedroom later. Does that change things?",
+      "createdAt": "2026-12-22T10:03:01.000Z"
+    },
+    {
+      "sourceMessageId": "b0da7bff-93d6-43ff-864b-0003d0bdfe86",
+      "nodeSourceId": "4aefbccf-6baf-4bcb-ac8b-0af2d2050fcb",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "assistant",
+      "content": "Yes. Five years is enough time to enjoy a new kitchen, but it will not add a bedroom. Work out how likely you are to need the room, and whether any space you already have could become one.",
+      "createdAt": "2026-12-22T10:03:02.000Z"
+    },
+    {
+      "sourceMessageId": "f851ebbc-0126-4b44-b893-1ef12ef2be62",
+      "nodeSourceId": "8a326979-03aa-4803-a804-07e25c541bfb",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "user",
+      "content": "So the wall stays. What is left before we decide?",
+      "createdAt": "2026-12-22T10:04:00.000Z"
+    },
+    {
+      "sourceMessageId": "dc52883e-8059-4351-bf91-85bdaf305537",
+      "nodeSourceId": "8a326979-03aa-4803-a804-07e25c541bfb",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "role": "assistant",
+      "content": "Renovating is now the stronger option, because keeping the layout fits your budget. Two checks remain: the full cost of moving, for a fair comparison, and how long you will stay, since you may need another bedroom. Each has its own branch.",
+      "createdAt": "2026-12-22T10:04:01.000Z"
+    }
+  ],
+  "annotations": [
+    {
+      "sourceAnnotationId": "1c2cc69d-41b6-4ae0-b172-8d1d23bcbc1e",
+      "messageSourceId": "ed59ff74-48cd-46a2-bec0-2010531cab31",
+      "leadsToNodeSourceId": "0c48ade4-8d4f-4a79-9440-c077b6ef6ed8",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "kind": "branch",
+      "quote": "whether the wall can come out",
+      "startOffset": 96,
+      "endOffset": 125,
+      "selectorJson": {
+        "selector": [
+          {
+            "quote": "whether the wall can come out",
+            "start": 96,
+            "end": 125
+          }
+        ]
+      }
+    },
+    {
+      "sourceAnnotationId": "3b50ddde-8150-4cff-94b2-6344ea0c1c7f",
+      "messageSourceId": "ed59ff74-48cd-46a2-bec0-2010531cab31",
+      "leadsToNodeSourceId": "b235c68d-c297-4025-987d-197719c38baa",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "kind": "branch",
+      "quote": "the full cost of moving",
+      "startOffset": 127,
+      "endOffset": 150,
+      "selectorJson": {
+        "selector": [
+          {
+            "quote": "the full cost of moving",
+            "start": 127,
+            "end": 150
+          }
+        ]
+      }
+    },
+    {
+      "sourceAnnotationId": "b054601b-666c-4730-99d6-e1b1b6fea004",
+      "messageSourceId": "ed59ff74-48cd-46a2-bec0-2010531cab31",
+      "leadsToNodeSourceId": "4aefbccf-6baf-4bcb-ac8b-0af2d2050fcb",
+      "authorUserId": "91835ba3-532f-5a61-a289-581cc73e77eb",
+      "kind": "branch",
+      "quote": "how long you plan to stay",
+      "startOffset": 156,
+      "endOffset": 181,
+      "selectorJson": {
+        "selector": [
+          {
+            "quote": "how long you plan to stay",
+            "start": 156,
+            "end": 181
+          }
+        ]
+      }
+    }
+  ]
+}

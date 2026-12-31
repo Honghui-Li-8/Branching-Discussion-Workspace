@@ -18,6 +18,7 @@ import {
 import { messageAnnotationExists as messageAnnotationExistsRecord } from '../db/queries/messageAnnotation.js'
 import {
   branchMessageFromSelectionInTransaction,
+  isActiveSelectionIdentityViolation,
   MessageBranchSelectionConflictError,
   MessageBranchSelectionInvalidInputError,
 } from '../annotations/branchMessageFromSelection.js'
@@ -39,6 +40,9 @@ type AnnotationHandlers = Pick<
 >
 
 const logger = createLogger('trpc-context')
+
+/** Conflict message for a suggestion on a selection that already is one (A11e). */
+export const SELECTION_ALREADY_SUGGESTED = 'SELECTION_ALREADY_SUGGESTED'
 
 export const createAnnotationHandlers = ({
   requireSessionUserId,
@@ -172,6 +176,16 @@ export const createAnnotationHandlers = ({
       })
       return existingSuggestion
     } catch (error) {
+      // A11e (plan review L2): this text is already a suggestion — a conflict
+      // the client can name, not a 500. A token: the client owns the wording.
+      if (isActiveSelectionIdentityViolation(error)) {
+        logger.warn('[annotations] suggest request: selection is already a suggestion.', {
+          message_id: input.messageId,
+          author_user_id: currentUserId,
+          idempotency_key: input.idempotencyKey,
+        })
+        throw new TRPCError({ code: 'CONFLICT', message: SELECTION_ALREADY_SUGGESTED })
+      }
       logger.error('[annotations] suggest request failed.', {
         message_id: input.messageId,
         author_user_id: currentUserId,

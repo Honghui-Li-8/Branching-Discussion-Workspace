@@ -47,7 +47,8 @@ export const LANDING_BLOCKS = [
     anchorId: undefined,
     eyebrow: 'Examples',
     title: 'Use cases',
-    subtitle: 'Seed workspaces, available as starting examples after sign-in.',
+    subtitle:
+      'Starting examples. After sign-in, a sample workspace is in your sidebar; all examples are under New workspace › Start from example.',
     tone: 'subtle',
   },
   {
@@ -55,7 +56,7 @@ export const LANDING_BLOCKS = [
     anchorId: 'roadmap',
     eyebrow: 'Status',
     title: 'Where things stand',
-    subtitle: 'What the product does today, and what it does not.',
+    subtitle: 'What the product does today, and the scope it is designed for.',
     tone: 'default',
   },
   {

@@ -19,5 +19,7 @@ export type VerifiedExternalIdentity = {
   provider: string
   externalUserId: string
   email: string | null
+  // True only when the provider has confirmed the address belongs to this account.
+  emailVerified: boolean
   displayName: string | null
 }

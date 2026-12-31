@@ -4,7 +4,9 @@ import { Card, CardGrid } from './CardGrid'
 // A07 — the two blocks this file supplies bodies for. The four steps are A02's
 // approved proof language, Branch → Explore → Approve → Resume, in the
 // glossary's terms; the use cases are the seed workspaces that exist today.
-// Descriptive, not persuasive.
+// Descriptive, not persuasive. FA-11: their titles are the signed-in app's
+// example titles (`EXAMPLE_WORKSPACES`), and each says where it is after
+// sign-in; App.routes.test.tsx checks the titles against the app's list.
 //
 // A08b split them: "How it works" (anchor id `features`) and "Use cases" are
 // siblings now, each introduced by its own SectionHead, so neither owns a
@@ -25,27 +27,33 @@ const STEPS = [
   {
     icon: ICONS.approve,
     term: 'Approve and bring back',
-    text: 'Ask for a conclusion, then edit, reject or approve it. Approving merges it into the parent topic; "merge" is the supporting term you will see in the interface.',
+    text: 'Ask for a conclusion, then edit it, request a revision or approve it. Approving merges it into the parent topic; "merge" is the supporting term you will see in the interface.',
   },
   {
     icon: ICONS.resume,
     term: 'Resume',
-    text: 'The merged conclusion appears in the parent conversation, labelled with the branch it came from, and the branch becomes read-only.',
+    text: 'The merged conclusion appears in the parent conversation, labelled with the branch it came from. The branch takes no new messages, but you can still branch from its replies.',
   },
 ] as const
 
+const IN_CREATE_MENU = 'After sign-in: under New workspace › Start from example.'
+
 const USE_CASES = [
   {
-    title: 'Project decision',
-    text: 'The question "Should I build this project now?" explored as personal value against team value, with branches for productivity gain, a weekly decision habit and time saved per planning cycle. Several branches were approved and merged back.',
+    title: 'Museum Evening Hours',
+    text: 'The question "Should our town museum stay open late two evenings a week?" split into three branches: whether staff can cover the hours, who would visit, and what the evenings would offer. The staffing branch was concluded, approved and merged back into the main question.',
+    where:
+      'After sign-in: a sample workspace is in your sidebar, and more are under New workspace › Start from example.',
   },
   {
-    title: 'Database selection',
+    title: 'Choose a Database',
     text: 'PostgreSQL on RDS, MongoDB Atlas and DynamoDB, each explored as its own branch with its own risks: operational burden, document-model fit, multi-document transactions.',
+    where: IN_CREATE_MENU,
   },
   {
-    title: 'Project walkthrough',
+    title: 'Project Walkthrough',
     text: 'The architecture of this product as topics: the workspace tree and its conversations, the turn lifecycle and streaming, idempotency and retries, branch provenance.',
+    where: IN_CREATE_MENU,
   },
 ] as const
 
@@ -68,11 +76,7 @@ export const UseCases = () => (
       <Card
         key={useCase.title}
         title={useCase.title}
-        footer={
-          <p className="m-0 text-caption text-text-muted">
-            Available as a starting example after sign-in.
-          </p>
-        }
+        footer={<p className="m-0 text-caption text-text-muted">{useCase.where}</p>}
       >
         <p className="m-0 text-label text-text-secondary">{useCase.text}</p>
       </Card>
