@@ -91,6 +91,12 @@ export const LAYOUT_SIZES: readonly MeasuredSize[] = [
 ]
 
 /**
+ * WCAG 1.4.10 (Reflow) is defined at 320 CSS px, 400% zoom on a 1280 window. Not
+ * in the lists above: the main screens only are checked at it (ADR-0004).
+ */
+export const WCAG_REFLOW_SIZE = { width: 320, height: 800 } as const
+
+/**
  * The viewport guard (A12/3): the case is measuring at the size its loop
  * names, height included, both as Playwright set it and as the page lays out.
  * Every helper that sets the viewport calls it, so a height that stops flowing

@@ -64,6 +64,7 @@ import {
 import {
   LAYOUT_SIZES,
   SIGNED_IN_SIZES,
+  WCAG_REFLOW_SIZE,
   assertTreeVisible,
   evidenceScreenshot,
   expectNoOverflow,
@@ -1405,4 +1406,15 @@ test.describe('responsive sweep — reachability at short heights', () => {
     await expectRegionRowHeight(page, 'conversation under the guide strip at 844 × 390')
     await evidenceScreenshot(page, 844, 'a12-region-row-under-guide')
   })
+})
+
+// WCAG 1.4.10 is defined at 320 px, narrower than the narrowest phone in the matrix.
+test.describe('responsive sweep — WCAG 1.4.10 reflow, 320 × 800', () => {
+  for (const state of SCAN_STATES) {
+    test(`no sideways scrolling, every target reachable: ${state}`, async ({ page }) => {
+      const { region, treeCanvas } = await reachScanState(page, WCAG_REFLOW_SIZE, state)
+      await expectNoShellOverflow(page, `${state} at 320 × 800`)
+      await expectReachableTargets(page, region, `${state} at 320 × 800`, { treeCanvas })
+    })
+  }
 })

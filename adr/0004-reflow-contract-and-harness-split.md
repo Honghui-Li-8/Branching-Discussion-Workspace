@@ -47,6 +47,10 @@ with a tall window: text that wraps badly at one in-between width, for example. 
 touch cases still run at 390 × 844. If a signed-in style starts to use another breakpoint, add its
 size to `SIGNED_IN_SIZES` (`client/web/e2e/support/reflow.ts`); nothing checks that automatically.
 
+**320 px.** WCAG 1.4.10 defines reflow at 320 CSS px, below the narrowest size here. The five
+public routes, and five signed-in screens (the workspace list, the tree, a conversation, a merge
+proposal and the guide), also run at 320 × 800. That checks the main screens, not every state.
+
 ## Consequences
 
 - Every harness ships with seeded violations that assert it can go red. A check that has
