@@ -1102,6 +1102,18 @@ describe('conversation-flow seam (A11d)', () => {
       expect(conclusion?.textContent).not.toBe('No conclusion yet.')
     })
 
+    it('the header quotes a Markdown reply without its markers', async () => {
+      const { openBranch, send, settled } = renderFlow()
+      await openBranch()
+      const { turnId } = await send(QUESTION)
+      await stream(turnId ?? '').complete('1. **Churn** falls with `annual` plans.')
+
+      await waitFor(() =>
+        expect(panel().querySelector('header p[title]')?.textContent).toBe('1. Churn falls with annual plans.'),
+      )
+      await settled()
+    })
+
     it('C1 → C3: Retry on the failed load loads the messages again and frees Send (P1.6)', async () => {
       const { container, backend, calls, settled } = renderFlow()
       backend.failNext('messagesByNode', 'Network down.')

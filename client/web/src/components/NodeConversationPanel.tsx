@@ -35,6 +35,7 @@ import {
 import { MergeReviewContext, type MergeReview } from './merge/mergeReviewContext'
 import { ConversationComposer } from './conversation/ConversationComposer'
 import { COMPOSER_TEXT, deriveComposer } from './conversation/composerState'
+import { markdownToPlainText } from './conversation/markdownToPlainText'
 import { ConversationStatusLine, type ConversationRefusalAnnouncement } from './conversation/ConversationStatusLine'
 import { CHAT_INPUT_MAX_HEIGHT, CHAT_INPUT_MIN_HEIGHT, CHAT_MODELS } from './conversation/conversationComposerConstants'
 import { ConversationMessageList } from './conversation/ConversationMessageList'
@@ -108,8 +109,7 @@ const getNodeConclusion = (messages: TreeMessage[] | undefined, loadError: strin
 
   const lastMessage = [...messages].reverse().find((message) => message.role === 'assistant')
   const rawConclusion = lastMessage?.content ?? messages[messages.length - 1].content
-  const normalizedConclusion = rawConclusion
-    .replace(/```[\s\S]*?```/g, '[code]')
+  const normalizedConclusion = markdownToPlainText(rawConclusion.replace(/```[\s\S]*?```/g, '[code]'))
     .replace(/\s+/g, ' ')
     .trim()
 
