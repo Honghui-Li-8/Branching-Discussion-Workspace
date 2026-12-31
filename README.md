@@ -1,6 +1,8 @@
 # Trellis
 
-Trellis (a branching discussion workspace) is a full-stack MVP for structured reasoning. Instead of forcing every subtopic into one linear chat thread, it lets you branch a focused child discussion from a specific span of assistant output and keep the branch origin attached to the data model.
+Trellis (a branching discussion workspace) is a full-stack AI chat workspace for structured reasoning. Instead of forcing every subtopic into one linear chat thread, it lets you branch a focused child discussion from a specific span of assistant output and keep the branch origin attached to the data model. When the branch reaches a conclusion you approve, that conclusion returns to the parent conversation.
+
+New here? See a [short tour of the app](TOUR.md).
 
 # Status
 
@@ -8,7 +10,7 @@ Paused development since moved to work on a Claude skill & toolkit, also part of
 
 ## Preview
 
-Screenshots and a demo clip are pending the MVP 1.5A visual pass (shadcn/ui integration, design tokens, first-run flow - see [Where this is going](#where-this-is-going)). The current UI is functional but not the intended visual direction yet. Until then, `ARCHITECTURE_DIAGRAM.md` covers the runtime flow, and the seed data under [Example workspace](#example-workspace) reproduces a full demo locally.
+Screenshots of the current app are in [`TOUR.md`](TOUR.md). [`ARCHITECTURE_DIAGRAM.md`](ARCHITECTURE_DIAGRAM.md) covers the runtime flow, and the seed data under [Example workspace](#example-workspace) gives you working content locally.
 
 ## Why branching?
 
@@ -26,11 +28,12 @@ This app treats the discussion tree as part of the product:
 1. Load a workspace, hydrate the node tree, and open a node-scoped conversation.
 2. Send a message, run a backend turn pipeline, stream SSE events, and persist the final assistant reply.
 3. Select assistant text, create a branch node, and bootstrap a child follow-up conversation.
+4. Propose a conclusion for the branch, revise it if needed, and approve it into the parent conversation.
 
 ## Architecture at a glance
 
 - `client/web`: React + Vite frontend for workspace sync, tree rendering, node conversations, and annotation-driven branch UX.
-- `server`: Express + tRPC backend for auth, turn orchestration, SSE streaming, branch services, database access, and async post-processing jobs.
+- `server`: Express + tRPC backend for auth, turn orchestration, SSE streaming, branch and merge services, database access, and async post-processing jobs.
 - `shared`: Shared schemas, metadata contracts, and common types that keep the frontend and backend boundary aligned.
 
 ```text
@@ -57,6 +60,12 @@ This app treats the discussion tree as part of the product:
 +----------------+   +----------------+
 ```
 
+More detail:
+
+- [`ARCHITECTURE.md`](ARCHITECTURE.md) - system design, turn lifecycle, and trade-offs.
+- [`ARCHITECTURE_DIAGRAM.md`](ARCHITECTURE_DIAGRAM.md) - runtime and branch flow diagrams.
+- [`adr/`](adr/README.md) - architecture decision records.
+
 ## Local setup
 
 ### Prerequisites
@@ -64,7 +73,7 @@ This app treats the discussion tree as part of the product:
 - Node.js 20+
 - Corepack
 - Yarn 4.12.0
-- PostgreSQL
+- PostgreSQL with the [pgvector](https://github.com/pgvector/pgvector) extension available (the migrations enable it)
 
 ### Install
 
@@ -108,6 +117,7 @@ Optional:
 
 - `SERVER_LOG_LEVEL`
 - `CHAT_ALLOWED_MODELS`
+- `CHAT_MODEL=placeholder` and `MERGE_CONCLUSION_MODEL=placeholder` to run with deterministic replies and no OpenAI calls
 - `RAG_*` settings if you want to exercise retrieval paths
 
 ### Local developer sign-in
@@ -184,60 +194,32 @@ On first local sign-in, the server seeds an intro workspace for the dev user if 
 
 - `yarn dev` - run the web client
 - `yarn dev:server` - run the backend
-- `yarn test` - run unit tests, boundary checks, type checks, and optional deprecation/spell checks
+- `yarn test` - run unit and e2e tests, boundary checks, type checks, lint, and optional deprecation/spell checks
 - `yarn test:unit`
 - `yarn test:e2e`
 - `yarn check:type`
 - `yarn lint`
 - `yarn check:ownership-boundary`
 
-## Current status
+## Design scope
 
-Serious MVP, not a production-ready product. Supabase-backed OAuth is wired for browser sign-in and backend token verification, with local dev auth also available; the app is configured for localhost-first development. See MVP completeness and production gaps below for what's implemented and what's deferred.
+Trellis implements the full branching loop: authenticated workspaces, node-scoped conversations, idempotent streamed turns with event replay, branching from a selection, and merging an approved conclusion back.
 
-## MVP completeness and production gaps
+It is deliberately compact in these areas:
 
-This repo is best described as a 0-to-1 technical MVP of a branching AI workspace. The implemented product slice is:
+- **Deployment:** one API process, one Postgres database, and an optional worker. Sessions are held in memory, so restarting the API signs users out.
+- **Accounts:** each workspace is private to the account that created it. Sign-in is Google through Supabase, or the local developer path above.
+- **Models:** OpenAI `gpt-*` models behind a small provider interface. Each new account starts with a 100,000-token credit; turns draw it down and need a positive balance.
+- **Context:** each turn uses recent messages from its own node within a fixed token budget. Vector retrieval is available and off by default.
+- **Control:** the user decides when to branch, revise, and approve. The model does not call tools or act on its own.
 
-- authenticated workspace access
-- workspace tree loading and node-scoped conversations
-- idempotent conversation turns
-- staged user/assistant message persistence
-- model-backed assistant generation
-- SSE status/token streaming with persisted event replay
-- branch-from-selection flow with durable provenance
-
-The remaining gap to a production platform is mostly operational and AI-depth work:
-
-- shared session storage or fully externalized session validation
-- distributed event pub/sub for multi-instance live streaming
-- a real queue for postprocess jobs
-- cloud deployment and CI/CD
-- production observability
-- mature retrieval/memory policy
-- true agentic workflows if the product requires autonomous planning or tool use
-
-## Where this is going
-
-The current phase is MVP 1.5A, Product Face. The branching engine (workspace, node tree, node-scoped conversation, turn pipeline, SSE streaming, branch provenance) is built. This phase makes that engine legible and demoable: UI foundation, public routes, first-run flow, accessibility baseline. It adds no new AI capability.
-(MVP 1.5 A-D was finished, but needs a core capability upgrade on MVP 2, and priority shifted on project, so work stays as trails not yet merged in)
-
-Past MVP 1.5, the AI-depth direction, in order:
-
-1. Memory and context - replace the current full-history-until-token-cap context with a scored system: relevance/importance/recency-weighted memory candidates, a budget allocator, a faithfulness gate before anything reaches the prompt. The schema and scoring weights are already locked; the assembler itself isn't built.
-2. Tools and simple action orchestration - let a turn call a small, defined set of tools and chain a couple of them within one turn, not an open-ended agent loop. The goal is composable actions inside the existing turn pipeline, not a planner.
-3. MCP integration, for example Notion - one external MCP connection, used to show that a branch's approved conclusion can leave the app and land somewhere the user already works. A use-case proof, not an integrations platform.
-
-Deployment direction: the app should run either fully self-hosted, including a small local model for lightweight per-turn tasks like summarization or importance scoring, or fully hosted against a frontier API for turns that need real reasoning quality. The model allowlist and provider check that already gate which OpenAI models a request can use (`server/src/chat/config.ts`) are the seam this generalizes from: a size/cost-aware router in place of a single hardcoded provider.
-
-Full multi-agent orchestration, multiple coordinated agents planning and executing across tools, is the long-term ceiling for this idea, not a near-term deliverable. It depends on the three items above existing first and isn't scheduled.
+[Design Scope And Trade-offs](ARCHITECTURE.md#design-scope-and-trade-offs) covers the reasoning behind the system choices and where to change them.
 
 ## Example workspace
 
-- `server/src/db/seeds/project-walkthrough.json` - a registered example seed, available through `workspaceCreateFromExample`, that reproduces the branch -> explore -> approve -> resume flow with real data instead of an empty workspace.
-- `server/src/db/seeds/project-walkthrough-script.json` - the same example seed with a scripted walkthrough embedded as node conversations, so each node explains what to look at next.
-- `ARCHITECTURE.md` - concise system architecture and production gap notes.
-- `ARCHITECTURE_DIAGRAM.md` - runtime flow diagrams.
+Every account gets an intro workspace on first sign-in. It shows the whole flow with saved conversations: branch, explore, approve, and resume in the parent.
+
+More examples are in the app under **New workspace > Start from example**. One of them, `server/src/db/seeds/project-walkthrough.json`, is a tour of this project's architecture organized as a tree of topics.
 
 ## Engineering notes
 
@@ -250,4 +232,4 @@ Full multi-agent orchestration, multiple coordinated agents planning and executi
 
 ## Why this exists
 
-I built it to practice the kinds of problems that do not show up in tutorial apps: workflow orchestration, streaming, persistence, branching provenance, shared contracts, and frontend state that has to stay aligned with backend events.
+I built it to work on problems that tutorial apps rarely reach: workflow orchestration, streaming, persistence, branching provenance, shared contracts, and frontend state that has to stay aligned with backend events.
