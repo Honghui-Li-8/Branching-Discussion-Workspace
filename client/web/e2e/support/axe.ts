@@ -11,7 +11,7 @@
  * with "NaN" contrast results. The version is asserted before use.
  *
  * Nothing runs unless `A13_BROWSER_AXE=1`. With it, the reflow, narrow-region
- * and sweep specs audit each case's final state at 390 and 1440 wide (and the
+ * and sweep specs audit each case's final state at 360, 390 and 1440 wide (and the
  * overlay moments a case closes before it ends), and append one JSON line per
  * audit to a file per worker. Nothing is asserted: the lines are triaged into
  * the A13 record. Not a spec file (`testMatch` is `*.e2e.ts`).
@@ -29,8 +29,8 @@ export const AXE_VERSION = '4.12.1'
 /** Whether the opt-in audit is on for this run. */
 export const BROWSER_AXE = process.env.A13_BROWSER_AXE === '1'
 
-/** The widths audited: ADR-0004's xs verification width and the design width. */
-export const AUDIT_WIDTHS: ReadonlySet<number> = new Set([390, 1440])
+/** The widths audited: the narrowest phone (the size matrix), 390 (the cases fixed at it) and the design width. */
+export const AUDIT_WIDTHS: ReadonlySet<number> = new Set([360, 390, 1440])
 
 /**
  * The path of axe-core's browser bundle, resolved from `base` (default: jest-axe's

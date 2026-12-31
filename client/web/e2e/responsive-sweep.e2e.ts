@@ -61,7 +61,9 @@ import {
   expectRegionModel,
 } from './support/regions'
 import {
+  LAYOUT_SIZES,
   MEASURED_SIZES,
+  SIGNED_IN_SIZES,
   assertTreeVisible,
   evidenceScreenshot,
   expectNoOverflow,
@@ -129,7 +131,7 @@ const SIGNED_IN_PUBLIC = [
 ] as const
 
 // A13 stage 2 (slice 5): the opt-in browser audit of each case's final state at
-// 390 and 1440. Returns at once unless A13_BROWSER_AXE=1; asserts nothing.
+// 360, 390 and 1440. Returns at once unless A13_BROWSER_AXE=1; asserts nothing.
 test.afterEach(auditAfterEach)
 
 test.describe('responsive sweep — public states', () => {
@@ -502,7 +504,7 @@ const markMenuScroller = (menu: Locator) =>
   })
 
 test.describe('responsive sweep — signed-in states', () => {
-  for (const { name, width, height } of MEASURED_SIZES) {
+  for (const { name, width, height } of SIGNED_IN_SIZES) {
     const size = { width, height }
     const at = `${name} (${width} × ${height})`
     const narrow = isNarrow(width)
@@ -580,49 +582,6 @@ test.describe('responsive sweep — signed-in states', () => {
       await expectOverlayInViewport(popover, `create popover at ${at}`, undefined, { timeout: 1500 })
     })
 
-    test(`inline rename: focus after Escape is not on the page (S5) at ${at}`, async ({ page }) => {
-      await signIn(page, size)
-      await expectListLanding(page, width, `S5 rename ${at}`)
-      const rename = sidebarOverlays(page).find((overlay) => overlay.label === 'inline rename')!
-      const field = await rename.open()
-      await rename.close()
-      await expect(field).toHaveCount(0)
-      await expect(page.getByRole('button', POPULATED_ROW)).toBeVisible()
-      const focused = await page.evaluate(() => {
-        const el = document.activeElement
-        return !el || el === document.body ? 'body' : `${el.tagName.toLowerCase()}[${el.getAttribute('aria-label') ?? el.textContent?.trim().slice(0, 40) ?? ''}]`
-      })
-      test.info().annotations.push({ type: 'focus after Escape', description: focused })
-      expect(focused, `focus after cancelling a rename at ${at}`).not.toBe('body')
-    })
-
-    // A11e (walk finding F2): Enter saves the rename and leaves focus on the renamed
-    // row. It must not also open the workspace: the browser's default Enter used to
-    // land on the row once focus moved there, which below `lg` left the list.
-    test(`inline rename: Enter saves, keeps focus on the row and does not open it (S5) at ${at}`, async ({
-      page,
-    }) => {
-      await signIn(page, size)
-      await expectListLanding(page, width, `S5 rename Enter ${at}`)
-      const rename = sidebarOverlays(page).find((overlay) => overlay.label === 'inline rename')!
-      const field = await rename.open()
-      const renamed = `${POPULATED[0].title} renamed`
-      await field.fill(renamed)
-      const urlBefore = page.url()
-
-      await field.press('Enter')
-
-      await expect(field).toHaveCount(0)
-      // By id: the mocked save changes nothing, so the refetched list keeps the old name.
-      const row = page.locator(`li[data-workspace-id="${POPULATED[0].id}"] button`).first()
-      await expect(row).toBeFocused()
-      // Long enough for a stray activation to have navigated.
-      await page.waitForTimeout(300)
-      await expect(row).toBeFocused()
-      expect(page.url(), `Enter in a rename opened the workspace at ${at}`).toBe(urlBefore)
-      if (narrow) await expectRegionModel(page, 'workspaces', `S5 rename Enter ${at}`)
-    })
-
     test(`long workspace name (S6) at ${at}`, async ({ page }) => {
       await signIn(page, size, { workspaces: LONG_TITLE_WORKSPACES, fixtures: TREE_FIXTURES })
       await expectListLanding(page, width, `S6 ${at}`)
@@ -681,7 +640,7 @@ test.describe('responsive sweep — signed-in states', () => {
       const quote = page.locator('[data-followup-quote]')
       const scrolls = await quote.evaluate((el) => el.scrollHeight > el.clientHeight + 1)
       // The whole reply is quoted here: it overflows at the audited widths.
-      if (width === 390 || width === 1440) expect(scrolls, `the quote scrolls at ${at}`).toBe(true)
+      if (width === 360 || width === 1440) expect(scrolls, `the quote scrolls at ${at}`).toBe(true)
       if (scrolls) {
         await expect(quote).toHaveRole('region')
         await expect(quote).toHaveAccessibleName('Selected text')
@@ -796,6 +755,56 @@ test.describe('responsive sweep — signed-in states', () => {
       })
       held.messagesByNode.release()
       soft.done(`loading states at ${at}`)
+    })
+  }
+
+  // Focus and saving, not layout: one size in each layout is enough.
+  for (const { name, width, height } of LAYOUT_SIZES) {
+    const size = { width, height }
+    const at = `${name} (${width} × ${height})`
+    const narrow = isNarrow(width)
+
+    test(`inline rename: focus after Escape is not on the page (S5) at ${at}`, async ({ page }) => {
+      await signIn(page, size)
+      await expectListLanding(page, width, `S5 rename ${at}`)
+      const rename = sidebarOverlays(page).find((overlay) => overlay.label === 'inline rename')!
+      const field = await rename.open()
+      await rename.close()
+      await expect(field).toHaveCount(0)
+      await expect(page.getByRole('button', POPULATED_ROW)).toBeVisible()
+      const focused = await page.evaluate(() => {
+        const el = document.activeElement
+        return !el || el === document.body ? 'body' : `${el.tagName.toLowerCase()}[${el.getAttribute('aria-label') ?? el.textContent?.trim().slice(0, 40) ?? ''}]`
+      })
+      test.info().annotations.push({ type: 'focus after Escape', description: focused })
+      expect(focused, `focus after cancelling a rename at ${at}`).not.toBe('body')
+    })
+
+    // A11e (walk finding F2): Enter saves the rename and leaves focus on the renamed
+    // row. It must not also open the workspace: the browser's default Enter used to
+    // land on the row once focus moved there, which below `lg` left the list.
+    test(`inline rename: Enter saves, keeps focus on the row and does not open it (S5) at ${at}`, async ({
+      page,
+    }) => {
+      await signIn(page, size)
+      await expectListLanding(page, width, `S5 rename Enter ${at}`)
+      const rename = sidebarOverlays(page).find((overlay) => overlay.label === 'inline rename')!
+      const field = await rename.open()
+      const renamed = `${POPULATED[0].title} renamed`
+      await field.fill(renamed)
+      const urlBefore = page.url()
+
+      await field.press('Enter')
+
+      await expect(field).toHaveCount(0)
+      // By id: the mocked save changes nothing, so the refetched list keeps the old name.
+      const row = page.locator(`li[data-workspace-id="${POPULATED[0].id}"] button`).first()
+      await expect(row).toBeFocused()
+      // Long enough for a stray activation to have navigated.
+      await page.waitForTimeout(300)
+      await expect(row).toBeFocused()
+      expect(page.url(), `Enter in a rename opened the workspace at ${at}`).toBe(urlBefore)
+      if (narrow) await expectRegionModel(page, 'workspaces', `S5 rename Enter ${at}`)
     })
   }
 })

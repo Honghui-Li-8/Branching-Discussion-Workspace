@@ -86,6 +86,7 @@ import {
 import {
   LG,
   MEASURED_SIZES,
+  SIGNED_IN_SIZES,
   assertConversationRegion,
   assertTreeVisible,
   evidenceScreenshot,
@@ -183,7 +184,7 @@ const scrollConversationToEnd = async (page: Page) => {
 }
 
 // A13 stage 2 (slice 5): the opt-in browser audit of each case's final state at
-// 390 and 1440. Returns at once unless A13_BROWSER_AXE=1; asserts nothing.
+// 360, 390 and 1440. Returns at once unless A13_BROWSER_AXE=1; asserts nothing.
 test.afterEach(auditAfterEach)
 
 test.describe('reflow contract (ADR-0004) — public routes', () => {
@@ -220,7 +221,7 @@ test.describe('reflow contract (ADR-0004) — public routes', () => {
 })
 
 test.describe('reflow contract (ADR-0004) — signed-in workspace shell', () => {
-  for (const { name, width, height } of MEASURED_SIZES) {
+  for (const { name, width, height } of SIGNED_IN_SIZES) {
     test(`workspace at ${name} (${width}px)`, async ({ page }) => {
       await mockAuthenticated(page)
       await page.setViewportSize({ width, height })
@@ -241,7 +242,7 @@ test.describe('reflow contract (ADR-0004) — signed-in workspace shell', () => 
   // A10: the populated shell — sidebar rows and an active workspace — was
   // measured at zero widths before this loop; the empty state above is the
   // only signed-in layout the harness knew.
-  for (const { name, width, height } of MEASURED_SIZES) {
+  for (const { name, width, height } of SIGNED_IN_SIZES) {
     test(`workspace (populated) at ${name} (${width}px)`, async ({ page }) => {
       await mockAuthenticated(page, { workspaces: POPULATED, fixtures: TREE_FIXTURES })
       await page.setViewportSize({ width, height })
@@ -268,7 +269,7 @@ test.describe('reflow contract (ADR-0004) — signed-in workspace shell', () => 
   // control, the conversation panel, the provenance bar and the reply's branch
   // action. Each is asserted on screen before the page is measured, so a
   // fixture that stopped matching cannot pass as a measurement of an empty tree.
-  for (const { name, width, height } of MEASURED_SIZES) {
+  for (const { name, width, height } of SIGNED_IN_SIZES) {
     test(`workspace (node open) at ${name} (${width}px)`, async ({ page }) => {
       await mockAuthenticated(page, { workspaces: POPULATED, fixtures: TREE_FIXTURES })
       await page.setViewportSize({ width, height })
@@ -298,7 +299,7 @@ test.describe('reflow contract (ADR-0004) — signed-in workspace shell', () => 
 
       await expectNoShellOverflow(page, `workspace (node open: branch) ${width}px`)
 
-      if (width === 1440 || width === 390) {
+      if (width === 1440 || width === 360) {
         // The bar sits outside the list's scroll container: scrolling the
         // conversation to its end must leave it in view.
         await scrollConversationToEnd(page)
@@ -527,8 +528,8 @@ test.describe('narrow region moves (A12a) — focus lands on a defined target', 
   })
 })
 
-// A11c: the merge generation states (A11b spec, S5–S7) measured at every width
-// and at 200%, as the shell above is. Each state is asserted on screen first —
+// A11c: the merge generation states (A11b spec, S5–S7) measured at every
+// signed-in size, as the shell above is. Each state is asserted on screen first —
 // the control, its ARIA state and the visible line — so a fixture that stopped
 // matching cannot pass as a measurement of the plain open branch.
 // A12a/5 (plan commit 9): the reflow contract per region. Below `lg` each region is
@@ -537,7 +538,7 @@ test.describe('narrow region moves (A12a) — focus lands on a defined target', 
 // reached through the region bar, with every bar control and Recenter at least
 // 24 × 24 (A-T3e). The containers table is asserted in each state.
 test.describe('reflow contract (ADR-0004) — every narrow region (A12a)', () => {
-  for (const { name, width, height } of MEASURED_SIZES.filter(({ width }) => isNarrow(width))) {
+  for (const { name, width, height } of SIGNED_IN_SIZES.filter(({ width }) => isNarrow(width))) {
     test(`workspaces → tree → conversation → tree → workspaces at ${name} (${width}px)`, async ({ page }) => {
       await mockAuthenticated(page, { workspaces: POPULATED, fixtures: TREE_FIXTURES })
       await page.setViewportSize({ width, height })
@@ -594,7 +595,7 @@ test.describe('reflow contract (ADR-0004) — every narrow region (A12a)', () =>
 })
 
 test.describe('reflow contract (ADR-0004) — merge generation states (A11c)', () => {
-  for (const { name, width, height } of MEASURED_SIZES) {
+  for (const { name, width, height } of SIGNED_IN_SIZES) {
     test(`merge available (S5) at ${name} (${width}px)`, async ({ page }) => {
       const { panel, branchCard } = await openMergeableBranch(page, width, undefined, height)
       const merge = panel.getByRole('button', MERGE_BUTTON)
@@ -868,11 +869,11 @@ const expectParentSelectedInTree = (page: Page, width: number) =>
   })
 
 // A11b: the review states (S8–S12) and the arrival in the parent (S17), measured
-// at every width and at 200% as the generation states above are, plus the
+// at every signed-in size as the generation states above are, plus the
 // keyboard-only loop. Each state is asserted on screen first, so a fixture that
 // stopped matching cannot pass as a measurement of something else.
 test.describe('reflow contract (ADR-0004) — merge review and resume (A11b)', () => {
-  for (const { name, width, height } of MEASURED_SIZES) {
+  for (const { name, width, height } of SIGNED_IN_SIZES) {
     test(`proposal pending (S8) at ${name} (${width}px)`, async ({ page }) => {
       const { panel, card } = await proposeMerge(page, width, undefined, height)
 
@@ -1535,7 +1536,7 @@ const measureOffPathThenReturn = async (
 }
 
 // A09: the welcome's new hierarchy, the first-run offer and the guide strip
-// at every step, off-path, hidden and finished — at every width and at 200%.
+// at every step, off-path, hidden and finished — at every signed-in size.
 // Each state is asserted on screen first (its text, controls and indicator),
 // so a fixture or record that stopped matching cannot pass as a measurement
 // of an empty strip.
@@ -1820,9 +1821,9 @@ test.describe('reflow contract (ADR-0004) — conversation (A11d)', () => {
     await expectNoShellOverflowWithMenu(page, 'follow-up menu, 1440 → 390 → 1440')
   })
 
-  // C4, C5, C6, C7 and C13 at every width, xs and 200% included: no page or
+  // C4, C5, C6, C7 and C13 at every signed-in size: no page or
   // region overflow, the composer's controls at least 24×24, and the state's
-  // own text on screen. Evidence screenshots at 1440, 768 and 390.
+  // own text on screen. Evidence screenshots at 1440 and 360.
   const STATE_CASES: Array<{ script: TurnScript; state: string; shot: string }> = [
     { script: 'hold', state: 'C4 sending (held)', shot: 'a11d-c4-sending' },
     { script: 'generating', state: 'C5 generating', shot: 'a11d-c5-generating' },
@@ -1831,7 +1832,7 @@ test.describe('reflow contract (ADR-0004) — conversation (A11d)', () => {
     { script: 'stream-lost', state: 'C13 stream lost', shot: 'a11d-c13-stream-lost' },
   ]
   for (const { script, state, shot } of STATE_CASES) {
-    for (const { name, width, height } of MEASURED_SIZES) {
+    for (const { name, width, height } of SIGNED_IN_SIZES) {
       test(`${state} at ${name} (${width}px)`, async ({ page }) => {
         const { panel, composer, send } = await openBranchWithTurn(page, width, script, { height })
         await composer.fill(A11D_QUESTION)
@@ -1863,10 +1864,10 @@ test.describe('reflow contract (ADR-0004) — conversation (A11d)', () => {
     }
   }
 
-  // The follow-up menu in the real panel, at every width: inside the message
+  // The follow-up menu in the real panel, at every signed-in size: inside the message
   // list, no overflow (its chip row scrolls sideways by design), its close and
   // chips at least 24×24, and M1's reason shown with an empty follow-up.
-  for (const { name, width, height } of MEASURED_SIZES) {
+  for (const { name, width, height } of SIGNED_IN_SIZES) {
     test(`follow-up menu open (M1) at ${name} (${width}px)`, async ({ page }) => {
       const { panel } = await openMergeableBranch(page, width, undefined, height)
       await panel.getByRole('button', { name: 'Branch from this reply', exact: true }).click()
@@ -1952,9 +1953,9 @@ test.describe('reflow contract (ADR-0004) — conversation (A11d)', () => {
     }
   })
 
-  // A12/3 (spec M3e): C1, the conversation's load failure, at every supported
+  // A12/3 (spec M3e): C1, the conversation's load failure, at every signed-in
   // size. The combined case above keeps its 390 and 1440 target sizes.
-  for (const { name, width, height } of MEASURED_SIZES) {
+  for (const { name, width, height } of SIGNED_IN_SIZES) {
     test(`load failed (C1) at ${name} (${width}px)`, async ({ page }) => {
       await page.clock.install()
       const failed = await openBranchWithTurn(page, width, 'generating', { loadFails: true, height })
@@ -2178,7 +2179,7 @@ test.describe('A11d conversation inside the narrow regions (A12a)', () => {
 })
 
 test.describe('reflow contract (ADR-0004) — guided first run (A09)', () => {
-  for (const { name, width, height } of MEASURED_SIZES) {
+  for (const { name, width, height } of SIGNED_IN_SIZES) {
     test(`welcome (W0) at ${name} (${width}px)`, async ({ page }) => {
       await mockAuthenticated(page, { guidance: 'fresh' })
       await page.setViewportSize({ width, height })

@@ -62,10 +62,31 @@ export const SWEEP_SIZES: readonly MeasuredSize[] = [
   { name: 'wide', width: 1920, height: 1080 },
 ]
 
-/** Every supported size (A12 spec §2): `ALL_WIDTHS` at 900, then `SWEEP_SIZES`. The per-width loops iterate this. */
+/** Every supported size (A12 spec §2): `ALL_WIDTHS` at 900, then `SWEEP_SIZES`. The public pages are measured at all of them. */
 export const MEASURED_SIZES: readonly MeasuredSize[] = [
   ...ALL_WIDTHS.map((entry) => ({ ...entry, height: 900 })),
   ...SWEEP_SIZES,
+]
+
+/**
+ * The sizes the signed-in states run at (ADR-0004, amended 2026-12-30). The
+ * signed-in shell has one viewport breakpoint, `lg`, so these are both sides of
+ * it: the narrowest phone, 200% zoom at its real height, a phone in landscape
+ * (the shortest), `lg` itself (the tightest docked layout) and the design canvas.
+ * A signed-in style that starts to use another breakpoint needs its size here.
+ */
+export const SIGNED_IN_SIZES: readonly MeasuredSize[] = [
+  { name: 'xs-360', width: 360, height: 800 },
+  { name: '200% zoom @1440, real height', width: 720, height: 450 },
+  { name: 'phone landscape', width: 844, height: 390 },
+  { name: 'lg', width: 1024, height: 900 },
+  { name: 'design', width: 1440, height: 900 },
+]
+
+/** For signed-in behaviour that does not depend on the size: one size in each layout, narrow and docked. */
+export const LAYOUT_SIZES: readonly MeasuredSize[] = [
+  { name: 'xs-360', width: 360, height: 800 },
+  { name: 'design', width: 1440, height: 900 },
 ]
 
 /**

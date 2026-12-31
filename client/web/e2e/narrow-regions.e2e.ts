@@ -104,7 +104,7 @@ const pageOverflow = (page: Page) =>
   })
 
 // A13 stage 2 (slice 5): the opt-in browser audit of each case's final state at
-// 390 and 1440. Returns at once unless A13_BROWSER_AXE=1; asserts nothing.
+// 360, 390 and 1440. Returns at once unless A13_BROWSER_AXE=1; asserts nothing.
 test.afterEach(auditAfterEach)
 
 /**
