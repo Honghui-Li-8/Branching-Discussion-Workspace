@@ -1,9 +1,10 @@
 /**
  * A12 — the responsive sweep (detect): every state the reflow harness never
- * rendered, at every supported size (A12 spec §2, `MEASURED_SIZES`).
+ * rendered: the public ones at every supported size (A12 spec §2), the signed-in
+ * ones at `SIGNED_IN_SIZES` (ADR-0004).
  *
- * `a11y-reflow.e2e.ts` measures the states its own tickets built; A12/3 fed the
- * four sweep sizes into its loops. This file holds the rest (A12 spec §3):
+ * `a11y-reflow.e2e.ts` measures the states its own tickets built, at the same
+ * sizes. This file holds the rest (A12 spec §3):
  *   - the public states no case rendered (A12/4): the auth bootstrap, the OAuth
  *     callback's pending state, the "Sign-in failed" alert, the session-expired
  *     notice, the signed-in not-found page and the signed-in visitor on
@@ -62,7 +63,6 @@ import {
 } from './support/regions'
 import {
   LAYOUT_SIZES,
-  MEASURED_SIZES,
   SIGNED_IN_SIZES,
   assertTreeVisible,
   evidenceScreenshot,
@@ -75,6 +75,7 @@ import {
   expectViewport,
   isHitAtCentre,
   isNarrow,
+  measureAtEachSize,
   openNode,
   toTree,
 } from './support/reflow'
@@ -135,93 +136,114 @@ const SIGNED_IN_PUBLIC = [
 test.afterEach(auditAfterEach)
 
 test.describe('responsive sweep — public states', () => {
-  for (const { name, width, height } of MEASURED_SIZES) {
-    const size = { width, height }
-    const at = `${name} (${width} × ${height})`
+  test('auth bootstrap (P3) at every supported size', async ({ page }) => {
+    await mockSignedOut(page, { auth: 'held' })
+    await measureAtEachSize(
+      page,
+      async () => void (await page.goto(PATHS.root)),
+      async ({ width }, at) => {
+        await expect(page.getByRole('heading', { level: 1, name: 'Checking sign-in' })).toBeVisible()
+        await expect(page.getByRole('status')).toHaveText('One moment while we confirm your session.')
+        await measurePublic(page, `auth bootstrap ${at}`)
+        await evidenceScreenshot(page, width, 'a12-p3-auth-bootstrap')
+      },
+    )
+  })
 
-    test(`auth bootstrap (P3) at ${at}`, async ({ page }) => {
-      await mockSignedOut(page, { auth: 'held' })
-      await atSize(page, size)
-      await visit(page, PATHS.root, size)
-      await expect(page.getByRole('heading', { level: 1, name: 'Checking sign-in' })).toBeVisible()
-      await expect(page.getByRole('status')).toHaveText('One moment while we confirm your session.')
-      await measurePublic(page, `auth bootstrap ${at}`)
-      await evidenceScreenshot(page, width, 'a12-p3-auth-bootstrap')
-    })
+  test('callback pending (P9) at every supported size', async ({ page }) => {
+    await mockSignedOut(page)
+    await mockAuthCallback(page, 'held')
+    await measureAtEachSize(
+      page,
+      async () => void (await page.goto(PATHS.authCallback)),
+      async ({ width }, at) => {
+        await expect(page.getByRole('heading', { level: 1, name: 'Completing sign-in' })).toBeVisible()
+        await expect(page).toHaveURL(new RegExp(`${PATHS.authCallback}$`))
+        await measurePublic(page, `callback pending ${at}`)
+        await evidenceScreenshot(page, width, 'a12-p9-callback-pending')
+      },
+    )
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+  })
 
-    test(`callback pending (P9) at ${at}`, async ({ page }) => {
-      await mockSignedOut(page)
-      await mockAuthCallback(page, 'held')
-      await atSize(page, size)
-      await visit(page, PATHS.authCallback, size)
-      await expect(page.getByRole('heading', { level: 1, name: 'Completing sign-in' })).toBeVisible()
-      await expect(page).toHaveURL(new RegExp(`${PATHS.authCallback}$`))
-      await measurePublic(page, `callback pending ${at}`)
-      await evidenceScreenshot(page, width, 'a12-p9-callback-pending')
-      await page.unrouteAll({ behavior: 'ignoreErrors' })
-    })
+  test('sign-in failed alert (P5) at every supported size', async ({ page }) => {
+    await mockSignedOut(page)
+    await mockAuthCallback(page, 'failed')
+    await measureAtEachSize(
+      page,
+      async () => {
+        // A failed exchange lands on /login with the error beside the retry.
+        await page.goto(PATHS.authCallback)
+        await expect(page).toHaveURL(new RegExp(`${PATHS.login}$`))
+      },
+      async ({ width }, at) => {
+        const alert = page.getByRole('alert').filter({ hasText: 'Sign-in failed' })
+        await expect(alert).toBeVisible()
+        await expect(alert).toContainText(AUTH_CALLBACK_FAILURE)
+        await expect(page.getByRole('heading', { level: 1, name: 'Sign in to continue' })).toBeVisible()
+        await measurePublic(page, `sign-in failed ${at}`)
+        await evidenceScreenshot(page, width, 'a12-p5-sign-in-failed')
+      },
+    )
+  })
 
-    test(`sign-in failed alert (P5) at ${at}`, async ({ page }) => {
-      await mockSignedOut(page)
-      await mockAuthCallback(page, 'failed')
-      await atSize(page, size)
-      // A failed exchange lands on /login with the error beside the retry.
-      await visit(page, PATHS.authCallback, size)
-      await expect(page).toHaveURL(new RegExp(`${PATHS.login}$`))
-      const alert = page.getByRole('alert').filter({ hasText: 'Sign-in failed' })
-      await expect(alert).toBeVisible()
-      await expect(alert).toContainText(AUTH_CALLBACK_FAILURE)
-      await expect(page.getByRole('heading', { level: 1, name: 'Sign in to continue' })).toBeVisible()
-      await measurePublic(page, `sign-in failed ${at}`)
-      await evidenceScreenshot(page, width, 'a12-p5-sign-in-failed')
-    })
+  test('session expired notice (P6) at every supported size', async ({ page }) => {
+    // Signed in, then the first call after /auth/me answers 401: the client
+    // signs out with the "session expired" reason and the landing explains it.
+    await mockAuthenticated(page, { fixtures: { workspacesList: () => trpcError('Session ended', 'UNAUTHORIZED') } })
+    await measureAtEachSize(
+      page,
+      async () => void (await page.goto(PATHS.root)),
+      async ({ width }, at) => {
+        await expect(page.getByRole('status').filter({ hasText: 'Your session expired' })).toBeVisible()
+        await expect(page.getByRole('button', { name: 'Dismiss', exact: true })).toBeVisible()
+        // The public landing, signed out: its Sign in CTA in the header.
+        await expect(page.getByRole('banner').getByRole('link', { name: 'Sign in', exact: true })).toBeVisible()
+        await measurePublic(page, `session expired ${at}`)
+        await evidenceScreenshot(page, width, 'a12-p6-session-expired')
+      },
+    )
+  })
 
-    test(`session expired notice (P6) at ${at}`, async ({ page }) => {
-      // Signed in, then the first call after /auth/me answers 401: the client
-      // signs out with the "session expired" reason and the landing explains it.
-      await mockAuthenticated(page, { fixtures: { workspacesList: () => trpcError('Session ended', 'UNAUTHORIZED') } })
-      await atSize(page, size)
-      await visit(page, PATHS.root, size)
-      await expect(page.getByRole('status').filter({ hasText: 'Your session expired' })).toBeVisible()
-      await expect(page.getByRole('button', { name: 'Dismiss', exact: true })).toBeVisible()
-      // The public landing, signed out: its Sign in CTA in the header.
-      await expect(page.getByRole('banner').getByRole('link', { name: 'Sign in', exact: true })).toBeVisible()
-      await measurePublic(page, `session expired ${at}`)
-      await evidenceScreenshot(page, width, 'a12-p6-session-expired')
-    })
+  test('not-found, signed in (P11) at every supported size', async ({ page }) => {
+    await mockAuthenticated(page)
+    await measureAtEachSize(
+      page,
+      async () => void (await page.goto('/this-route-does-not-exist')),
+      async ({ width }, at) => {
+        await expect(page.getByRole('heading', { level: 1, name: 'Page not found' })).toBeVisible()
+        // Auth-aware recovery: the workspace, and no Sign in.
+        const recovery = page.getByRole('navigation', { name: 'Recovery' })
+        await expect(recovery.getByRole('link', { name: 'Open workspace', exact: true })).toBeVisible()
+        await expect(recovery.getByRole('link', { name: 'Sign in', exact: true })).toHaveCount(0)
+        await measurePublic(page, `not-found signed in ${at}`)
+        await evidenceScreenshot(page, width, 'a12-p11-not-found-signed-in')
+      },
+    )
+  })
 
-    test(`not-found, signed in (P11) at ${at}`, async ({ page }) => {
+  for (const { row, route, path, heading } of SIGNED_IN_PUBLIC) {
+    test(`signed-in visitor on ${route} (${row}) at every supported size`, async ({ page }) => {
       await mockAuthenticated(page)
-      await atSize(page, size)
-      await visit(page, '/this-route-does-not-exist', size)
-      await expect(page.getByRole('heading', { level: 1, name: 'Page not found' })).toBeVisible()
-      // Auth-aware recovery: the workspace, and no Sign in.
-      const recovery = page.getByRole('navigation', { name: 'Recovery' })
-      await expect(recovery.getByRole('link', { name: 'Open workspace', exact: true })).toBeVisible()
-      await expect(recovery.getByRole('link', { name: 'Sign in', exact: true })).toHaveCount(0)
-      await measurePublic(page, `not-found signed in ${at}`)
-      await evidenceScreenshot(page, width, 'a12-p11-not-found-signed-in')
+      await measureAtEachSize(
+        page,
+        async () => void (await page.goto(path)),
+        async ({ width }, at) => {
+          await expect(page.getByRole('heading', { level: 1, name: heading, exact: true })).toBeVisible()
+          // The signed-in shell: the CTA opens the workspace; no section links, which
+          // target the landing a signed-in visitor cannot see (PublicShell `showSections`).
+          const banner = page.getByRole('banner')
+          await expect(banner.getByRole('link', { name: 'Open workspace', exact: true })).toBeVisible()
+          await expect(banner.getByRole('link', { name: 'Sign in', exact: true })).toHaveCount(0)
+          await expect(page.getByRole('navigation', { name: 'Sections' })).toHaveCount(0)
+          // With no sections there is no sheet to open, at any size: the header keeps
+          // identity and the CTA, which fit on their own (measured below).
+          await expect(page.getByRole('button', { name: 'Open navigation menu' })).toHaveCount(0)
+          await measurePublic(page, `signed-in ${route} ${at}`)
+          await evidenceScreenshot(page, width, `a12-p12-signed-in-${route}`)
+        },
+      )
     })
-
-    for (const { row, route, path, heading } of SIGNED_IN_PUBLIC) {
-      test(`signed-in visitor on ${route} (${row}) at ${at}`, async ({ page }) => {
-        await mockAuthenticated(page)
-        await atSize(page, size)
-        await visit(page, path, size)
-        await expect(page.getByRole('heading', { level: 1, name: heading, exact: true })).toBeVisible()
-        // The signed-in shell: the CTA opens the workspace; no section links, which
-        // target the landing a signed-in visitor cannot see (PublicShell `showSections`).
-        const banner = page.getByRole('banner')
-        await expect(banner.getByRole('link', { name: 'Open workspace', exact: true })).toBeVisible()
-        await expect(banner.getByRole('link', { name: 'Sign in', exact: true })).toHaveCount(0)
-        await expect(page.getByRole('navigation', { name: 'Sections' })).toHaveCount(0)
-        // With no sections there is no sheet to open, at any size: the header keeps
-        // identity and the CTA, which fit on their own (measured below).
-        await expect(page.getByRole('button', { name: 'Open navigation menu' })).toHaveCount(0)
-        await measurePublic(page, `signed-in ${route} ${at}`)
-        await evidenceScreenshot(page, width, `a12-p12-signed-in-${route}`)
-      })
-    }
   }
 })
 

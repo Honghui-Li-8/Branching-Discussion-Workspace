@@ -85,7 +85,6 @@ import {
 } from './support/regions'
 import {
   LG,
-  MEASURED_SIZES,
   SIGNED_IN_SIZES,
   assertConversationRegion,
   assertTreeVisible,
@@ -99,6 +98,7 @@ import {
   expectViewport,
   hasHorizontalOverflow,
   isNarrow,
+  measureAtEachSize,
   openNode,
   overflowingElements,
   readInTree,
@@ -189,34 +189,36 @@ test.afterEach(auditAfterEach)
 
 test.describe('reflow contract (ADR-0004) — public routes', () => {
   for (const target of REFLOW_TARGETS) {
-    for (const { name, width, height } of MEASURED_SIZES) {
-      test(`${target.name} at ${name} (${width}px)`, async ({ page }) => {
-        await page.setViewportSize({ width, height })
-        await expectViewport(page, { width, height })
-        await page.goto(target.path)
-        await page.waitForLoadState('networkidle')
+    test(`${target.name} at every supported size`, async ({ page }) => {
+      await measureAtEachSize(
+        page,
+        async () => {
+          await page.goto(target.path)
+          await page.waitForLoadState('networkidle')
+        },
+        async ({ width }, at) => {
+          // The public shell must actually be what rendered.
+          await expect(page.getByRole('banner')).toBeVisible()
+          await expectNoOverflow(page, `${target.name} ${at}`)
 
-        // The public shell must actually be what rendered.
-        await expect(page.getByRole('banner')).toBeVisible()
-        await expectNoOverflow(page, `${target.name} ${width}px`)
-
-        if (width < LG) {
-          // Narrow shell: the navigation sheet must not widen the page either.
-          await page.getByRole('button', { name: 'Open navigation menu' }).click()
-          const sheet = page.getByRole('dialog', { name: 'Navigation' })
-          await expect(sheet).toBeVisible()
-          await expectNoOverflow(page, `${target.name} ${width}px, menu open`)
-          // P2 (A12 review M3): the sheet sits inside the viewport on both axes, and
-          // every link in it scrolls into view uncovered at 24 × 24 or more.
-          await expectOverlayInViewport(sheet, `${target.name} ${width}px, navigation sheet`)
-          await expectReachableTargets(page, sheet, `${target.name} ${width}px, navigation sheet`)
-          await page.keyboard.press('Escape')
-          await expect(sheet).toHaveCount(0)
-          const focused = await page.evaluate(() => !!document.activeElement && document.activeElement !== document.body)
-          expect(focused, `${target.name} ${width}px: focus after closing the sheet is not on the page body`).toBe(true)
-        }
-      })
-    }
+          if (width < LG) {
+            // Narrow shell: the navigation sheet must not widen the page either.
+            await page.getByRole('button', { name: 'Open navigation menu' }).click()
+            const sheet = page.getByRole('dialog', { name: 'Navigation' })
+            await expect(sheet).toBeVisible()
+            await expectNoOverflow(page, `${target.name} ${at}, menu open`)
+            // P2 (A12 review M3): the sheet sits inside the viewport on both axes, and
+            // every link in it scrolls into view uncovered at 24 × 24 or more.
+            await expectOverlayInViewport(sheet, `${target.name} ${at}, navigation sheet`)
+            await expectReachableTargets(page, sheet, `${target.name} ${at}, navigation sheet`)
+            await page.keyboard.press('Escape')
+            await expect(sheet).toHaveCount(0)
+            const focused = await page.evaluate(() => !!document.activeElement && document.activeElement !== document.body)
+            expect(focused, `${target.name} ${at}: focus after closing the sheet is not on the page body`).toBe(true)
+          }
+        },
+      )
+    })
   }
 })
 

@@ -1,13 +1,13 @@
 /**
  * A12a — the narrow-screen region model in a real browser.
  *
- * `a11y-reflow.e2e.ts` measures reflow at every width and reaches each region
+ * `a11y-reflow.e2e.ts` measures reflow at each size and reaches each region
  * through the region bar. This file holds the narrow claims that need a layout
  * engine and are not reflow (A12a spec, Testing Decisions):
  *   - item 8, the keyboard-safe composer (spec §8);
  *   - item 4, the draft, the conversation's scroll, the tree's pan, the
  *     workspace, the node and the docked width across region moves and
- *     390 → 1440 → 390, at 390 and 360 (C9: 360 here only, not in ADR-0004's widths);
+ *     390 → 1440 → 390, at 390 and 360 (C9);
  *   - item 7, keyboard only: Branch → Explore → Approve → Resume through the
  *     region model, with Tab confined to the region on screen and its bar;
  *   - item 9, rotation 390 × 844 ↔ 844 × 390 mid-flow.

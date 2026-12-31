@@ -17,6 +17,7 @@ import {
   POPULATED_ROW,
   TREE_LOCATOR,
 } from './regions'
+import { auditMoment } from './axe'
 
 /** ADR-0004 — Tailwind's default set. `lg` is the product's canonical boundary. */
 export const BREAKPOINTS = [
@@ -102,6 +103,47 @@ export const expectViewport = async (page: Page, size: { width: number; height: 
   if (page.url() === 'about:blank') return
   const laidOut = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }))
   expect(laidOut, 'the viewport the page lays out in').toEqual(size)
+}
+
+/**
+ * Measures one loaded page at every supported size: loads it at the first and
+ * resizes through the rest, from the top of the page each time. For the public
+ * pages only: their layout is CSS alone (no script reads the window's size), so
+ * a resized page lays out as one loaded at that size. Each size is a step, and a
+ * failure at one names it, a hang included (the step's own timeout).
+ */
+export const measureAtEachSize = async (
+  page: Page,
+  load: () => Promise<void>,
+  measure: (size: MeasuredSize, at: string) => Promise<void>,
+) => {
+  test.setTimeout(60_000)
+  await page.setViewportSize({ width: MEASURED_SIZES[0].width, height: MEASURED_SIZES[0].height })
+  await load()
+  for (const size of MEASURED_SIZES) {
+    const { name, width, height } = size
+    const at = `${name} (${width} × ${height})`
+    try {
+      await test.step(
+        at,
+        async () => {
+          await page.setViewportSize({ width, height })
+          await expectViewport(page, { width, height })
+          await page.evaluate(() => window.scrollTo(0, 0))
+          await measure(size, at)
+          await auditMoment(page, test.info(), at)
+        },
+        { timeout: 15_000 },
+      )
+    } catch (error) {
+      if (error instanceof Error) {
+        const { message } = error
+        error.message = `At ${at}: ${message}`
+        error.stack = error.stack?.replace(message, () => error.message)
+      }
+      throw error
+    }
+  }
 }
 
 /**
