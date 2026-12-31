@@ -97,7 +97,7 @@ describe('guided example entry points (A09)', () => {
       'Museum Evening Hours',
       'Choose a Database',
       'Project Walkthrough',
-      'Project Walkthrough Script',
+      'Project Walkthrough Guide',
       'Slow Monthly Reports',
       'Food Waste Talk',
       'Renovate or Move',

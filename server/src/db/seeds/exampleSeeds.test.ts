@@ -16,6 +16,12 @@ const EXAMPLE_SEEDS: ReadonlyArray<[fileName: string, title: string]> = [
 const loadSeed = (fileName: string) =>
   restoreWorkspaceFromJsonFile(resolve(process.cwd(), 'server/src/db/seeds', fileName))
 
+test('the walkthrough guide is titled as the example menu names it', async () => {
+  const { workspace } = await loadSeed('project-walkthrough-script.json')
+
+  expect(workspace.title).toBe('Project Walkthrough Guide')
+})
+
 describe.each(EXAMPLE_SEEDS)('%s', (fileName, title) => {
   test('loads as a root topic with three branches', async () => {
     const { workspace, nodes, messages } = await loadSeed(fileName)

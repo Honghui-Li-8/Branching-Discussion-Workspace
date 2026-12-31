@@ -51,8 +51,8 @@ export const EXAMPLE_WORKSPACES: ReadonlyArray<{
   },
   {
     key: 'project-walkthrough-script',
-    title: 'Project Walkthrough Script',
-    description: 'Reusable architecture walkthrough script embedded as node conversations.',
+    title: 'Project Walkthrough Guide',
+    description: 'A guided tour of the architecture, one topic at a time.',
   },
   // Candidate examples: the owner keeps one or two, the rest go.
   {
